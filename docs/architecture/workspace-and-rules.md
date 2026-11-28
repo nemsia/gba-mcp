@@ -10,6 +10,7 @@
 | **`gba-ppu`** | `@dev-media` | Rendu par *scanline* (240×160), Modes 0 à 2 (tuiles + affine/rotation-zoom), Modes 3 à 5 (bitmap), 128 sprites (OAM), fenêtres et *alpha blending*. |
 | **`gba-apu`** | `@dev-media` | 4 canaux legacy PSG (DMG) + 2 canaux *Direct Sound* FIFO A/B pilotés par les Timers 0/1 et le DMA. |
 | **`gba-mcp`** | `@dev-mcp` | *Ring-buffer* de snapshots compressés (Time-Travel), désassembleur live ARM/Thumb et serveur **MCP** (JSON-RPC) pour piloter et inspecter la console. |
+| **`gba-cli`** | `@dev-core` | Binaire **headless** : parsing d'arguments (`--rom`, `--frames`, `--trace`), construction de la machine via `gba_core::Machine`, exécution et rapports CI. Aucune interface graphique (ADR-002). |
 | **`gba-app`** | `@dev-media` | Boucle principale, fenêtre desktop (`eframe`/`egui` ou `winit` + `pixels`), sortie audio (`cpal`), vues de debug (tuiles VRAM, palette, timeline). |
 
 ---

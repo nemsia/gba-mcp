@@ -15,7 +15,7 @@ Ce document constitue le socle commun chargé par l'ensemble des agents interven
 Chaque agent agit uniquement dans son périmètre assigné (voir [`agents/README.md`](./agents/README.md)) :
 
 - `@architect` : `Cargo.toml`, `docs/`, `crates/gba-core/`
-- `@dev-core` : `crates/gba-cpu/`, `crates/gba-mem/`
+- `@dev-core` : `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/`
 - `@dev-media` : `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/`
 - `@dev-mcp` : `crates/gba-mcp/`
 - `@qa-reviewer` : `tests/`, `benches/`, revues de Pull Requests

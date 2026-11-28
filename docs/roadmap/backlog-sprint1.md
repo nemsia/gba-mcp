@@ -19,7 +19,7 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Proj
 | **S1-05** | Exécuteur ARM : ALU + Barrel Shifter, mémoire, branches, pipeline 3 étages (`PC + 8`) | `@dev-core` | `feat/cpu-exec-arm` | `tests/cpu_exec_arm.rs` | S1-03 | ⬜ À faire |
 | **S1-06** | Exécuteur Thumb (`PC + 4`), formats 1 à 19 | `@dev-core` | `feat/cpu-exec-thumb` | `tests/cpu_exec_thumb.rs` | S1-04, S1-05 | ⬜ À faire |
 | **S1-07** | Harnais headless `armwrestler-gba` : chargement ROM, exécution, compte-rendu des vecteurs | `@qa-reviewer` | `test/cpu-armwrestler` | `tests/cpu_armwrestler.rs` | S1-02 | ⛔ Bloqué |
-| **S1-08** | Binaire CLI headless : `run --rom <fichier> --frames <n>` | à cadrer | `feat/cli-headless` | `tests/cli_headless.rs` | S1-05, S1-06 | ❓ Question ouverte n°1 |
+| **S1-08** | Binaire CLI headless : `run --rom <fichier> --frames <n>` | `@dev-core` | `feat/cli-headless` | `tests/cli_headless.rs` | S1-05, S1-06 | ⬜ À faire (ADR-002) |
 | **S1-09** | Validation continue : `gate.sh` vert + audit de chaque PR | `@qa-reviewer` | revues | — | tous | ⟳ Continu |
 
 ## Chemin critique
@@ -47,14 +47,11 @@ S1-01 ─┬─> S1-02 ─┬─> S1-03 ─┬─> S1-05 ─┬─> S1-06 ─┬
 
 ## Questions ouvertes
 
-1. **Emplacement du binaire CLI** (`S1-08`) — trois options à trancher par
-   `@architect` (ADR-002) :
-   - `crates/gba-cli/` : nouveau crate dédié, propre mais ajoute un membre au
-     workspace ;
-   - `crates/gba-app/` : déjà le crate « exécutable », mais tire `eframe`/`cpal`
-     dans les garde-fous du Sprint 1 ;
-   - binaire du crate racine `gba-emu` : rapide, mais le crate racine est le
-     périmètre de `@qa-reviewer` (tests/benches), pas celui des bins.
+1. **Emplacement du binaire CLI** (`S1-08`) — ✅ **tranché par
+   [ADR-002](../architecture/adr/002-cli-headless.md)** : nouveau crate
+   `crates/gba-cli/`, périmètre de `@dev-core`, sans dépendance d'interface.
+   Le crate-racine `gba-emu` reste réservé aux tests/benches de `@qa-reviewer`
+   et `gba-app` devient l'application desktop de `@dev-media` au Sprint 3.
 2. **Acquisition des ROMs de référence** (`armwrestler-gba`, `gba-tests`, `TONC`) :
    `roms/` est ignoré par git. Qui livre le script de téléchargement/vérification
    des checksums, et sous quelle licence ?

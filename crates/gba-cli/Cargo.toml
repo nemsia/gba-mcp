@@ -1,0 +1,25 @@
+# ============================================================================
+# gba-cli — Binaire headless (périmètre exclusif de @dev-core, ADR-002)
+# Voir docs/architecture/adr/002-cli-headless.md
+# ============================================================================
+
+[package]
+name = "gba-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "gba-cli"
+path = "src/main.rs"
+
+[dependencies]
+gba-core = { workspace = true }
+gba-cpu = { workspace = true }
+# Sprint 2 : bus mémoire complet
+# gba-mem = { workspace = true }
+
+[lints]
+workspace = true

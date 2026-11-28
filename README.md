@@ -23,6 +23,7 @@ Le projet est conçu pour un développement collaboratif piloté par une équipe
 | `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. |
 | `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. |
 | `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). |
+| `crates/gba-cli/` | Binaire headless (armwrestler en CI, `--rom`/`--frames`) — ADR-002. |
 | `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). |
 | `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. |
 | `scripts/gate.sh` | Validation pré-PR obligatoire (4 contrôles). |

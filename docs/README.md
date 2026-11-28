@@ -10,6 +10,7 @@
 | [`architecture/workspace-and-rules.md`](./architecture/workspace-and-rules.md) | Découpage du Cargo Workspace, règles d'architecture et outils MCP | `@architect`, Devs |
 | [`architecture/adr/000-template.md`](./architecture/adr/000-template.md) | Gabarit des décisions d'architecture (ADR) | `@architect` |
 | [`architecture/adr/001-contrat-machine.md`](./architecture/adr/001-contrat-machine.md) | ADR-001 : contrat d'entrée `Machine` et supertrait `Savestate` | `@architect`, Tous les agents |
+| [`architecture/adr/002-cli-headless.md`](./architecture/adr/002-cli-headless.md) | ADR-002 : emplacement du binaire CLI headless (`gba-cli`) | `@architect`, `@dev-core` |
 | [`agents/README.md`](./agents/README.md) | Matrice des rôles, périmètres exclusifs et responsabilités | Chef de projet, Agents |
 | [`agents/architect.md`](./agents/architect.md) | Fiche de rôle et prompt système de `@architect` | `@architect` |
 | [`agents/dev-core.md`](./agents/dev-core.md) | Fiche de rôle et prompt système de `@dev-core` | `@dev-core` |
