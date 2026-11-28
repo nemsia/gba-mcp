@@ -22,17 +22,20 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Proj
 | **S1-08** | Binaire CLI headless : `run --rom <fichier> --frames <n>` | `@dev-core` | `feat/cli-headless` | `tests/cli_headless.rs` | S1-05, S1-06 | ⬜ À faire (ADR-002) |
 | **S1-09** | Validation continue : `gate.sh` vert + audit de chaque PR | `@qa-reviewer` | revues | — | tous | ⟳ Continu |
 
-### Résidus connus (suites de référence, après S1-07)
+### Suites de référence : objectif atteint (S1-07)
 
-| Suite | Verdict | Sujet | Ticket proposé |
-| :--- | :--- | :--- | :--- |
-| ARM (`arm.gba`) | ≥ 226 tests verts, puis dérive hors ROM (PC = 0x007A_05C0) | branche/cible invalide après `t225` | `feat/cpu-exec-arm-suite` : instruire la boucle pour localiser la cible fautive |
-| Thumb (`thumb.gba`) | 212 | `t212` « Misaligned load half signed » (LDRSH non aligné) | rotation matérielle sur les chargements signés (suite de `read_halfword_unaligned`) |
+| Suite | Verdict | Statut |
+| :--- | :--- | :--- |
+| `arm.gba` (Jsmolka, MIT) | `r12 = 0` | ✅ **100 % — tous les tests passants** (7 473 cycles) |
+| `thumb.gba` (Jsmolka, MIT) | `r7 = 0` | ✅ **100 % — tous les tests passants** (6 935 cycles) |
 
-Correctifs déjà apportés par les suites (6 bugs CPU) : groupe demi-mot gated sur
-`I = 0`, quantité de décalage par registre lue en *valeur*, remplissage ASR
-signé, suffixe BL non signé, `PC + 12` avec décalage par registre, rotation des
-`LDRH` impairs.
+**15 bugs CPU** ont été trouvés puis corrigés par ces suites (dont le groupe
+demi-mot déclenché par les immédiats, la quantité de décalage par registre,
+le remplissage ASR, le suffixe BL non signé, PC+12 avec décalage par registre,
+les rotations LDRH/LDRSH/SWP impairs, les piles banquées, le « Bad CMP »
+(SPSR), les listes vides LDM/STM, le STM de R15, la banque utilisateur `^`,
+le « Store PC + 4 » et la règle « base première » des STM) — chacun couvert
+par une régression dans les suites de ce dépôt.
 
 ## Chemin critique
 

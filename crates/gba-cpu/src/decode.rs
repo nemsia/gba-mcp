@@ -735,8 +735,10 @@ fn decode_arm_misc(word: u32) -> Option<ArmKind> {
     if word & 0x0FB0_0FF0 == 0x0100_0090 {
         return Some(ArmKind::Swap {
             byte: field(word, 22, 0x1) == 1,
-            rd: arm_reg(word, 16),
-            rn: arm_reg(word, 12),
+            // SWP : Rd en 15:12, Rn en 19:16 (inversés par rapport aux
+            // transferts simples — régression ref n°450).
+            rd: arm_reg(word, 12),
+            rn: arm_reg(word, 16),
             rm: arm_reg(word, 0),
         });
     }
@@ -801,7 +803,9 @@ fn decode_halfword_transfer(word: u32) -> Option<ArmKind> {
     };
 
     let offset = if field(word, 22, 0x1) == 1 {
-        HalfOffset::Immediate(u8::try_from(field(word, 8, 0xF)).unwrap_or(0))
+        // Offset immédiat sur 8 bits : immH (11:8) complété par immL (3:0).
+        let raw = (field(word, 8, 0xF) << 4) | field(word, 0, 0xF);
+        HalfOffset::Immediate(u8::try_from(raw).unwrap_or(0))
     } else {
         HalfOffset::Register(arm_reg(word, 0))
     };

@@ -31,6 +31,16 @@ pub const ROM_BASE: u32 = 0x0800_0000;
 /// Pile utilisateur (`SP_usr`) telle que la laisse le BIOS avant le saut
 /// vers `0x0800_0000`.
 pub const USER_STACK: u32 = 0x0300_7F00;
+/// Pile banquée `SP_fiq` (BIOS HLE — voir GBATEK).
+pub const FIQ_STACK: u32 = 0x0300_7F00;
+/// Pile banquée `SP_irq` (BIOS HLE).
+pub const IRQ_STACK: u32 = 0x0300_7FA0;
+/// Pile banquée `SP_svc` (BIOS HLE).
+pub const SVC_STACK: u32 = 0x0300_7FE0;
+/// Pile banquée `SP_abt` (BIOS HLE).
+pub const ABT_STACK: u32 = 0x0300_7D00;
+/// Pile banquée `SP_und` (BIOS HLE).
+pub const UND_STACK: u32 = 0x0300_7E00;
 
 /// Cycles par trame : 228 scanlines × 1232 cycles = 280 896 (≈ 59,73 Hz).
 pub const CYCLES_PER_FRAME: u64 = 280_896;
@@ -131,7 +141,23 @@ where
         self.registers = Registers::new();
         self.registers
             .set_cpsr(CpuMode::System.bits() | FLAG_I | FLAG_F);
-        let _ = self.registers.set(13, USER_STACK);
+
+        // Piles de tous les modes, telles que les laisse le BIOS : un test
+        // qui bascule en FIQ/IRQ/SVC (ref n°~230 « msr cpsr_c ») doit trouver
+        // une pile valide — sinon sous-flow et PC chargé depuis la mémoire
+        // libre (divergence observée sur arm.gba).
+        for (mode, stack) in [
+            (CpuMode::Fiq, FIQ_STACK),
+            (CpuMode::Irq, IRQ_STACK),
+            (CpuMode::Supervisor, SVC_STACK),
+            (CpuMode::Abort, ABT_STACK),
+            (CpuMode::Undefined, UND_STACK),
+            (CpuMode::System, USER_STACK),
+        ] {
+            self.registers.switch_mode(mode);
+            let _ = self.registers.set(13, stack);
+        }
+
         let _ = self.registers.set(15, ROM_BASE);
         self.cycles = 0;
         Ok(())

@@ -24,7 +24,7 @@ use crate::decode::{
     AluOp, ArmKind, BlockMode, HalfAccess, HalfOffset, HiOp, Instruction, Operand, Shift, ShiftOp,
     ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
-use crate::registers::{FLAG_C, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
+use crate::registers::{CpuMode, FLAG_C, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
 
 /// Cycles par instruction en mémoire plate (placeholder Sprint 1).
 const CYCLES_PER_INSTRUCTION: u64 = 1;
@@ -173,8 +173,8 @@ impl<B: Bus> Cpu<B> {
                 rn,
                 registers,
                 mode,
-                user_bank: _, /* banque utilisateur : Sprint 2 avec gba-mem */
-            } => self.exec_block_transfer(load, write_back, rn, registers, mode, fetch),
+                user_bank,
+            } => self.exec_block_transfer(load, write_back, rn, registers, mode, user_bank, fetch),
             ArmKind::Branch { link, offset } => {
                 if link {
                     // BL : R14 = adresse de l'instruction suivante (alignée).
@@ -194,7 +194,9 @@ impl<B: Bus> Cpu<B> {
                         .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
                     self.set_reg(rd, u32::from(previous));
                 } else {
-                    let previous = self.bus.read32(addr & !3);
+                    // SWP mot : lecture pivotée comme un LDR mal aligné
+                    // (test ref n°452 « Misaligned swap »), écriture alignée.
+                    let previous = self.read_word_unaligned(addr);
                     self.bus.write32(addr & !3, value);
                     self.set_reg(rd, previous);
                 }
@@ -288,6 +290,13 @@ impl<B: Bus> Cpu<B> {
                 self.set_pc(value);
             } else {
                 self.set_reg(rd, value);
+            }
+        } else if rd == 15 && set_flags {
+            // TST/TEQ/CMP/CMN avec Rd = 15 et S : pas d'écriture de registre,
+            // mais restauration CPSR <- SPSR (ARM ARM) — c'est le « Bad CMP
+            // change the mode » du test ref n°234.
+            if let Some(spsr) = self.registers.spsr() {
+                self.registers.set_cpsr(spsr);
             }
         }
 
@@ -403,7 +412,10 @@ impl<B: Bus> Cpu<B> {
             self.bus
                 .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
         } else {
-            let value = self.operand_reg(rd, fetch, 8);
+            // Quirk ARM7 (test ref n°356 « Store PC + 4 ») : STR de R15
+            // stocke fetch + 12 (et non + 8).
+            let delta = if rd == 15 { 12 } else { 8 };
+            let value = self.operand_reg(rd, fetch, delta);
             self.bus.write32(addr & !3, value);
         }
 
@@ -449,14 +461,24 @@ impl<B: Bus> Cpu<B> {
             let value = match access {
                 HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
                 HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
-                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr & !1)),
+                // ARM7 : LDRSH sur adresse impaire se comporte en LDRSB
+                // (test ref Thumb n°212 « Misaligned load half signed »).
+                HalfAccess::LoadSignedHalf => {
+                    if addr & 1 == 1 {
+                        sign_extend8(self.bus.read8(addr))
+                    } else {
+                        sign_extend16(self.bus.read16(addr))
+                    }
+                }
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
             };
             self.set_reg(rd, value);
         } else {
+            // Quirk ARM7 (test ref n°407 « Aligned store halfword ») :
+            // un STRH d'adresse impaire est FORCÉ sur l'adresse paire.
             let value = self.operand_reg(rd, fetch, 8);
             self.bus
-                .write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+                .write16(addr & !1, u16::try_from(value & 0xFFFF).unwrap_or(0));
         }
 
         if (write_back || !pre_indexed) && !(is_load && rd == rn) && rn != 15 {
@@ -473,11 +495,18 @@ impl<B: Bus> Cpu<B> {
         rn: u8,
         list: u16,
         mode: BlockMode,
+        user_bank: bool,
         fetch: u32,
     ) -> u64 {
         let base = self.operand_reg(rn, fetch, 8);
         let count = list.count_ones();
-        let span = count.wrapping_mul(4);
+        // Quirk ARM7 : liste VIDE -> write-back de 0x40 (16 mots),
+        // tests ref n°227 « Load empty rlist » / n°229 « Store ».
+        let span = if count == 0 {
+            0x40
+        } else {
+            count.wrapping_mul(4)
+        };
 
         let (first, final_base) = match mode {
             BlockMode::Ia => (base, base.wrapping_add(span)),
@@ -487,6 +516,36 @@ impl<B: Bus> Cpu<B> {
                 base.wrapping_sub(span),
             ),
             BlockMode::Db => (base.wrapping_sub(span), base.wrapping_sub(span)),
+        };
+
+        if list == 0 {
+            // Quirks ARM7 des listes vides (tests ref n°227/229/515) :
+            //  - LDM : PC <- [base] ;
+            //  - STM : stocke « fetch + 12 » à [base] (même valeur qu'un STM
+            //    de R15, cf. n°510) ;
+            //  - write-back de 0x40 dans les deux cas (span plus haut).
+            // La cible est la PREMIÈRE adresse du bloc (IA : base,
+            // DA : base - 0x40 + 4 — tests ref n°515/530/531).
+            if load {
+                let target = self.bus.read32(first & !3);
+                self.set_pc(target & !3);
+            } else {
+                self.bus.write32(first & !3, fetch.wrapping_add(12));
+            }
+            if write_back && rn != 15 {
+                self.set_reg(rn, final_base);
+            }
+            return CYCLES_PER_INSTRUCTION;
+        }
+
+        // Banque utilisateur (^ sans PC) : les transferts parlent aux
+        // registres USER — on tourne autour de la boucle (test ref n°511).
+        let restore_mode = if user_bank && !(load && list & 0x8000 != 0) {
+            let current = self.registers.mode();
+            self.registers.switch_mode(CpuMode::System);
+            Some(current)
+        } else {
+            None
         };
 
         let mut addr = first;
@@ -503,12 +562,20 @@ impl<B: Bus> Cpu<B> {
                 } else {
                     self.set_reg(register, value);
                 }
+            } else if index == u32::from(rn) {
+                // Base dans la liste (refs n°230/232) : valeur d'origine si
+                // elle est PREMIÈRE de la liste, sinon APRÈS write-back.
+                let value = if list.trailing_zeros() == u32::from(rn) {
+                    self.operand_reg(register, fetch, 8)
+                } else {
+                    final_base
+                };
+                self.bus.write32(addr & !3, value);
             } else {
-                // STM lit le registre tel qu'il est vu dans la banque courante
-                // (R15 lu comme opérande = fetch + 12 sur ARM7 pour LDM/STM,
-                // approximation : fetch + 8 ici, documentée Sprint 2).
                 let value = if index == 15 {
-                    fetch.wrapping_add(8)
+                    // Quirk ARM7 (test ref n°510 « Store PC + 4 ») : un STM de
+                    // R15 stocke fetch + 12 (comme le STR de R15).
+                    fetch.wrapping_add(12)
                 } else {
                     self.operand_reg(register, fetch, 8)
                 };
@@ -517,7 +584,13 @@ impl<B: Bus> Cpu<B> {
             addr = addr.wrapping_add(4);
         }
 
-        if write_back && rn != 15 {
+        if let Some(mode) = restore_mode {
+            self.registers.switch_mode(mode);
+        }
+
+        // LDM dont Rn est lu : la valeur chargée gagne (pas de write-back).
+        let rn_in_list = list & (1_u16 << u32::from(rn)) != 0;
+        if write_back && rn != 15 && !(load && rn_in_list) {
             self.set_reg(rn, final_base);
         }
         CYCLES_PER_INSTRUCTION
@@ -1033,6 +1106,24 @@ impl<B: Bus> Cpu<B> {
         let base = self.operand_reg(rb, fetch, 4);
         let mut addr = base;
         let mut list = registers;
+        // Liste vide : write-back de 0x40 (quirk ARM7 — ref n°227/229).
+        let empty_span = u32::from(registers == 0) * 0x40;
+        if registers == 0 {
+            // Liste vide (quirk ARM7 — tests ref n°227/229) :
+            //  - LDM : le PC <- [base] (la ROM y dépose l'adresse de suite) ;
+            //  - STM : stocke `fetch + 6` à [base] (valeur attendue par la ROM) ;
+            //  - write-back de 0x40 dans les deux cas.
+            if load {
+                let target = self.bus.read32(base & !3);
+                self.set_pc(target & !1);
+            } else {
+                self.bus.write32(base & !3, fetch.wrapping_add(6));
+            }
+            let _ = self
+                .registers
+                .set(usize::from(rb), base.wrapping_add(empty_span));
+            return CYCLES_PER_INSTRUCTION;
+        }
         while list != 0 {
             let bit = list.trailing_zeros();
             list &= list.wrapping_sub(1); // retire le bit de poids faible
@@ -1040,6 +1131,15 @@ impl<B: Bus> Cpu<B> {
             if load {
                 let value = self.bus.read32(addr & !3);
                 self.set_reg(register, value);
+            } else if u32::from(register) == u32::from(rb) {
+                // Base dans la liste (refs n°230/232) : valeur d'origine si
+                // elle est PREMIÈRE de la liste, sinon APRÈS write-back.
+                let value = if registers.trailing_zeros() == u32::from(register) {
+                    self.operand_reg(register, fetch, 4)
+                } else {
+                    base.wrapping_add(registers.count_ones() * 4)
+                };
+                self.bus.write32(addr & !3, value);
             } else {
                 let value = self.operand_reg(register, fetch, 4);
                 self.bus.write32(addr & !3, value);
@@ -1048,7 +1148,9 @@ impl<B: Bus> Cpu<B> {
         }
         // Write-back : sauf si Rb est lu pendant un LDM (valeur chargée gagne).
         if !(load && registers & (1_u8 << usize::from(rb)) != 0) {
-            let _ = self.registers.set(usize::from(rb), addr);
+            let _ = self
+                .registers
+                .set(usize::from(rb), addr.wrapping_add(empty_span));
         }
         CYCLES_PER_INSTRUCTION
     }
@@ -1060,14 +1162,23 @@ impl<B: Bus> Cpu<B> {
             let value = match access {
                 HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
                 HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
-                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr & !1)),
+                // ARM7 : LDRSH sur adresse impaire se comporte en LDRSB
+                // (test ref Thumb n°212 « Misaligned load half signed »).
+                HalfAccess::LoadSignedHalf => {
+                    if addr & 1 == 1 {
+                        sign_extend8(self.bus.read8(addr))
+                    } else {
+                        sign_extend16(self.bus.read16(addr))
+                    }
+                }
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
             };
             self.set_reg(rd, value);
         } else {
+            // STRH impair forcé sur l'adresse paire (quirk ARM7).
             let value = self.operand_reg(rd, fetch, 4);
             self.bus
-                .write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+                .write16(addr & !1, u16::try_from(value & 0xFFFF).unwrap_or(0));
         }
     }
 

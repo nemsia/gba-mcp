@@ -176,6 +176,67 @@ fn branche_avec_liaison_sur_deux_demi_mots() {
 }
 
 #[test]
+fn stm_avec_base_premiere_de_la_liste_stocke_la_valeur_d_origine() {
+    // Régression S1-07 (refs n°230 « base dans la liste » / n°232 « base
+    // PREMIÈRE ») : originale si le registre est en tête, sinon post
+    // write-back.
+    let base = IWRAM_BASE + 0x40;
+    let mut cpu = une_machine_thumb(&[0xC11E]); // STMIA r1!, {r1-r4}
+    cpu.registers_mut().set(1, base);
+    cpu.step_instruction();
+
+    assert_eq!(
+        cpu.registers().get(1),
+        Some(base + 16),
+        "write-back de 4 mots"
+    );
+    assert_eq!(
+        cpu.bus_mut().read32(base),
+        base,
+        "premier : valeur d'origine"
+    );
+
+    let mut cpu = une_machine_thumb(&[0xC10F]); // STMIA r1!, {r0-r3}
+    cpu.registers_mut().set(1, base);
+    cpu.step_instruction();
+    assert_eq!(
+        cpu.bus_mut().read32(base + 4),
+        base + 16,
+        "milieu : post write-back"
+    );
+}
+
+#[test]
+fn ldmia_liste_vide_reculle_r0_de_0x40() {
+    // Régression S1-07 (ref n°227) : LDMIA à liste vide -> Rb + 0x40.
+    let mut cpu = une_machine_thumb(&[0xC800]); // LDMIA r0!, {}
+    cpu.registers_mut().set(0, 0x0300_2000);
+    // Le test dépose l'adresse de la suite dans [base] : le LDM vide la
+    // recharge dans le PC (quirk ARM7).
+    cpu.bus_mut().write32(0x0300_2000, ROM_BASE + 8);
+
+    cpu.step_instruction();
+    assert_eq!(
+        cpu.registers().get(0),
+        Some(0x0300_2040),
+        "write-back de 0x40"
+    );
+    assert_eq!(cpu.registers().pc(), ROM_BASE + 8, "PC <- [base]");
+}
+
+#[test]
+fn ldrsh_impair_se_comporte_comme_ldrsb() {
+    // Régression S1-07 (ref n°212) : LDRSH impair = octet exact signé.
+    let mut cpu = une_machine_thumb(&[0x5E42]); // LDRSH r2, [r0, r1]
+    cpu.registers_mut().set(0, IWRAM_BASE + 0x10);
+    cpu.registers_mut().set(1, 1);
+    cpu.bus_mut().write16(IWRAM_BASE + 0x10, 0xFF00);
+
+    cpu.step_instruction();
+    assert_eq!(cpu.registers().get(2), Some(0xFFFF_FFFF));
+}
+
+#[test]
 fn branch_exchange_retourne_en_mode_arm() {
     // BX lr avec un LR aligné sur mot -> T = 0, PC aligné sur 4.
     let mut cpu = une_machine_thumb(&[0x4770]);

@@ -38,7 +38,7 @@
 | `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ✅ **verts** (S1-03 / S1-04 livrés par `feat/cpu-decode`) : 25 vecteurs GBATEK vérifiés contre Capstone. |
 | `cpu_exec_arm.rs` | ✅ **verts** (S1-05 livré par `feat/cpu-exec-arm`) : 13 tests d'exécution ARM. |
 | `cpu_exec_thumb.rs` | ✅ **verts** (S1-06 livré par `feat/cpu-exec-thumb`) : 11 tests d'exécution Thumb. |
-| `cpu_ref_roms.rs` | 🟡 **livré** : armwrestler reste manuel (licence) ; suites MIT automatisables — ARM ≥ 226 tests / Thumb ≥ 212 (résidus ci-dessous). |
+| `cpu_ref_roms.rs` | ✅ **2 SUITES À 100 %** : `arm.gba` (verdict r12 = 0) et `thumb.gba` (verdict r7 = 0) passent intégralement ; armwrestler reste manuel (licence). |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
 
