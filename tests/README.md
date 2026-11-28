@@ -17,6 +17,7 @@
 | `gbatek_constants.rs` | Constantes matérielles GBATEK (horloge, résolution, cadence trame). |
 | `contract_bus.rs` | Contrat `Bus` de `gba-core`, consommé en générique statique. |
 | `savestate_contract.rs` | Contrainte « Sérialisation universelle » et aller-retours d'état. |
+| `machine_contract.rs` | Contrat d'entrée `Machine` (ADR-001) piloté en générique statique. |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
 | `ppu-<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
@@ -26,21 +27,22 @@
 
 | Test | Statut |
 | :--- | :--- |
-| `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
+| `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs`, `machine_contract.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
 | `cpu-armwrestler.rs` (suite de référence complète) | ⛔ **Bloqué** : voir ci-dessous. |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
 
 La *Definition of Done* du Sprint 1 exige l'exécution headless de la suite
-`armwrestler-gba`. Le harnais doit piloter le CPU via un point d'entrée unique
-(`fn run_frame(&mut self)`, chargement ROM, état initial) : **ce contrat n'existe
-pas encore** dans `gba-core` et ne peut pas être référencé depuis `tests/` sans
-casser la compilation (règle « ils doivent compiler contre `gba-core` »).
+`armwrestler-gba`. Le contrat d'entrée unique est désormais livré
+(**ADR-001**, trait `gba_core::Machine`) : le harnais sait *quoi* appeler
+(`load_rom`, `step_instruction`, `run_frame`) mais ne peut pas encore *construire*
+une machine.
 
-**Action attendue :** `@architect` livre le trait/type d'entrée machine dans
-`crates/gba-core/` sur une branche `arch/*` (Sprint 1, cadrage). Dès sa fusion,
-`@qa-reviewer` ouvre `test/cpu-armwrestler` avec les tests annotés
-`#[ignore = "WIP"]`, que `@dev-core` fera passer sur `feat/cpu-*`.
+**Action attendue (ticket S1-02 du backlog) :** `@dev-core` livre le type
+concret `gba_cpu::Cpu<B: Bus>` sur `feat/cpu-decode-arm`, capable de s'instancier
+sur un bus à mémoire plate. Dès sa fusion, `@qa-reviewer` ouvre
+`test/cpu-armwrestler` avec les tests annotés `#[ignore = "WIP"]`, que
+`@dev-core` fera passer sur ses branches suivantes.
 
 
 ## Harnais de ROMs

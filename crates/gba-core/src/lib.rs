@@ -24,9 +24,11 @@
 //! | [`bus`] | Trait [`Bus`] : lectures/écritures mémoire du CPU et du PPU. |
 //! | [`scheduler`] | Ordonnanceur d'événements centralisé ([`Scheduler`]). |
 //! | [`savestate`] | Contrat [`Savestate`] appliqué à toute structure d'état. |
+//! | [`machine`] | Porte d'entrée unique d'une console émulée ([`Machine`], ADR-001). |
 
 pub mod bus;
 pub mod constants;
+pub mod machine;
 pub mod savestate;
 pub mod scheduler;
 
@@ -35,5 +37,6 @@ pub use constants::{
     CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, MASTER_CLOCK_HZ, SCANLINES_PER_FRAME, SCREEN_HEIGHT,
     SCREEN_WIDTH, VISIBLE_SCANLINES,
 };
+pub use machine::{GBA_HEADER_SIZE, Machine, RomError};
 pub use savestate::Savestate;
 pub use scheduler::{CycleCount, Event, Scheduler};

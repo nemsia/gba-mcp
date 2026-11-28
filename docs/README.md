@@ -9,6 +9,7 @@
 | [`AGENTS.md`](./AGENTS.md) | Règles globales, invariants matériels et protocole d'escalade | Tous les agents |
 | [`architecture/workspace-and-rules.md`](./architecture/workspace-and-rules.md) | Découpage du Cargo Workspace, règles d'architecture et outils MCP | `@architect`, Devs |
 | [`architecture/adr/000-template.md`](./architecture/adr/000-template.md) | Gabarit des décisions d'architecture (ADR) | `@architect` |
+| [`architecture/adr/001-contrat-machine.md`](./architecture/adr/001-contrat-machine.md) | ADR-001 : contrat d'entrée `Machine` et supertrait `Savestate` | `@architect`, Tous les agents |
 | [`agents/README.md`](./agents/README.md) | Matrice des rôles, périmètres exclusifs et responsabilités | Chef de projet, Agents |
 | [`agents/architect.md`](./agents/architect.md) | Fiche de rôle et prompt système de `@architect` | `@architect` |
 | [`agents/dev-core.md`](./agents/dev-core.md) | Fiche de rôle et prompt système de `@dev-core` | `@dev-core` |
@@ -18,3 +19,4 @@
 | [`workflow/git-workflow.md`](./workflow/git-workflow.md) | Conventions de branches, commits et cycle de vie des PR | Tous les agents |
 | [`workflow/quality-gates.md`](./workflow/quality-gates.md) | Lints Cargo, script `gate.sh` et garde-fous CI | Tous les agents, CI |
 | [`roadmap/sprints.md`](./roadmap/sprints.md) | Plan de livraison en 4 sprints et critères d'acceptation | Chef de projet, `@qa-reviewer` |
+| [`roadmap/backlog-sprint1.md`](./roadmap/backlog-sprint1.md) | Backlog détaillé du Sprint 1 : tickets, dépendances, questions ouvertes | Chef de projet, `@architect`, `@dev-core` |
