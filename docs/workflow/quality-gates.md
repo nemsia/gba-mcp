@@ -52,7 +52,9 @@ echo "SUCCÈS : Tous les garde-fous sont validés."
 
 ## 3. Contrôle d'intégrité des périmètres en CI
 
-Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gba-core` ou les tests de `@qa-reviewer`, le pipeline CI exécute le contrôle suivant :
+Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gba-core`
+ou n'**affaiblisse** les tests de `@qa-reviewer`, le pipeline CI exécute
+`scripts/check-perimeter.sh` :
 
 ```bash
 #!/usr/bin/env bash
@@ -61,10 +63,29 @@ set -euo pipefail
 BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
 CHANGED_FILES=$(git diff --name-only origin/main...HEAD)
 
-if [[ "$BRANCH_NAME" == feat/* || "$BRANCH_NAME" == fix/* ]]; then
-  if echo "$CHANGED_FILES" | grep -qE "^(crates/gba-core/|tests/)"; then
-    echo "ERREUR : Une branche feat/ ou fix/ ne peut pas modifier crates/gba-core/ ou tests/."
-    exit 1
-  fi
+# Hors feat/fix : aucun contrôle spécifique.
+if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
+  exit 0
+fi
+
+# 1. Les contrats de gba-core évoluent uniquement sur arch/*.
+if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
+  echo "ERREUR : une branche feat/ ou fix/ ne peut pas modifier crates/gba-core/."
+  exit 1
+fi
+
+# 2. Ajouter un #[ignore] dans tests/ revient à masquer un échec : interdit.
+#    Le RETRAIT d'un #[ignore] après livraison est autorisé (git-workflow §3.3).
+if git diff origin/main...HEAD -- tests/ | grep -qE "^\+.*#\[ignore"; then
+  echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
+  exit 1
 fi
 ```
+
+> **Pourquoi ce contrôle asymétrique ?** Le pipeline en 5 étapes
+> (`git-workflow.md` §3) demande à l'agent développeur de retirer les
+> `#[ignore = "WIP"]` des tests ciblés sur sa propre branche `feat/*` : c'est
+> ce qui prouve que l'implémentation les fait passer. Le garde-fou empêche
+> l'inverse — cacher un test qui échoue. La revue finale de `@qa-reviewer`
+> (checklist de `agents/qa-reviewer.md`) vérifie en dernier ressort que seuls
+> les `#[ignore]` des tests livrés ont été retirés.

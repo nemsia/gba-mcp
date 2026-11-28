@@ -32,7 +32,7 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
 2. **Spécification exécutable (`@qa-reviewer`) :**
    `@qa-reviewer` crée une branche `test/<crate>-<ticket>`, écrit les tests d'intégration dans `tests/` et ouvre une PR. Le Chef de Projet valide que les tests reflètent le besoin, puis fusionne sur `main` (les tests sont annotés `#[ignore = "WIP"]` tant que l'implémentation n'est pas livrée).
 3. **Implémentation isolée (`@dev-*`) :**
-   L'agent développeur crée `feat/<crate>-<ticket>` depuis `main`, retire l'attribut `#[ignore]` des tests ciblés et développe jusqu'à leur validation complète.
+   L'agent développeur crée `feat/<crate>-<ticket>` depuis `main`, retire l'attribut `#[ignore]` des tests ciblés (seul retrait autorisé : **ajouter** un `#[ignore]` est bloqué en CI par `scripts/check-perimeter.sh`) et développe jusqu'à leur validation complète.
 4. **Vérification automatique (CI Gate) :**
    L'agent exécute localement `scripts/gate.sh` (et la CI rejoue les contrôles sur la PR) avant de marquer la PR comme *Ready for Review*.
 5. **Audit & Merge (`@qa-reviewer` -> Chef de Projet) :**

@@ -216,6 +216,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gba-cli"
+version = "0.1.0"
+dependencies = [
+ "gba-core",
+ "gba-cpu",
+]
+
+[[package]]
 name = "gba-core"
 version = "0.1.0"
 dependencies = [
