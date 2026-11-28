@@ -35,8 +35,10 @@
 //! - **Sérialisable** : l'état complet dérive `Serialize`/`Deserialize` ;
 //! - **Aucun timing en S2-02** : le compteur d'accès du trait `Bus` vaut 0.
 //!
-//! # État : S2-02 livré (carte mémoire), tickets S2-03+ à venir.
+//! # État : S2-02/03/04/05/06/08 livrés ; S2-09 : **ce crate est LE bus du
+//! dépôt** — les `FlatBus` de `tests/` et de `gba-cli` ont été supprimés
+//! (duplication de l'ADR-003 levée).
 
 mod map;
 
-pub use map::MemoryMap;
+pub use map::{IWRAM_BASE, MemoryMap};

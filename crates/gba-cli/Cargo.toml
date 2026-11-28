@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 gba-core = { workspace = true }
 gba-cpu = { workspace = true }
+gba-mem = { workspace = true } # bus unique du dépôt (S2-09)
 serde = { workspace = true } # sérialisable (ADR-001)
 # Sprint 2 : bus mémoire complet
 # gba-mem = { workspace = true }
