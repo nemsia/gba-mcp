@@ -566,7 +566,8 @@ pub enum ThumbKind {
         offset: i32,
     },
     /// Format 18 (première moitié) : préfixe de BL — l'offset signé vaut
-    /// imm11 ×2 ; l'exécuteur le compose avec la seconde moitié.
+    /// `imm11 << 12` ; l'exécuteur l'ajoute à `LR` puis compose avec la
+    /// seconde moitié (`imm11 << 1`).
     BranchLinkPrefix {
         /// Décalage signé de la moitié basse.
         offset: i32,
@@ -1153,7 +1154,11 @@ fn decode_thumb_region_111(word: u32) -> Option<ThumbKind> {
     let offset = ((imm11 << 21) as i32) >> 20;
     match field(word, 11, 0x1F) {
         0b11100 => Some(ThumbKind::Branch { offset }),
-        0b11110 => Some(ThumbKind::BranchLinkPrefix { offset }),
+        // Préfixe : le offset réel vaut imm11 << 12 (composé par l'exécuteur
+        // avec le suffixe, imm11 << 1) — ARM ARM format 18.
+        0b11110 => Some(ThumbKind::BranchLinkPrefix {
+            offset: ((imm11 << 21) as i32) >> 9,
+        }),
         0b11111 => Some(ThumbKind::BranchLinkSuffix { offset }),
         _ => None,
     }

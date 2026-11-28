@@ -10,7 +10,7 @@
 //! | [`Cpu::new`] / [`Cpu::reset`] | Instanciation et repli électrique | ✅ |
 //! | [`Machine::load_rom`] | Écrit l'image à [`ROM_BASE`] et amorce le CPU | ✅ |
 //! | [`Cpu::next_instruction`] | Lecture + décodage de l'instruction à `PC` | ✅ |
-//! | [`Cpu::step_instruction`] | Exécution d'une instruction (retourne les cycles) | ✅ (`exec` : S1-05, ARM) |
+//! | [`Cpu::step_instruction`] | Exécution d'une instruction (retourne les cycles) | ✅ (`exec` : S1-05 ARM + S1-06 Thumb) |
 //! | [`Cpu::run_frame`] | Exécution d'une trame ([`CYCLES_PER_FRAME`] cycles) | ✅ (`exec` : S1-05) |
 //!
 //! # Modèle de pipeline

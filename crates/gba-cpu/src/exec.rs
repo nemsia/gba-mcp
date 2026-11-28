@@ -4,8 +4,8 @@
 //! [`crate::Cpu::next_instruction`] et fait progresser la machine :
 //! ALU + Barrel Shifter avec sémantique complète des drapeaux NZCV,
 //! mémoire (LDR/STR, LDM/STM, demi-mots, SWP), branches (B/BL/BX),
-//! multiplications, MSR/MRS. Exécution **ARM uniquement** : le mode Thumb
-//! est le ticket S1-06.
+//! multiplications, MSR/MRS — en **ARM** (S1-05) et en **Thumb** (S1-06,
+//! les 19 formats).
 //!
 //! # Invariants
 //!
@@ -21,8 +21,8 @@ use gba_core::Bus;
 
 use crate::cpu::Cpu;
 use crate::decode::{
-    AluOp, ArmKind, BlockMode, HalfAccess, HalfOffset, Instruction, Operand, Shift, decode_arm,
-    decode_thumb,
+    AluOp, ArmKind, BlockMode, HalfAccess, HalfOffset, HiOp, Instruction, Operand, Shift, ShiftOp,
+    ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
 use crate::registers::{FLAG_C, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
 
@@ -33,9 +33,8 @@ impl<B: Bus> Cpu<B> {
     /// Exécute la prochaine instruction et retourne les cycles consommés
     /// (ajoutés au compteur de [`Cpu::cycle`]).
     ///
-    /// - **ARM** : exécuté (S1-05) ;
-    /// - **Thumb** : retourne `0` (stub **S1-06**), sans effet ;
-    /// - encodage indéfini : ignoré, le PC avance et la machine continue.
+    /// Les deux modes sont exécutés (S1-05 ARM, S1-06 Thumb) ; un encodage
+    /// indéfini est ignoré : le PC avance et la machine continue.
     pub fn step_instruction(&mut self) -> u64 {
         let fetch = self.registers.pc();
         let thumb = self.registers.flag(FLAG_T);
@@ -43,8 +42,7 @@ impl<B: Bus> Cpu<B> {
         let cycles = if thumb {
             let raw = self.bus.read16(fetch);
             match decode_thumb(raw) {
-                // Stub S1-06 : l'exécuteur Thumb n'existe pas encore.
-                Instruction::Thumb(_) => 0,
+                Instruction::Thumb(kind) => self.execute_thumb(kind, fetch),
                 Instruction::Undecoded(_) => {
                     self.set_pc(fetch.wrapping_add(2));
                     CYCLES_PER_INSTRUCTION
@@ -186,18 +184,7 @@ impl<B: Bus> Cpu<B> {
                 self.set_pc(fetch.wrapping_add(8).wrapping_add(delta));
                 CYCLES_PER_INSTRUCTION
             }
-            ArmKind::BranchExchange { rm } => {
-                let target = self.operand_reg(rm, fetch, 8);
-                if target & 1 == 1 {
-                    // Vers Thumb : bit 0 -> drapeau T, adresse demi-mot.
-                    self.registers.set_flag(FLAG_T, true);
-                    self.set_pc(target & !1);
-                } else {
-                    self.registers.set_flag(FLAG_T, false);
-                    self.set_pc(target & !3);
-                }
-                CYCLES_PER_INSTRUCTION
-            }
+            ArmKind::BranchExchange { rm } => self.exec_branch_exchange(rm, fetch, 8),
             ArmKind::Swap { byte, rd, rn, rm } => {
                 let addr = self.operand_reg(rn, fetch, 8);
                 let value = self.operand_reg(rm, fetch, 8);
@@ -611,11 +598,491 @@ impl<B: Bus> Cpu<B> {
             Condition::Nv => false,
         }
     }
+    // --------------------------------------------------------------------
+    // Exécuteur Thumb (ticket S1-06)
+    // --------------------------------------------------------------------
+
+    /// Exécute une catégorie Thumb déjà décodée. `fetch` est l'adresse du
+    /// demi-mot en cours ; le PC par défaut avance de 2.
+    fn execute_thumb(&mut self, kind: ThumbKind, fetch: u32) -> u64 {
+        self.set_pc(fetch.wrapping_add(2));
+
+        match kind {
+            // Format 1 : décalage immédiat, drapeaux toujours positionnés.
+            ThumbKind::Shift { op, offset, rs, rd } => {
+                let value = self.operand_reg(rs, fetch, 4);
+                let shift = match op {
+                    ShiftOp::Lsl => Shift::Lsl(offset),
+                    // LSR/ASR #0 valent #32 (convention ARM, cf. `Shift`).
+                    ShiftOp::Lsr if offset == 0 => Shift::Lsr(32),
+                    ShiftOp::Lsr => Shift::Lsr(offset),
+                    ShiftOp::Asr if offset == 0 => Shift::Asr(32),
+                    ShiftOp::Asr => Shift::Asr(offset),
+                };
+                let (result, carry) = shift_with_carry(shift, value, self.registers.flag(FLAG_C));
+                self.set_reg(rd, result);
+                self.set_flags_result(result, Some(carry), None);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 2 : ADD/SUB registre ou immédiat 3 bits, toujours S.
+            ThumbKind::AddSubtract {
+                subtract,
+                immediate,
+                rn_or_imm,
+                rs,
+                rd,
+            } => {
+                let left = self.operand_reg(rs, fetch, 4);
+                let right = if immediate {
+                    u32::from(rn_or_imm)
+                } else {
+                    self.operand_reg(rn_or_imm, fetch, 4)
+                };
+                let op = if subtract { AluOp::Sub } else { AluOp::Add };
+                let carry_in = self.registers.flag(FLAG_C);
+                let (result, carry, overflow) = alu_compute(op, left, right, carry_in);
+                self.set_reg(rd, result);
+                self.set_flags_result(result, carry, overflow);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 3 : MOV/CMP/ADD/SUB avec immédiat 8 bits.
+            ThumbKind::MoveCompareAddSubtract { op, rd, imm } => {
+                let left = self.operand_reg(rd, fetch, 4);
+                let carry_in = self.registers.flag(FLAG_C);
+                let (result, carry, overflow) = alu_compute(op, left, u32::from(imm), carry_in);
+                self.set_flags_result(result, carry, overflow);
+                if !matches!(op, AluOp::Cmp) {
+                    self.set_reg(rd, result);
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 4 : opérations ALU registre (dont décalages par registre).
+            ThumbKind::AluOperation { op, rs, rd } => self.exec_thumb_alu(op, rd, rs, fetch),
+
+            // Format 5 : registres hauts ADD/CMP/MOV.
+            ThumbKind::HiRegisterOperation { op, rd, rs } => {
+                let left = self.operand_reg(rd, fetch, 4);
+                let right = self.operand_reg(rs, fetch, 4);
+                let carry_in = self.registers.flag(FLAG_C);
+                match op {
+                    HiOp::Cmp => {
+                        let (result, carry, overflow) =
+                            alu_compute(AluOp::Sub, left, right, carry_in);
+                        self.set_flags_result(result, carry, overflow);
+                    }
+                    HiOp::Mov => {
+                        self.set_flags_result(right, None, None);
+                        if rd == 15 {
+                            self.set_pc(right & !1);
+                        } else {
+                            self.set_reg(rd, right);
+                        }
+                    }
+                    HiOp::Add => {
+                        let (result, carry, overflow) =
+                            alu_compute(AluOp::Add, left, right, carry_in);
+                        self.set_flags_result(result, carry, overflow);
+                        if rd == 15 {
+                            self.set_pc(result & !1);
+                        } else {
+                            self.set_reg(rd, result);
+                        }
+                    }
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            ThumbKind::BranchExchange { rm } => self.exec_branch_exchange(rm, fetch, 4),
+
+            // Format 6 : LDR Rd, [PC, #imm] — base alignée sur 4.
+            ThumbKind::PcRelativeLoad { rd, imm } => {
+                let base = fetch.wrapping_add(4) & !3;
+                let value = self.bus.read32(base.wrapping_add(u32::from(imm)) & !3);
+                self.set_reg(rd, value);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 7 : LDR/STR offset registre.
+            ThumbKind::LoadStoreRegisterOffset {
+                load,
+                byte,
+                ro,
+                rb,
+                rd,
+            } => {
+                let addr = self
+                    .operand_reg(rb, fetch, 4)
+                    .wrapping_add(self.operand_reg(ro, fetch, 4));
+                if load {
+                    let value = if byte {
+                        u32::from(self.bus.read8(addr))
+                    } else {
+                        self.read_word_unaligned(addr)
+                    };
+                    self.set_reg(rd, value);
+                } else if byte {
+                    let value = self.operand_reg(rd, fetch, 4);
+                    self.bus
+                        .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+                } else {
+                    let value = self.operand_reg(rd, fetch, 4);
+                    self.bus.write32(addr & !3, value);
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 8 : LDRH/STRH/LDRSB/LDRSH offset registre (sans write-back).
+            ThumbKind::LoadStoreHalfwordReg { access, ro, rb, rd } => {
+                let addr = self
+                    .operand_reg(rb, fetch, 4)
+                    .wrapping_add(self.operand_reg(ro, fetch, 4));
+                self.halfword_access(access, rd, addr, fetch);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 9 : LDR/STR mot ou octet, offset immédiat 5 bits.
+            ThumbKind::LoadStoreImmOffset {
+                load,
+                byte,
+                imm5,
+                rb,
+                rd,
+            } => {
+                let offset = if byte {
+                    u32::from(imm5)
+                } else {
+                    u32::from(imm5) << 2
+                };
+                let addr = self.operand_reg(rb, fetch, 4).wrapping_add(offset);
+                if load {
+                    let value = if byte {
+                        u32::from(self.bus.read8(addr))
+                    } else {
+                        self.read_word_unaligned(addr)
+                    };
+                    self.set_reg(rd, value);
+                } else if byte {
+                    let value = self.operand_reg(rd, fetch, 4);
+                    self.bus
+                        .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+                } else {
+                    let value = self.operand_reg(rd, fetch, 4);
+                    self.bus.write32(addr & !3, value);
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 10 : LDRH/STRH immédiat 5 bits (×2).
+            ThumbKind::LoadStoreHalfword {
+                access,
+                imm5,
+                rb,
+                rd,
+            } => {
+                let addr = self
+                    .operand_reg(rb, fetch, 4)
+                    .wrapping_add(u32::from(imm5) << 1);
+                self.halfword_access(access, rd, addr, fetch);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 11 : LDR/STR SP-relative.
+            ThumbKind::SpRelativeLoadStore { load, rd, imm } => {
+                let addr = self.registers.sp().wrapping_add(u32::from(imm) << 2);
+                if load {
+                    let value = self.read_word_unaligned(addr);
+                    self.set_reg(rd, value);
+                } else {
+                    let value = self.operand_reg(rd, fetch, 4);
+                    self.bus.write32(addr & !3, value);
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 12 : ADR / ADD Rd, SP, #imm (offsets déjà en octets).
+            ThumbKind::LoadAddress {
+                sp_relative,
+                rd,
+                imm,
+            } => {
+                let value = if sp_relative {
+                    self.registers.sp().wrapping_add(u32::from(imm))
+                } else {
+                    (fetch.wrapping_add(4) & !3).wrapping_add(u32::from(imm))
+                };
+                self.set_reg(rd, value);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 13 : ADD/SUB SP, #imm.
+            ThumbKind::AddAdjustSp { subtract, imm } => {
+                let sp = self.registers.sp();
+                let value = if subtract {
+                    sp.wrapping_sub(u32::from(imm))
+                } else {
+                    sp.wrapping_add(u32::from(imm))
+                };
+                let _ = self.registers.set(13, value);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 14 : PUSH/POP.
+            ThumbKind::PushPop {
+                pop,
+                registers,
+                extra,
+            } => self.exec_push_pop(pop, registers, extra, fetch),
+
+            // Format 15 : LDMIA/STMIA.
+            ThumbKind::MultipleLoadStore {
+                load,
+                rb,
+                registers,
+            } => self.exec_multiple(load, rb, registers, fetch),
+
+            // Format 16 : B inconditionnelle (cible = fetch + 4 + offset).
+            ThumbKind::Branch { offset } => {
+                self.set_pc(add_signed(fetch.wrapping_add(4), offset));
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 15 : B conditionnelle.
+            ThumbKind::ConditionalBranch { cond, offset } => {
+                if self.condition_passed(cond) {
+                    self.set_pc(add_signed(fetch.wrapping_add(4), offset));
+                }
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 18 : préfixe de BL — LR = fetch + 4 + (imm11 << 12).
+            ThumbKind::BranchLinkPrefix { offset } => {
+                let lr = add_signed(fetch.wrapping_add(4), offset);
+                self.registers.set(14, lr);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // Format 18 : suffixe de BL — cible = LR + (imm11 << 1),
+            // LR = (instruction suivante) | 1 (bit Thumb du retour).
+            ThumbKind::BranchLinkSuffix { offset } => {
+                let target = add_signed(self.registers.lr(), offset);
+                self.registers.set(14, fetch.wrapping_add(4) | 1);
+                self.set_pc(target);
+                CYCLES_PER_INSTRUCTION
+            }
+
+            // HLE BIOS au Sprint 2 : ignorée, le PC a déjà avancé.
+            ThumbKind::SoftwareInterrupt { comment: _ } => CYCLES_PER_INSTRUCTION,
+        }
+    }
+
+    /// Format 4 : opérations ALU registre Thumb.
+    fn exec_thumb_alu(&mut self, op: ThumbAluOp, rd: u8, rs: u8, fetch: u32) -> u64 {
+        let left = self.operand_reg(rd, fetch, 4);
+        let right = self.operand_reg(rs, fetch, 4);
+        let carry_in = self.registers.flag(FLAG_C);
+
+        match op {
+            // Décalages par registre : quantité masquée sur 8 bits.
+            ThumbAluOp::Lsl | ThumbAluOp::Lsr | ThumbAluOp::Asr | ThumbAluOp::Ror => {
+                let amount = u8::try_from(right & 0xFF).unwrap_or(0);
+                let shift = match op {
+                    ThumbAluOp::Lsl => Shift::LslByRegister(amount),
+                    ThumbAluOp::Lsr => Shift::LsrByRegister(amount),
+                    ThumbAluOp::Asr => Shift::AsrByRegister(amount),
+                    _ => Shift::RorByRegister(amount),
+                };
+                let (result, carry) = shift_with_carry(shift, left, carry_in);
+                self.set_reg(rd, result);
+                self.set_flags_result(result, Some(carry), None);
+            }
+            // Multiplication : N et Z seuls (C et V imprévisibles sur ARM7).
+            ThumbAluOp::Mul => {
+                let result = left.wrapping_mul(right);
+                self.set_reg(rd, result);
+                self.set_flags_result(result, None, None);
+            }
+            // Soustraction par zéro.
+            ThumbAluOp::Neg => {
+                let (result, carry, overflow) = alu_compute(AluOp::Sub, 0, right, carry_in);
+                self.set_reg(rd, result);
+                self.set_flags_result(result, carry, overflow);
+            }
+            // Opérations logiques : retenue = entrée du Barrel Shifter (inchangée).
+            ThumbAluOp::And
+            | ThumbAluOp::Eor
+            | ThumbAluOp::Orr
+            | ThumbAluOp::Bic
+            | ThumbAluOp::Mvn
+            | ThumbAluOp::Tst => {
+                let (result, _, _) = alu_compute(alu_op_of_thumb(op), left, right, carry_in);
+                if op != ThumbAluOp::Tst {
+                    self.set_reg(rd, result);
+                }
+                self.set_flags_result(result, Some(carry_in), None);
+            }
+            // Comparaisons et arithmétique avec retenue.
+            ThumbAluOp::Cmp | ThumbAluOp::Cmn | ThumbAluOp::Adc | ThumbAluOp::Sbc => {
+                let (result, carry, overflow) =
+                    alu_compute(alu_op_of_thumb(op), left, right, carry_in);
+                if op != ThumbAluOp::Cmp && op != ThumbAluOp::Cmn {
+                    self.set_reg(rd, result);
+                }
+                self.set_flags_result(result, carry, overflow);
+            }
+        }
+        CYCLES_PER_INSTRUCTION
+    }
+
+    /// PUSH (STMDB) / POP (LDMIA) au format 14.
+    fn exec_push_pop(&mut self, pop: bool, registers: u8, extra: bool, fetch: u32) -> u64 {
+        let mut sp = self.registers.sp();
+        let count = registers.count_ones() + u32::from(extra);
+        let span = count.wrapping_mul(4);
+
+        if pop {
+            for index in 0..8_u32 {
+                if registers & (1_u8 << index) == 0 {
+                    continue;
+                }
+                let value = self.bus.read32(sp & !3);
+                self.set_reg(u8::try_from(index).unwrap_or(0), value);
+                sp = sp.wrapping_add(4);
+            }
+            if extra {
+                let target = self.bus.read32(sp & !3);
+                sp = sp.wrapping_add(4);
+                // POP {PC} : reste en Thumb, alignement demi-mot.
+                self.set_pc(target & !1);
+            }
+            let _ = fetch; // non utilisé : aucun opérande PC ici.
+            let _ = self.registers.set(13, sp);
+        } else {
+            let start = sp.wrapping_sub(span);
+            let mut addr = start;
+            for index in 0..8_u32 {
+                if registers & (1_u8 << index) == 0 {
+                    continue;
+                }
+                let value = self
+                    .registers
+                    .get(usize::from(u8::try_from(index).unwrap_or(0)))
+                    .unwrap_or(0);
+                self.bus.write32(addr & !3, value);
+                addr = addr.wrapping_add(4);
+            }
+            if extra {
+                let value = self.operand_reg(14, fetch, 4);
+                self.bus.write32(addr & !3, value);
+            }
+            let _ = self.registers.set(13, start);
+        }
+        CYCLES_PER_INSTRUCTION
+    }
+
+    /// LDMIA / STMIA (format 15) : adresses croissantes depuis Rb.
+    fn exec_multiple(&mut self, load: bool, rb: u8, registers: u8, fetch: u32) -> u64 {
+        let base = self.operand_reg(rb, fetch, 4);
+        let mut addr = base;
+        let mut list = registers;
+        while list != 0 {
+            let bit = list.trailing_zeros();
+            list &= list.wrapping_sub(1); // retire le bit de poids faible
+            let register = u8::try_from(bit).unwrap_or(0);
+            if load {
+                let value = self.bus.read32(addr & !3);
+                self.set_reg(register, value);
+            } else {
+                let value = self.operand_reg(register, fetch, 4);
+                self.bus.write32(addr & !3, value);
+            }
+            addr = addr.wrapping_add(4);
+        }
+        // Write-back : sauf si Rb est lu pendant un LDM (valeur chargée gagne).
+        if !(load && registers & (1_u8 << usize::from(rb)) != 0) {
+            let _ = self.registers.set(usize::from(rb), addr);
+        }
+        CYCLES_PER_INSTRUCTION
+    }
+
+    /// Accès demi-mot Thumb (formats 8 et 10), sans write-back.
+    fn halfword_access(&mut self, access: HalfAccess, rd: u8, addr: u32, fetch: u32) {
+        let is_load = access != HalfAccess::StoreHalf;
+        if is_load {
+            let value = match access {
+                HalfAccess::LoadHalf => u32::from(self.bus.read16(addr)),
+                HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
+                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr)),
+                HalfAccess::StoreHalf => 0, // exclu par `is_load`
+            };
+            self.set_reg(rd, value);
+        } else {
+            let value = self.operand_reg(rd, fetch, 4);
+            self.bus
+                .write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+        }
+    }
+
+    /// BX commun ARM (delta 8) et Thumb (delta 4).
+    fn exec_branch_exchange(&mut self, rm: u8, fetch: u32, delta: u32) -> u64 {
+        let target = self.operand_reg(rm, fetch, delta);
+        if target & 1 == 1 {
+            // Vers Thumb : bit 0 -> drapeau T, adresse demi-mot.
+            self.registers.set_flag(FLAG_T, true);
+            self.set_pc(target & !1);
+        } else {
+            self.registers.set_flag(FLAG_T, false);
+            self.set_pc(target & !3);
+        }
+        CYCLES_PER_INSTRUCTION
+    }
+
+    /// Positionne N et Z ; C et V ne sont modifiés que si renseignés.
+    fn set_flags_result(&mut self, value: u32, carry: Option<bool>, overflow: Option<bool>) {
+        self.registers.set_flag(FLAG_N, value >> 31 == 1);
+        self.registers.set_flag(FLAG_Z, value == 0);
+        if let Some(carry) = carry {
+            self.registers.set_flag(FLAG_C, carry);
+        }
+        if let Some(overflow) = overflow {
+            self.registers.set_flag(FLAG_V, overflow);
+        }
+    }
 }
 
 // ============================================================================
 // ALU et Barrel Shifter (fonctions pures)
 // ============================================================================
+
+/// Additionne un offset signé à une base sans conversion de signe.
+fn add_signed(base: u32, offset: i32) -> u32 {
+    base.wrapping_add(u32::from_ne_bytes(offset.to_ne_bytes()))
+}
+
+/// Traduit une opération ALU Thumb (format 4) en opération `Data Processing`.
+fn alu_op_of_thumb(op: ThumbAluOp) -> AluOp {
+    match op {
+        ThumbAluOp::And => AluOp::And,
+        ThumbAluOp::Eor => AluOp::Eor,
+        ThumbAluOp::Orr => AluOp::Orr,
+        ThumbAluOp::Bic => AluOp::Bic,
+        ThumbAluOp::Mvn => AluOp::Mvn,
+        ThumbAluOp::Tst => AluOp::Tst,
+        ThumbAluOp::Cmp => AluOp::Sub,
+        ThumbAluOp::Cmn => AluOp::Add,
+        ThumbAluOp::Adc => AluOp::Adc,
+        ThumbAluOp::Sbc => AluOp::Sbc,
+        // Décalages / multiplication / négation : gérés séparément.
+        ThumbAluOp::Lsl
+        | ThumbAluOp::Lsr
+        | ThumbAluOp::Asr
+        | ThumbAluOp::Ror
+        | ThumbAluOp::Neg
+        | ThumbAluOp::Mul => AluOp::And,
+    }
+}
 
 /// Fusionne les champs `c/x/s/f` d'un MSR dans `old`.
 fn merge_psr(old: u32, new: u32, mask: u8) -> u32 {

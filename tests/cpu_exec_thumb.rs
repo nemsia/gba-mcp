@@ -1,8 +1,8 @@
 //! Tests d'acceptation de l'**exécuteur Thumb** (ticket S1-06).
 //!
-//! Périmètre `@qa-reviewer`. Tous ces tests sont `#[ignore = "WIP"]` : le mode
-//! Thumb n'est pas encore exécuté (`Cpu::step_instruction` retourne `0` tant
-//! que `feat/cpu-exec-thumb` n'a pas livré les formats 1 à 19).
+//! Périmètre `@qa-reviewer`. Ces tests étaient `#[ignore = "WIP"]` tant que le
+//! mode Thumb n'était pas exécuté ; la branche `feat/cpu-exec-thumb` les a
+//! activés avec l'implémentation des 19 formats.
 //!
 //! Bus à mémoire plate fourni par [`common`] (ADR-003). Encodages vérifiés
 //! contre un désassembleur de référence (Capstone).
@@ -33,7 +33,6 @@ fn une_machine_thumb(program: &[u16]) -> Cpu<FlatBus> {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn movs_imm_met_a_jour_le_registre_et_le_pc_de_2() {
     let mut cpu = une_machine_thumb(&[0x2042]); // MOV r0, #0x42
 
@@ -46,7 +45,6 @@ fn movs_imm_met_a_jour_le_registre_et_le_pc_de_2() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn adds_imm8_positionne_les_drapeaux() {
     let mut cpu = une_machine_thumb(&[0x3142]); // ADDS r1, #0x42
     cpu.registers_mut().set(1, 1);
@@ -61,7 +59,6 @@ fn adds_imm8_positionne_les_drapeaux() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn subs_registre_sans_emprunt() {
     // SUBS r2, r0, r5 : 10 - 4 = 6, pas d'emprunt -> C = 1.
     let mut cpu = une_machine_thumb(&[0x1B42]);
@@ -78,7 +75,6 @@ fn subs_registre_sans_emprunt() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn operation_alu_format_4() {
     // EORS r2, r0 : 0x0F ^ 0xFF = 0xF0 (drapeaux mis à jour).
     let mut cpu = une_machine_thumb(&[0x4042]);
@@ -93,7 +89,6 @@ fn operation_alu_format_4() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn lecture_de_pc_donne_pc_plus_4_en_mode_thumb() {
     // ADR r0, #0 (format 12) : base = PC aligné + 4 (pipeline Thumb).
     let mut cpu = une_machine_thumb(&[0xA000]);
@@ -105,7 +100,6 @@ fn lecture_de_pc_donne_pc_plus_4_en_mode_thumb() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn stockage_et_relecture_offset_imm_5_bits() {
     // STR r2, [r0, #4] ; LDR r2, [r0, #4].
     let mut cpu = une_machine_thumb(&[0x6042, 0x6842]);
@@ -121,7 +115,6 @@ fn stockage_et_relecture_offset_imm_5_bits() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn push_puis_pop_restaur_la_pile_et_le_registre() {
     // PUSH {r0} puis POP {r0}.
     let mut cpu = une_machine_thumb(&[0xB401, 0xBC01]);
@@ -138,7 +131,6 @@ fn push_puis_pop_restaur_la_pile_et_le_registre() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branche_conditionnelle_prenante_saute_une_instruction() {
     // MOVS r0, #0 (Z = 1) ; BEQ +0 -> cible = fetch + 4 ;
     // MOV r1, #1 est sauté ; MOV r1, #0x42 s'exécute.
@@ -158,7 +150,6 @@ fn branche_conditionnelle_prenante_saute_une_instruction() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branche_conditionnelle_non_prenante_continue() {
     // MOVS r1, #1 (Z = 0) ; BEQ : condition fausse -> PC + 2.
     let mut cpu = une_machine_thumb(&[0x2101, 0xD000]);
@@ -171,7 +162,6 @@ fn branche_conditionnelle_non_prenante_continue() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branche_avec_liaison_sur_deux_demi_mots() {
     // F000 F800 : BL. Capstone donne la cible (ROM_BASE + 4) : le préfixe
     // arme LR, le suffixe branche et pose LR = (retour) | 1.
@@ -186,7 +176,6 @@ fn branche_avec_liaison_sur_deux_demi_mots() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branch_exchange_retourne_en_mode_arm() {
     // BX lr avec un LR aligné sur mot -> T = 0, PC aligné sur 4.
     let mut cpu = une_machine_thumb(&[0x4770]);
