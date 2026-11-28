@@ -12,8 +12,6 @@
 //! | `1` | échec d'exécution (ROM absente/invalide) |
 //! | `2` | erreur d'arguments (`--rom` manquant, valeur invalide) |
 
-mod flat_bus;
-
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -21,7 +19,7 @@ use std::path::Path;
 use gba_core::Machine;
 use gba_cpu::Cpu;
 
-use flat_bus::FlatBus;
+use gba_mem::MemoryMap as FlatBus;
 
 /// Aide à l'utilisation.
 pub const USAGE: &str = "Usage : gba-cli --rom <fichier.gba> [--frames <n>] [--trace]

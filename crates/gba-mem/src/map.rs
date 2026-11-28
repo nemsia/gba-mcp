@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 const BIOS_SIZE: usize = 0x4000;
 /// Taille de l'EWRAM (256 Ko).
 const EWRAM_SIZE: usize = 0x4_0000;
+/// Base de la RAM interne (IWRAM).
+pub const IWRAM_BASE: u32 = 0x0300_0000;
 /// Taille de l'IWRAM (32 Ko).
 const IWRAM_SIZE: usize = 0x8000;
 /// Fenêtre d'I/O (1 Ko).

@@ -88,7 +88,7 @@ fn run_reference_suite(rom_path: &str, verdict_register: u8) -> Option<u32> {
         .get(usize::from(verdict_register))
         .unwrap_or(u32::MAX);
     eprintln!(
-        "{rom_path} : verdict r12 = {verdict} après {} cycles",
+        "{rom_path} : verdict r{verdict_register} = {verdict} après {} cycles",
         cpu.cycle()
     );
     Some(verdict)

@@ -74,3 +74,11 @@ Questions ouvertes n°2 et n°3 du [backlog Sprint 1](../../roadmap/backlog-spri
   - le DoD d'un Sprint qui mobilise les suites de référence doit être constaté
     **en local** (`GBA_REF_ROMS=1`), le rapport d'audit de PR le mentionne ;
   - la duplication `flat_bus` (tests + CLI) est à supprimer dès `gba-mem`.
+
+## Évolution (S2-09)
+
+La duplication « assumée et temporaire » de `FlatBus` (`tests/` + `gba-cli`)
+a été **levée** : le dépôt ne compte plus qu'une seule implémentation de bus,
+[`gba_mem::MemoryMap`] (régions, miroirs, bus 8 bits, DISPSTAT/VCOUNT réels,
+IRQ, Timers, DMA). `tests/common` ne fournit plus que des alias, et le
+binaire `gba-cli` dépend directement de `gba-mem`.
