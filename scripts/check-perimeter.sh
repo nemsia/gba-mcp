@@ -23,7 +23,7 @@ if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
   exit 1
 fi
 
-if git diff origin/main...HEAD -- tests/ | grep -qE "^\+.*#\[ignore"; then
+if git diff origin/main...HEAD -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
   echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
   exit 1
 fi

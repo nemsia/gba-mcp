@@ -33,7 +33,7 @@ pub mod registers;
 
 pub use cpu::Cpu;
 pub use decode::{
-    AluOp, ArmKind, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Operand, Shift, ShiftOp,
-    ThumbKind, decode_arm, decode_thumb,
+    AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Operand,
+    Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
 pub use registers::{CpuMode, FLAG_C, FLAG_F, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z, Registers};

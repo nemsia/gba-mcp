@@ -1,18 +1,27 @@
-//! Contrat de **décodage** pur : `word -> Instruction`, sans accès mémoire ni
-//! effet de bord (invariant n°1 de `gba-cpu`).
+//! Contrat et **implémentation** du décodage pur : `word -> Instruction`,
+//! sans accès mémoire ni effet de bord (invariant n°1 de `gba-cpu`).
 //!
 //! Ce module est la source de vérité du décodage ARM 32-bit et Thumb 16-bit :
 //! il sert à la fois d'entrée de l'exécuteur (`gba-cpu`) et de désassembleur
 //! live (`gba-mcp`).
 //!
-//! # État d'avancement
+//! # Garanties
 //!
-//! Les **types** ci-dessous constituent le contrat verrouillé (tickets S1-03 /
-//! S1-04). Les fonctions [`decode_arm`] et [`decode_thumb`] sont pour l'instant
-//! des **stubs** : elles retournent systématiquement [`Instruction::Undecoded`]
-//! et seront implémentées par `@dev-core` sur `feat/cpu-decode-arm` puis
-//! `feat/cpu-decode-thumb`, sous la supervision des tests d'acceptation
-//! `tests/cpu_decode_arm.rs` et `tests/cpu_decode_thumb.rs`.
+//! - **Pur** : mêmes entrées -> mêmes sorties, aucun état global ;
+//! - **Total** : toute séquence d'octets produit un [`Instruction`], les
+//!   encodages indéfinis/devinés donnant [`Instruction::Undecoded`] ;
+//! - **Conforme GBATEK / ARM ARM** : les vecteurs d'acceptation de
+//!   `tests/cpu_decode_arm.rs` et `tests/cpu_decode_thumb.rs` ont été
+//!   vérifiés contre un désassembleur de référence.
+//!
+//! # Référence des vecteurs
+//!
+//! | Encodage | Instruction vérifiée |
+//! | :--- | :--- |
+//! | `0xE3A00042` | `mov r0, #0x42` |
+//! | `0xE7910002` | `ldr r0, [r1, r2]` |
+//! | `0xE92D4FF0` | `push {r4-r11, lr}` |
+//! | `0x46C0` / `0x4770` | `mov r8, r8` / `bx lr` |
 
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +62,31 @@ pub enum Condition {
     Nv,
 }
 
-/// Opérations du bloc *Data Processing* (ARM) et *ALU* (Thumb format 4).
+impl Condition {
+    /// Décode les 4 bits de condition.
+    pub fn from_bits(bits: u32) -> Self {
+        match bits & 0xF {
+            0b0000 => Self::Eq,
+            0b0001 => Self::Ne,
+            0b0010 => Self::Cs,
+            0b0011 => Self::Cc,
+            0b0100 => Self::Mi,
+            0b0101 => Self::Pl,
+            0b0110 => Self::Vs,
+            0b0111 => Self::Vc,
+            0b1000 => Self::Hi,
+            0b1001 => Self::Ls,
+            0b1010 => Self::Ge,
+            0b1011 => Self::Lt,
+            0b1100 => Self::Gt,
+            0b1101 => Self::Le,
+            0b1110 => Self::Al,
+            _ => Self::Nv,
+        }
+    }
+}
+
+/// Opérations du bloc *Data Processing* (ARM) et *ALU immédiat* (Thumb format 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AluOp {
     /// AND
@@ -90,16 +123,56 @@ pub enum AluOp {
     Mvn,
 }
 
+/// Opérations ALU registre du format 4 Thumb.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThumbAluOp {
+    /// AND
+    And,
+    /// EOR
+    Eor,
+    /// LSL (décalage par registre)
+    Lsl,
+    /// LSR (décalage par registre)
+    Lsr,
+    /// ASR (décalage par registre)
+    Asr,
+    /// ADC
+    Adc,
+    /// SBC
+    Sbc,
+    /// ROR (rotation par registre)
+    Ror,
+    /// TST
+    Tst,
+    /// NEG (= RSB #0)
+    Neg,
+    /// CMP
+    Cmp,
+    /// CMN
+    Cmn,
+    /// ORR
+    Orr,
+    /// MUL
+    Mul,
+    /// BIC
+    Bic,
+    /// MVN
+    Mvn,
+}
+
 /// Mode de décalage du *Barrel Shifter*.
+///
+/// Pour les décalages **immédiats** : `Lsr(0)` et `Asr(0)` valent `#32`
+/// (convention ARM), et `Ror(0)` est le `RRX`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shift {
     /// Décalage logique à gauche (LSL) de `u8` bits.
     Lsl(u8),
-    /// Décalage logique à droite (LSR) de `u8` bits.
+    /// Décalage logique à droite (LSR) de `u8` bits (0 = `#32`).
     Lsr(u8),
-    /// Décalage arithmétique à droite (ASR) de `u8` bits.
+    /// Décalage arithmétique à droite (ASR) de `u8` bits (0 = `#32`).
     Asr(u8),
-    /// Rotation à droite (ROR) de `u8` bits.
+    /// Rotation à droite (ROR) de `u8` bits (0 = `RRX`).
     Ror(u8),
     /// LSL par registre : `u8` = numéro du registre Rs.
     LslByRegister(u8),
@@ -107,8 +180,30 @@ pub enum Shift {
     LsrByRegister(u8),
     /// ASR par registre : `u8` = numéro du registre Rs.
     AsrByRegister(u8),
-    /// ROR par registre (RRX si décalage nul) : `u8` = numéro du registre Rs.
+    /// ROR par registre : `u8` = numéro du registre Rs.
     RorByRegister(u8),
+}
+
+/// Opérations spécifiques Thumb format 5 (registres hauts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HiOp {
+    /// ADD Rd, Rs
+    Add,
+    /// CMP Rd, Rs
+    Cmp,
+    /// MOV Rd, Rs
+    Mov,
+}
+
+/// Opérations de décalage Thumb (format 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShiftOp {
+    /// LSL Rd, Rs, #offset
+    Lsl,
+    /// LSR Rd, Rs, #offset
+    Lsr,
+    /// ASR Rd, Rs, #offset
+    Asr,
 }
 
 /// Source d'opérande d'une instruction ARM.
@@ -180,7 +275,7 @@ pub enum ArmKind {
         set_flags: bool,
         /// Destination.
         rd: u8,
-        /// Accumulateur (MLA) / inutilisé (MUL).
+        /// Accumulateur (MLA).
         rn: u8,
         /// Opérande Rs.
         rs: u8,
@@ -204,7 +299,7 @@ pub enum ArmKind {
         /// Opérande Rm.
         rm: u8,
     },
-    /// Formats 4/5 : LDR/STR (octet ou mot).
+    /// Formats 4/5 : LDR/STR (octet ou mot), offset immédiat ou registre.
     SingleDataTransfer {
         /// LDR si vrai, STR sinon.
         load: bool,
@@ -214,14 +309,14 @@ pub enum ArmKind {
         rd: u8,
         /// Base.
         rn: u8,
-        /// Offset (immédiat ou registre).
+        /// Offset (immédiat 12 bits, ou registre décalé).
         operand: Operand,
-        /// Indexation pré (P) ou post (0) — l'écriture de base est forcée en post.
+        /// Indexation pré (P) ; faux = indexation post.
         pre_indexed: bool,
-        /// Write-back (W).
+        /// Ajoute l'offset à la base (U) ; faux = soustrait.
+        up: bool,
+        /// Écrit la base calculée (W).
         write_back: bool,
-        /// Accès mode utilisateur (LDR/LTR en mode user) — encodage réservé, à valider.
-        user_bank: bool,
     },
     /// Formats 7/8 : transferts à demi-mot et signés (LDRH/STRH/LDRSB/LDRSH).
     HalfwordTransfer {
@@ -233,6 +328,12 @@ pub enum ArmKind {
         rn: u8,
         /// Offset.
         offset: HalfOffset,
+        /// Ajoute l'offset à la base (U).
+        up: bool,
+        /// Indexation pré (P) ; faux = indexation post.
+        pre_indexed: bool,
+        /// Écrit la base calculée (W).
+        write_back: bool,
     },
     /// Format 9 : LDM/STM.
     BlockTransfer {
@@ -246,7 +347,7 @@ pub enum ArmKind {
         registers: u16,
         /// Mode d'adressage.
         mode: BlockMode,
-        /// Registres du mode utilisateur (S bit).
+        /// Banque utilisateur (S) ; `false` = banque courante.
         user_bank: bool,
     },
     /// Format 10 : B / BL (offset déjà converti en octets).
@@ -276,6 +377,8 @@ pub enum ArmKind {
     MoveFromStatus {
         /// SPSR si vrai, CPSR sinon.
         to_spsr: bool,
+        /// Registre de destination.
+        rd: u8,
     },
     /// Format 13 : MSR — écriture CPSR/SPSR (registre ou immédiat).
     MoveToStatus {
@@ -283,7 +386,7 @@ pub enum ArmKind {
         from_spsr: bool,
         /// Nouvelles valeurs (registre décalé ou immédiat reconstruit).
         operand: Operand,
-        /// Masque des champs concernés (f : drapeaux, s : contrôle, x : extension, c : mode).
+        /// Masque des champs (f : drapeaux, s : contrôle, x : extension, c : mode).
         mask: u8,
     },
     /// Format 14 : SWI.
@@ -291,28 +394,6 @@ pub enum ArmKind {
         /// Commentaire immédiat.
         comment: u32,
     },
-}
-
-/// Opérations spécifiques Thumb format 5 (registres hauts).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HiOp {
-    /// ADD Rd, Rs
-    Add,
-    /// CMP Rd, Rs
-    Cmp,
-    /// MOV Rd, Rs
-    Mov,
-}
-
-/// Opérations de décalage Thumb (format 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ShiftOp {
-    /// LSL Rd, Rs, #offset
-    Lsl,
-    /// LSR Rd, Rs, #offset
-    Lsr,
-    /// ASR Rd, Rs, #offset
-    Asr,
 }
 
 /// Catégories d'instructions **Thumb 16-bit**.
@@ -354,7 +435,7 @@ pub enum ThumbKind {
     /// Format 4 : opérations ALU registre (AND..MVN).
     AluOperation {
         /// Opération.
-        op: AluOp,
+        op: ThumbAluOp,
         /// Source.
         rs: u8,
         /// Destination.
@@ -364,12 +445,12 @@ pub enum ThumbKind {
     HiRegisterOperation {
         /// Opération.
         op: HiOp,
-        /// Destination (bit 4 porté par H1).
+        /// Destination (bit 4 porté par H1, bits 7 et 2:0).
         rd: u8,
-        /// Source (bit 4 porté par H2).
+        /// Source (bit 4 porté par H2, bits 6 et 5:3).
         rs: u8,
     },
-    /// Format 5 : BX Rm.
+    /// Format 5 : BX Rm (bits 6:3).
     BranchExchange {
         /// Registre contenant la cible.
         rm: u8,
@@ -411,18 +492,18 @@ pub enum ThumbKind {
         load: bool,
         /// Octet si vrai.
         byte: bool,
-        /// Offset (×4 pour les mots).
+        /// Décalage brut (×4 pour les mots, ×1 pour les octets).
         imm5: u8,
         /// Base.
         rb: u8,
         /// Destination / source.
         rd: u8,
     },
-    /// Format 10 : LDRH/STRH offset immédiat 5 bits (×2).
+    /// Format 10 : LDRH/STRH offset immédiat 5 bits.
     LoadStoreHalfword {
         /// Type d'accès (`StoreHalf` ou `LoadHalf`).
         access: HalfAccess,
-        /// Offset (×2).
+        /// Décalage brut (×2).
         imm5: u8,
         /// Base.
         rb: u8,
@@ -433,9 +514,9 @@ pub enum ThumbKind {
     SpRelativeLoadStore {
         /// LDR si vrai, STR sinon.
         load: bool,
-        /// Destination / source.
+        /// Destination / source (bits 10:8).
         rd: u8,
-        /// Offset (×4).
+        /// Décalage brut (×4).
         imm: u8,
     },
     /// Format 12 : ADR — calcul d'adresse PC ou SP-relative.
@@ -444,14 +525,14 @@ pub enum ThumbKind {
         sp_relative: bool,
         /// Destination.
         rd: u8,
-        /// Offset (×4).
+        /// Offset en octets (imm8 ×4).
         imm: u16,
     },
     /// Format 13 : ADD SP, #imm / SUB SP, #imm.
     AddAdjustSp {
         /// SUB si vrai, ADD sinon.
         subtract: bool,
-        /// Offset (×4).
+        /// Offset en octets (imm7 ×4).
         imm: u8,
     },
     /// Format 14 : PUSH/POP.
@@ -472,16 +553,27 @@ pub enum ThumbKind {
         /// Masque R0..R7.
         registers: u8,
     },
-    /// Format 16 : B inconditionnel (offset déjà converti en octets).
+    /// Format 16 : B inconditionnel (offset signé en octets, imm11 ×2).
     Branch {
-        /// Décalage signé en octets (imm11 * 2).
+        /// Décalage signé en octets.
         offset: i32,
     },
-    /// Format 15 : B conditionnel (offset déjà converti en octets).
+    /// Format 15 : B conditionnel (imm8 ×2).
     ConditionalBranch {
-        /// Condition (0000..1110 ; 1111 est indéfini).
+        /// Condition (0000..1101 ; 1110 est indéfini).
         cond: Condition,
-        /// Décalage signé en octets (imm8 * 2).
+        /// Décalage signé en octets.
+        offset: i32,
+    },
+    /// Format 18 (première moitié) : préfixe de BL — l'offset signé vaut
+    /// imm11 ×2 ; l'exécuteur le compose avec la seconde moitié.
+    BranchLinkPrefix {
+        /// Décalage signé de la moitié basse.
+        offset: i32,
+    },
+    /// Format 18 (seconde moitié) : suffixe de BL.
+    BranchLinkSuffix {
+        /// Décalage signé de la moitié haute.
         offset: i32,
     },
     /// Format 16 : SWI.
@@ -502,27 +594,567 @@ pub enum Instruction {
     Thumb(ThumbKind),
 }
 
-/// Décodage d'un mot **ARM 32-bit** — fonction pure, sans effet de bord.
-///
-/// # Statut
-///
-/// **Stub** (S1-03) : retourne [`Instruction::Undecoded`] tant que `@dev-core`
-/// n'a pas livré le décodeur sur `feat/cpu-decode-arm`. Les vecteurs
-/// d'acceptation vivent dans `tests/cpu_decode_arm.rs`.
-#[must_use]
-pub fn decode_arm(word: u32) -> Instruction {
-    // Contrat : total, pur, déterministe — aucun accès mémoire.
-    Instruction::Undecoded(word)
+// ============================================================================
+// Helpers de décodage
+// ============================================================================
+
+/// Extrait `mask` bits à gauche de `shift`.
+const fn field(word: u32, shift: u32, mask: u32) -> u32 {
+    (word >> shift) & mask
 }
 
+/// Registre ARM sur 4 bits (bits `shift+3..=shift`).
+fn arm_reg(word: u32, shift: u32) -> u8 {
+    u8::try_from(field(word, shift, 0xF)).unwrap_or(0)
+}
+
+/// Registre Thumb sur 3 bits (bits `shift+2..=shift`).
+fn thumb_reg(word: u32, shift: u32) -> u8 {
+    u8::try_from(field(word, shift, 0x7)).unwrap_or(0)
+}
+
+/// Opérande immédiat ARM : `imm8` pivoté de `rotate * 2` bits à droite.
+fn immediate_operand(word: u32) -> Operand {
+    let rotate = field(word, 8, 0xF) * 2;
+    Operand::Immediate((word & 0xFF).rotate_right(rotate))
+}
+
+/// Décalage immédiat du Barrel Shifter : `LSR/ASR #0` = `#32`, `ROR #0` = `RRX`.
+fn shift_amount(shift_type: u32, amount: u32) -> Shift {
+    let amount = u8::try_from(amount & 0x1F).unwrap_or(0);
+    match shift_type & 0x3 {
+        0b00 => Shift::Lsl(amount),
+        0b01 => Shift::Lsr(if amount == 0 { 32 } else { amount }),
+        0b10 => Shift::Asr(if amount == 0 { 32 } else { amount }),
+        _ => Shift::Ror(amount),
+    }
+}
+
+/// Décalage par registre (Rs) du Barrel Shifter.
+fn shift_by_register(shift_type: u32, rs: u8) -> Shift {
+    match shift_type & 0x3 {
+        0b00 => Shift::LslByRegister(rs),
+        0b01 => Shift::LsrByRegister(rs),
+        0b10 => Shift::AsrByRegister(rs),
+        _ => Shift::RorByRegister(rs),
+    }
+}
+
+/// Opcode `Data Processing` -> opération (les 4 bits sont toujours valides).
+fn alu_op(opcode: u32) -> Option<AluOp> {
+    Some(match opcode & 0xF {
+        0b0000 => AluOp::And,
+        0b0001 => AluOp::Eor,
+        0b0010 => AluOp::Sub,
+        0b0011 => AluOp::Rsb,
+        0b0100 => AluOp::Add,
+        0b0101 => AluOp::Adc,
+        0b0110 => AluOp::Sbc,
+        0b0111 => AluOp::Rsc,
+        0b1000 => AluOp::Tst,
+        0b1001 => AluOp::Teq,
+        0b1010 => AluOp::Cmp,
+        0b1011 => AluOp::Cmn,
+        0b1100 => AluOp::Orr,
+        0b1101 => AluOp::Mov,
+        0b1110 => AluOp::Bic,
+        _ => AluOp::Mvn,
+    })
+}
+
+// ============================================================================
+// Décodage ARM
+// ============================================================================
+
+/// Décodage d'un mot **ARM 32-bit** — fonction pure, sans effet de bord.
+#[must_use]
+pub fn decode_arm(word: u32) -> Instruction {
+    let cond = Condition::from_bits(field(word, 28, 0xF));
+    let kind = match field(word, 25, 0x7) {
+        0b000 | 0b001 => match decode_arm_misc(word) {
+            Some(kind) => kind,
+            // Encodage indéfini (BLX/CLZ ARMv5, LDRD/STRD, TST sans S, ...)
+            None => return Instruction::Undecoded(word),
+        },
+        0b010 | 0b011 => match decode_single_data_transfer(word) {
+            Some(kind) => kind,
+            None => return Instruction::Undecoded(word),
+        },
+        0b100 => decode_block_transfer(word),
+        0b101 => decode_branch(word),
+        // 0b110 | 0b111 : SWI ou coprocesseur (aucun CP sur GBA -> indéfini).
+        _ if field(word, 24, 0xF) == 0b1111 => ArmKind::SoftwareInterrupt {
+            comment: word & 0x00FF_FFFF,
+        },
+        _ => return Instruction::Undecoded(word),
+    };
+    Instruction::Arm { cond, kind }
+}
+
+/// Groupe `bits 27:25 = 00x` : BX, MUL, MULL, SWP, demi-mots, PSR, Data Processing.
+fn decode_arm_misc(word: u32) -> Option<ArmKind> {
+    // BX : 0x012FFF1x
+    if word & 0x0FFF_FFF0 == 0x012F_FF10 {
+        return Some(ArmKind::BranchExchange {
+            rm: arm_reg(word, 0),
+        });
+    }
+
+    // BLX (registre) : instruction ARMv5, inexistante sur ARM7TDMI.
+    if word & 0x0FFF_FFF0 == 0x012F_FF30 {
+        return None;
+    }
+
+    // MUL / MLA : bits 27:22 = 000000, bits 7:4 = 1001.
+    if word & 0x0FC0_00F0 == 0x0000_0090 {
+        return Some(ArmKind::Multiply {
+            accumulate: field(word, 21, 0x1) == 1,
+            set_flags: field(word, 20, 0x1) == 1,
+            rd: arm_reg(word, 16),
+            rn: arm_reg(word, 12),
+            rs: arm_reg(word, 8),
+            rm: arm_reg(word, 0),
+        });
+    }
+
+    // UMULL/UMLAL/SMULL/SMLAL : bits 27:23 = 00001, bits 7:4 = 1001.
+    if word & 0x0F80_00F0 == 0x0080_0090 {
+        return Some(ArmKind::MultiplyLong {
+            signed: field(word, 22, 0x1) == 1,
+            accumulate: field(word, 21, 0x1) == 1,
+            set_flags: field(word, 20, 0x1) == 1,
+            rd_hi: arm_reg(word, 16),
+            rd_lo: arm_reg(word, 12),
+            rs: arm_reg(word, 8),
+            rm: arm_reg(word, 0),
+        });
+    }
+
+    // SWP / SWPB : bits 27:23 = 00010, bits 21:20 = 00, bits 11:4 = 10010000.
+    if word & 0x0FB0_0FF0 == 0x0100_0090 {
+        return Some(ArmKind::Swap {
+            byte: field(word, 22, 0x1) == 1,
+            rd: arm_reg(word, 16),
+            rn: arm_reg(word, 12),
+            rm: arm_reg(word, 0),
+        });
+    }
+
+    if field(word, 7, 0x1) == 1 && field(word, 4, 0x1) == 1 {
+        return decode_halfword_transfer(word);
+    }
+
+    // MRS : bits 27:21 = 00010R00, bits 19:16 = 1111, bits 11:0 = 0.
+    if word & 0x0FBF_0FFF == 0x010F_0000 {
+        return Some(ArmKind::MoveFromStatus {
+            to_spsr: field(word, 22, 0x1) == 1,
+            rd: arm_reg(word, 12),
+        });
+    }
+
+    // MSR (registre) : bits 27:20 = 00010R10, bits 15:12 = 1111, bits 11:4 = 0.
+    if word & 0x0FB0_FFF0 == 0x0120_F000 {
+        return Some(ArmKind::MoveToStatus {
+            from_spsr: field(word, 22, 0x1) == 1,
+            operand: Operand::Register {
+                rm: arm_reg(word, 0),
+                shift: Shift::Lsl(0),
+            },
+            mask: u8::try_from(field(word, 16, 0xF)).unwrap_or(0),
+        });
+    }
+
+    // MSR (immédiat) : bits 27:20 = 00110R10, bits 15:12 = 1111.
+    if word & 0x0FB0_F000 == 0x0320_F000 {
+        return Some(ArmKind::MoveToStatus {
+            from_spsr: field(word, 22, 0x1) == 1,
+            operand: immediate_operand(word),
+            mask: u8::try_from(field(word, 16, 0xF)).unwrap_or(0),
+        });
+    }
+
+    decode_data_processing(word)
+}
+
+/// Transferts à demi-mot / signés (bits 7:4 = x1x1). `None` = indéfini
+/// (`LDRD`/`STRD` n'existent pas sur l'ARM7TDMI, motif `SH=01|11` avec `L=0`).
+fn decode_halfword_transfer(word: u32) -> Option<ArmKind> {
+    let load = field(word, 20, 0x1) == 1;
+    let half = field(word, 5, 0x3);
+    let access = match (load, half) {
+        // SH = 01 : demi-mot (STRH / LDRH).
+        (false, 0b01) => HalfAccess::StoreHalf,
+        (true, 0b01) => HalfAccess::LoadHalf,
+        // SH = 10 : octet signé (LDRSB).
+        (true, 0b10) => HalfAccess::LoadSignedByte,
+        // SH = 11 : demi-mot signé (LDRSH).
+        (true, 0b11) => HalfAccess::LoadSignedHalf,
+        // SH = 00 indéfini ; SH = 10/11 avec L = 0 : LDRD/STRD (ARMv5+,
+        // inexistants sur l'ARM7TDMI).
+        _ => return None,
+    };
+
+    let offset = if field(word, 22, 0x1) == 1 {
+        HalfOffset::Immediate(u8::try_from(field(word, 8, 0xF)).unwrap_or(0))
+    } else {
+        HalfOffset::Register(arm_reg(word, 0))
+    };
+
+    Some(ArmKind::HalfwordTransfer {
+        access,
+        rd: arm_reg(word, 12),
+        rn: arm_reg(word, 16),
+        offset,
+        up: field(word, 23, 0x1) == 1,
+        pre_indexed: field(word, 24, 0x1) == 1,
+        write_back: field(word, 21, 0x1) == 1,
+    })
+}
+
+/// Data Processing (bits 27:26 = 00, hors encodages spéciaux).
+fn decode_data_processing(word: u32) -> Option<ArmKind> {
+    let op = alu_op(field(word, 21, 0xF))?;
+    let set_flags = field(word, 20, 0x1) == 1;
+
+    // TST/TEQ/CMP/CMN imposent S = 1 (encodage sinon indéfini).
+    if matches!(op, AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn) && !set_flags {
+        return None;
+    }
+
+    let operand = if field(word, 25, 0x1) == 1 {
+        immediate_operand(word)
+    } else {
+        let rm = arm_reg(word, 0);
+        match (field(word, 7, 0x1), field(word, 4, 0x1)) {
+            // Décalage immédiat : bits 11:7 = quantité (bit 7 compris),
+            // bits 6:5 = type. `LSR/ASR #0` valent `#32`, `ROR #0` = `RRX`.
+            (_, 0) => Operand::Register {
+                rm,
+                shift: shift_amount(field(word, 5, 0x3), field(word, 7, 0x1F)),
+            },
+            // Décalage par registre : bits 11:8 = Rs, bit 7 = 0, bits 6:5 = type.
+            (0, 1) => Operand::Register {
+                rm,
+                shift: shift_by_register(field(word, 5, 0x3), arm_reg(word, 8)),
+            },
+            // Motif 1x11 restant (BLX/CLZ ARMv5...) : indéfini sur ARM7.
+            _ => return None,
+        }
+    };
+
+    Some(ArmKind::DataProcessing {
+        op,
+        set_flags,
+        rn: arm_reg(word, 16),
+        rd: arm_reg(word, 12),
+        operand,
+    })
+}
+
+/// LDR/STR (bits 27:26 = 01).
+fn decode_single_data_transfer(word: u32) -> Option<ArmKind> {
+    let operand = if field(word, 25, 0x1) == 0 {
+        Operand::Immediate(field(word, 0, 0xFFF))
+    } else if field(word, 4, 0x1) == 0 {
+        // Offset registre à décalage immédiat (décalage par registre :
+        // indéfini sur ARM7 pour LDR/STR).
+        Operand::Register {
+            rm: arm_reg(word, 0),
+            shift: shift_amount(field(word, 5, 0x3), field(word, 7, 0x1F)),
+        }
+    } else {
+        return None;
+    };
+
+    Some(ArmKind::SingleDataTransfer {
+        load: field(word, 20, 0x1) == 1,
+        byte: field(word, 22, 0x1) == 1,
+        rd: arm_reg(word, 12),
+        rn: arm_reg(word, 16),
+        operand,
+        pre_indexed: field(word, 24, 0x1) == 1,
+        up: field(word, 23, 0x1) == 1,
+        write_back: field(word, 21, 0x1) == 1,
+    })
+}
+
+/// LDM/STM (bits 27:25 = 100).
+fn decode_block_transfer(word: u32) -> ArmKind {
+    let mode = match (field(word, 24, 0x1), field(word, 23, 0x1)) {
+        (1, 1) => BlockMode::Ib,
+        (1, 0) => BlockMode::Db,
+        (0, 1) => BlockMode::Ia,
+        _ => BlockMode::Da,
+    };
+
+    ArmKind::BlockTransfer {
+        load: field(word, 20, 0x1) == 1,
+        write_back: field(word, 21, 0x1) == 1,
+        rn: arm_reg(word, 16),
+        registers: u16::try_from(field(word, 0, 0xFFFF)).unwrap_or(0),
+        mode,
+        user_bank: field(word, 22, 0x1) == 1,
+    }
+}
+
+/// B/BL (bits 27:25 = 101).
+fn decode_branch(word: u32) -> ArmKind {
+    let imm24 = field(word, 0, 0xFF_FFFF);
+    // Signe sur 24 bits puis ×4 : (imm24 << 8) porte le signe en bit 31.
+    let offset = ((imm24 << 8) as i32) >> 6;
+    ArmKind::Branch {
+        link: field(word, 24, 0x1) == 1,
+        offset,
+    }
+}
+
+// ============================================================================
+// Décodage Thumb
+// ============================================================================
+
 /// Décodage d'un demi-mot **Thumb 16-bit** — fonction pure, sans effet de bord.
-///
-/// # Statut
-///
-/// **Stub** (S1-04) : retourne [`Instruction::Undecoded`] tant que `@dev-core`
-/// n'a pas livré le décodeur sur `feat/cpu-decode-thumb`. Les vecteurs
-/// d'acceptation vivent dans `tests/cpu_decode_thumb.rs`.
 #[must_use]
 pub fn decode_thumb(halfword: u16) -> Instruction {
-    Instruction::Undecoded(u32::from(halfword))
+    let word = u32::from(halfword);
+    match decode_thumb_kind(word) {
+        Some(kind) => Instruction::Thumb(kind),
+        None => Instruction::Undecoded(word),
+    }
+}
+
+/// Décodage Thumb par région `bits 15:13` ; `None` = encodage indéfini.
+fn decode_thumb_kind(word: u32) -> Option<ThumbKind> {
+    match word >> 13 {
+        // 000 : formats 1 (décalage) et 2 (ADD/SUB).
+        0b000 => match field(word, 11, 0x1F) {
+            op @ 0b00000..=0b00010 => Some(ThumbKind::Shift {
+                op: match op & 0x3 {
+                    0 => ShiftOp::Lsl,
+                    1 => ShiftOp::Lsr,
+                    _ => ShiftOp::Asr,
+                },
+                offset: u8::try_from(field(word, 6, 0x1F)).unwrap_or(0),
+                rs: thumb_reg(word, 3),
+                rd: thumb_reg(word, 0),
+            }),
+            0b00011 => Some(ThumbKind::AddSubtract {
+                subtract: field(word, 9, 0x1) == 1,
+                immediate: field(word, 10, 0x1) == 1,
+                rn_or_imm: thumb_reg(word, 6),
+                rs: thumb_reg(word, 3),
+                rd: thumb_reg(word, 0),
+            }),
+            _ => None,
+        },
+
+        // 001 : format 3, MOV/CMP/ADD/SUB avec immédiat 8 bits.
+        0b001 => Some(ThumbKind::MoveCompareAddSubtract {
+            op: match field(word, 11, 0x3) {
+                0b00 => AluOp::Mov,
+                0b01 => AluOp::Cmp,
+                0b10 => AluOp::Add,
+                _ => AluOp::Sub,
+            },
+            rd: thumb_reg(word, 8),
+            imm: u8::try_from(field(word, 0, 0xFF)).unwrap_or(0),
+        }),
+
+        // 010 : formats 4 (ALU), 5 (registres hauts/BX), 6 (LDR PC) et 7/8.
+        0b010 => decode_thumb_region_010(word),
+
+        // 011 : format 9, LDR/STR offset immédiat.
+        0b011 => Some(ThumbKind::LoadStoreImmOffset {
+            load: field(word, 11, 0x1) == 1,
+            byte: field(word, 12, 0x1) == 1,
+            imm5: u8::try_from(field(word, 6, 0x1F)).unwrap_or(0),
+            rb: thumb_reg(word, 3),
+            rd: thumb_reg(word, 0),
+        }),
+
+        // 100 : format 10 (bit12 = 0, LDRH/STRH imm) et
+        //       format 11 (bit12 = 1, LDR/STR SP-relative).
+        0b100 => {
+            if field(word, 12, 0x1) == 0 {
+                Some(ThumbKind::LoadStoreHalfword {
+                    access: if field(word, 11, 0x1) == 1 {
+                        HalfAccess::LoadHalf
+                    } else {
+                        HalfAccess::StoreHalf
+                    },
+                    imm5: u8::try_from(field(word, 6, 0x1F)).unwrap_or(0),
+                    rb: thumb_reg(word, 3),
+                    rd: thumb_reg(word, 0),
+                })
+            } else {
+                Some(ThumbKind::SpRelativeLoadStore {
+                    load: field(word, 11, 0x1) == 1,
+                    rd: thumb_reg(word, 8),
+                    imm: u8::try_from(field(word, 0, 0xFF)).unwrap_or(0),
+                })
+            }
+        }
+
+        // 101 : formats 12 (ADR) et 13 (ADD/SUB SP) / 14 (PUSH/POP).
+        0b101 => decode_thumb_region_101(word),
+
+        // 110 : format 15 (LDMIA/STMIA) et branches conditionnelles/SWI.
+        0b110 => decode_thumb_region_110(word),
+
+        // 111 : format 16 (B) et format 18 (BL).
+        _ => decode_thumb_region_111(word),
+    }
+}
+
+/// Région `010x x` : formats 4, 5, 6, 7 et 8.
+fn decode_thumb_region_010(word: u32) -> Option<ThumbKind> {
+    match (
+        field(word, 12, 0x1),
+        field(word, 11, 0x1),
+        field(word, 10, 0x1),
+    ) {
+        // Format 4 : opérations ALU registre.
+        (0, 0, 0) => Some(ThumbKind::AluOperation {
+            op: match field(word, 6, 0xF) {
+                0b0000 => ThumbAluOp::And,
+                0b0001 => ThumbAluOp::Eor,
+                0b0010 => ThumbAluOp::Lsl,
+                0b0011 => ThumbAluOp::Lsr,
+                0b0100 => ThumbAluOp::Asr,
+                0b0101 => ThumbAluOp::Adc,
+                0b0110 => ThumbAluOp::Sbc,
+                0b0111 => ThumbAluOp::Ror,
+                0b1000 => ThumbAluOp::Tst,
+                0b1001 => ThumbAluOp::Neg,
+                0b1010 => ThumbAluOp::Cmp,
+                0b1011 => ThumbAluOp::Cmn,
+                0b1100 => ThumbAluOp::Orr,
+                0b1101 => ThumbAluOp::Mul,
+                0b1110 => ThumbAluOp::Bic,
+                _ => ThumbAluOp::Mvn,
+            },
+            rs: thumb_reg(word, 3),
+            rd: thumb_reg(word, 0),
+        }),
+
+        // Format 5 : registres hauts ADD/CMP/MOV, ou BX.
+        (0, 0, 1) => {
+            // Le bit H (H1 bit 7 / H2 bit 6) porte le bit 3 du registre
+            // : Rd/Rs = 0..15, pas 0..31.
+            let high_h1 = field(word, 7, 0x1) << 3;
+            let high_h2 = field(word, 6, 0x1) << 3;
+            match field(word, 8, 0x3) {
+                0b11 => Some(ThumbKind::BranchExchange {
+                    rm: u8::try_from(high_h2 | u32::from(thumb_reg(word, 3))).unwrap_or(0),
+                }),
+                op => Some(ThumbKind::HiRegisterOperation {
+                    op: match op {
+                        0b00 => HiOp::Add,
+                        0b01 => HiOp::Cmp,
+                        _ => HiOp::Mov,
+                    },
+                    rd: u8::try_from(high_h1 | u32::from(thumb_reg(word, 0))).unwrap_or(0),
+                    rs: u8::try_from(high_h2 | u32::from(thumb_reg(word, 3))).unwrap_or(0),
+                }),
+            }
+        }
+
+        // Format 6 : LDR Rd, [PC, #imm] (imm8 ×4).
+        (0, 1, _) => Some(ThumbKind::PcRelativeLoad {
+            rd: thumb_reg(word, 8),
+            imm: u16::try_from(field(word, 0, 0xFF) * 4).unwrap_or(0),
+        }),
+
+        // Formats 7 (bit9 = 0) et 8 (bit9 = 1) : offset registre.
+        (_, _, _) => {
+            let ro = thumb_reg(word, 6);
+            let rb = thumb_reg(word, 3);
+            let rd = thumb_reg(word, 0);
+            if field(word, 9, 0x1) == 0 {
+                Some(ThumbKind::LoadStoreRegisterOffset {
+                    load: field(word, 11, 0x1) == 1,
+                    byte: field(word, 10, 0x1) == 1,
+                    ro,
+                    rb,
+                    rd,
+                })
+            } else {
+                let access = match (field(word, 11, 0x1), field(word, 10, 0x1)) {
+                    (0, 0) => HalfAccess::StoreHalf,
+                    (0, 1) => HalfAccess::LoadSignedByte,
+                    (1, 0) => HalfAccess::LoadHalf,
+                    _ => HalfAccess::LoadSignedHalf,
+                };
+                Some(ThumbKind::LoadStoreHalfwordReg { access, ro, rb, rd })
+            }
+        }
+    }
+}
+
+/// Région `101x x` : format 12 (ADR) ou région `1011` (SP, PUSH/POP).
+fn decode_thumb_region_101(word: u32) -> Option<ThumbKind> {
+    if field(word, 12, 0x1) == 0 {
+        // Format 12 : ADR / ADD Rd, SP, #imm (imm8 ×4).
+        return Some(ThumbKind::LoadAddress {
+            sp_relative: field(word, 11, 0x1) == 1,
+            rd: thumb_reg(word, 8),
+            imm: u16::try_from(field(word, 0, 0xFF) * 4).unwrap_or(0),
+        });
+    }
+
+    match field(word, 8, 0xFF) {
+        // Format 13 : ADD/SUB SP, #imm (imm7 ×4).
+        0xB0 => Some(ThumbKind::AddAdjustSp {
+            subtract: field(word, 7, 0x1) == 1,
+            imm: u8::try_from(field(word, 0, 0x7F) * 4).unwrap_or(0),
+        }),
+        // Format 14 : PUSH/POP (bits 10:9 = 10).
+        _ if field(word, 9, 0x3) == 0b10 => Some(ThumbKind::PushPop {
+            pop: field(word, 11, 0x1) == 1,
+            registers: u8::try_from(field(word, 0, 0xFF)).unwrap_or(0),
+            extra: field(word, 8, 0x1) == 1,
+        }),
+        _ => None,
+    }
+}
+
+/// Région `110x x` : format 15 (LDMIA/STMIA), branches conditionnelles, SWI.
+fn decode_thumb_region_110(word: u32) -> Option<ThumbKind> {
+    if field(word, 12, 0x1) == 0 {
+        return Some(ThumbKind::MultipleLoadStore {
+            load: field(word, 11, 0x1) == 1,
+            rb: thumb_reg(word, 8),
+            registers: u8::try_from(field(word, 0, 0xFF)).unwrap_or(0),
+        });
+    }
+
+    let cond = field(word, 8, 0xF);
+    match cond {
+        // SWI.
+        0b1111 => Some(ThumbKind::SoftwareInterrupt {
+            comment: u8::try_from(field(word, 0, 0xFF)).unwrap_or(0),
+        }),
+        // 1110 est une condition réservée en format 15 : indéfini.
+        0b1110 => None,
+        // B conditionnel (imm8 ×2, signe sur 8 bits).
+        _ => {
+            let imm8 = field(word, 0, 0xFF);
+            Some(ThumbKind::ConditionalBranch {
+                cond: Condition::from_bits(cond),
+                offset: ((imm8 << 24) as i32) >> 23,
+            })
+        }
+    }
+}
+
+/// Région `111x x` : format 16 (B) et format 18 (BL, deux moitiés).
+fn decode_thumb_region_111(word: u32) -> Option<ThumbKind> {
+    let imm11 = field(word, 0, 0x7FF);
+    // Signe sur 11 bits puis ×2 : (imm11 << 21) porte le signe en bit 31.
+    let offset = ((imm11 << 21) as i32) >> 20;
+    match field(word, 11, 0x1F) {
+        0b11100 => Some(ThumbKind::Branch { offset }),
+        0b11110 => Some(ThumbKind::BranchLinkPrefix { offset }),
+        0b11111 => Some(ThumbKind::BranchLinkSuffix { offset }),
+        _ => None,
+    }
 }

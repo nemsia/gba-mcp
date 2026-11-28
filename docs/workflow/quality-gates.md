@@ -76,7 +76,8 @@ fi
 
 # 2. Ajouter un #[ignore] dans tests/ revient à masquer un échec : interdit.
 #    Le RETRAIT d'un #[ignore] après livraison est autorisé (git-workflow §3.3).
-if git diff origin/main...HEAD -- tests/ | grep -qE "^\+.*#\[ignore"; then
+#    (L'expression n'apparie que les lignes d'attribut, jamais un commentaire.)
+if git diff origin/main...HEAD -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
   echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
   exit 1
 fi

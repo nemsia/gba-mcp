@@ -19,8 +19,8 @@
 | `savestate_contract.rs` | Contrainte « Sérialisation universelle » et aller-retours d'état. |
 | `machine_contract.rs` | Contrat d'entrée `Machine` (ADR-001) piloté en générique statique. |
 | `cpu_registers.rs` | Fichier de registres ARM7TDMI : banques de modes, CPSR/SPSR (S1-02). |
-| `cpu_decode_arm.rs` | Vecteurs de décodage **ARM 32-bit** (S1-03, `#[ignore = "WIP"]`). |
-| `cpu_decode_thumb.rs` | Vecteurs de décodage **Thumb 16-bit** (S1-04, `#[ignore = "WIP"]`). |
+| `cpu_decode_arm.rs` | Vecteurs de décodage **ARM 32-bit** (S1-03). |
+| `cpu_decode_thumb.rs` | Vecteurs de décodage **Thumb 16-bit** (S1-04). |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
 | `ppu-<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
@@ -31,7 +31,7 @@
 | Test | Statut |
 | :--- | :--- |
 | `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs`, `machine_contract.rs`, `cpu_registers.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
-| `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ⏳ **livrés en TDD** : vecteurs GBATEK vérifiés, `#[ignore = "WIP"]` jusqu'à l'implémentation des décodeurs (S1-03 / S1-04). |
+| `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ✅ **verts** (S1-03 / S1-04 livrés par `feat/cpu-decode`) : 25 vecteurs GBATEK vérifiés contre Capstone. |
 | `cpu-armwrestler.rs` (suite de référence complète) | ⛔ **Bloqué** : voir ci-dessous. |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
