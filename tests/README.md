@@ -21,7 +21,8 @@
 | `cpu_registers.rs` | Fichier de registres ARM7TDMI : banques de modes, CPSR/SPSR (S1-02). |
 | `cpu_decode_arm.rs` | Vecteurs de décodage **ARM 32-bit** (S1-03). |
 | `cpu_decode_thumb.rs` | Vecteurs de décodage **Thumb 16-bit** (S1-04). |
-| `cpu_exec_arm.rs` | Exécuteur ARM : drapeaux, pipeline `PC + 8`, mémoire, branches (S1-05, `#[ignore = "WIP"]`). |
+| `cpu_exec_arm.rs` | Exécuteur ARM : drapeaux, pipeline `PC + 8`, mémoire, branches (S1-05). |
+| `cpu_exec_thumb.rs` | Exécuteur Thumb : formats 1 à 19, pipeline `PC + 4` (S1-06, `#[ignore = "WIP"]`). |
 | `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/ROM. |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
@@ -34,7 +35,8 @@
 | :--- | :--- |
 | `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs`, `machine_contract.rs`, `cpu_registers.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
 | `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ✅ **verts** (S1-03 / S1-04 livrés par `feat/cpu-decode`) : 25 vecteurs GBATEK vérifiés contre Capstone. |
-| `cpu_exec_arm.rs` | ⏳ **livrés en TDD** : 13 tests `#[ignore = "WIP"]` prêts pour `feat/cpu-exec-arm` (S1-05). |
+| `cpu_exec_arm.rs` | ✅ **verts** (S1-05 livré par `feat/cpu-exec-arm`) : 13 tests d'exécution ARM. |
+| `cpu_exec_thumb.rs` | ⏳ **livrés en TDD** : 11 tests `#[ignore = "WIP"]` prêts pour `feat/cpu-exec-thumb` (S1-06). |
 | `cpu-armwrestler.rs` (suite de référence complète) | ⛔ **Bloqué** : voir ci-dessous. |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
