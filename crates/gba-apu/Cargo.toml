@@ -1,0 +1,18 @@
+# ============================================================================
+# gba-apu — Audio PSG + Direct Sound FIFO (périmètre exclusif de @dev-media)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-apu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gba-core = { workspace = true }
+
+[lints]
+workspace = true

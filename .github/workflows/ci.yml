@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  gate:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # nécessaire au contrôle des périmètres (diff origin/main...HEAD)
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Garde-fous (fmt, clippy, check, test)
+        run: ./scripts/gate.sh
+
+      - name: Contrôle des périmètres de branches
+        run: ./scripts/check-perimeter.sh

@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+*.swp
+.DS_Store
+
+# ROMs et sauvegardes : jamais versionnées (droits des suites de test communautaires)
+/roms/
+*.gba
+*.agb
+*.bin
+*.sav
+
+# Traceurs locaux
+*.profraw
+perf.data*

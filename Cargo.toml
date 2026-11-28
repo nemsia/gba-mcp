@@ -1,0 +1,92 @@
+# ============================================================================
+# Workspace GBA-MCP — Émulateur Game Boy Advance en Rust
+# Source de vérité : docs/architecture/workspace-and-rules.md
+# Périmètre exclusif : @architect (voir docs/AGENTS.md)
+# ============================================================================
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/gba-core",
+    "crates/gba-cpu",
+    "crates/gba-mem",
+    "crates/gba-ppu",
+    "crates/gba-apu",
+    "crates/gba-mcp",
+    "crates/gba-app",
+]
+
+# ----------------------------------------------------------------------------
+# Crate racine : ne contient AUCUNE logique d'émulation.
+# Il héberge uniquement les cibles transverses du dépôt :
+#   - tests/   (suites d'intégration — périmètre de @qa-reviewer)
+#   - benches/ (benchmarks criterion — périmètre de @qa-reviewer)
+# ----------------------------------------------------------------------------
+[package]
+name = "gba-emu"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Contrats partagés — toute structure d'état matériel doit dériver Serialize/Deserialize.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Outils de vérification de performance (périmètre @qa-reviewer).
+criterion = "0.5"
+
+# Dépendances inter-crates (chemins relatifs, aucune publication sur crates.io).
+gba-core = { path = "crates/gba-core" }
+gba-cpu = { path = "crates/gba-cpu" }
+gba-mem = { path = "crates/gba-mem" }
+gba-ppu = { path = "crates/gba-ppu" }
+gba-apu = { path = "crates/gba-apu" }
+gba-mcp = { path = "crates/gba-mcp" }
+gba-app = { path = "crates/gba-app" }
+
+# ----------------------------------------------------------------------------
+# Garde-fous transformés en erreurs de compilation (docs/workflow/quality-gates.md)
+# ----------------------------------------------------------------------------
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+# Interdit les crashs brutaux dans le code des agents
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+# Impose une gestion propre des conversions numériques (critique sur émulateur 8/16/32-bit)
+cast_lossless = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+# Même philosophie pour le crate racine, qui déclare ses propres lints via [lints].
+[lints]
+workspace = true
+
+[dev-dependencies]
+gba-core = { workspace = true }
+serde_json = { workspace = true }
+criterion = { workspace = true }
+
+[[bench]]
+name = "scheduler"
+harness = false
+
+# L'émulation doit rester prévisible et performante en release.
+[profile.release]
+lto = "thin"
+codegen-units = 1

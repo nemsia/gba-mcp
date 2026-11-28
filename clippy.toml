@@ -1,0 +1,7 @@
+# Réglages Clippy du workspace.
+#
+# La règle « zéro panique » (docs/AGENTS.md) s'applique au code des bibliothèques
+# (crates/*). Les tests et benchmarks sont exemptés : un `unwrap()` sur une valeur
+# garantie par un fixture est idiomatique et n'affecte jamais la production.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

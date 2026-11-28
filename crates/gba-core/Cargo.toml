@@ -1,0 +1,18 @@
+# ============================================================================
+# gba-core — Contrats partagés du workspace (périmètre exclusif de @architect)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+
+[lints]
+workspace = true

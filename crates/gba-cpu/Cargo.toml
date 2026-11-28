@@ -1,0 +1,18 @@
+# ============================================================================
+# gba-cpu — Cœur ARM7TDMI (périmètre exclusif de @dev-core)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-cpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gba-core = { workspace = true }
+
+[lints]
+workspace = true

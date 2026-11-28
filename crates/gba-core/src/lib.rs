@@ -1,0 +1,39 @@
+//! `gba-core` — **contrats partagés** du projet GBA-MCP.
+//!
+//! Ce crate est la source de vérité des interfaces inter-crates : traits
+//! fondamentaux, constantes matérielles GBATEK et types d'état sérialisables.
+//!
+//! # Invariants
+//!
+//! - **Zéro logique métier** : aucune instruction CPU, aucun rendu, aucun son.
+//!   Si une évolution d'interface est nécessaire, elle passe par `@architect`
+//!   sur une branche `arch/*` (voir `docs/agents/architect.md`).
+//! - **Sérialisation universelle** : toute structure d'état matériel dérive
+//!   [`serde::Serialize`] et [`serde::Deserialize`] (contrainte du mode
+//!   *Time-Travel*, voir [`savestate::Savestate`]).
+//! - **Déterminisme strict** : aucun accès à l'horloge système ni génération
+//!   aléatoire ; tout est cadencé par le cycle courant du [`Scheduler`].
+//! - **Zéro panique** : les lints du workspace interdisent `.unwrap()`,
+//!   `.expect()` et `panic!()` dans ce crate.
+//!
+//! # Modules
+//!
+//! | Module | Contenu |
+//! | :--- | :--- |
+//! | [`constants`] | Constantes matérielles (horloge, résolution, cadence scanline). |
+//! | [`bus`] | Trait [`Bus`] : lectures/écritures mémoire du CPU et du PPU. |
+//! | [`scheduler`] | Ordonnanceur d'événements centralisé ([`Scheduler`]). |
+//! | [`savestate`] | Contrat [`Savestate`] appliqué à toute structure d'état. |
+
+pub mod bus;
+pub mod constants;
+pub mod savestate;
+pub mod scheduler;
+
+pub use bus::Bus;
+pub use constants::{
+    CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, MASTER_CLOCK_HZ, SCANLINES_PER_FRAME, SCREEN_HEIGHT,
+    SCREEN_WIDTH, VISIBLE_SCANLINES,
+};
+pub use savestate::Savestate;
+pub use scheduler::{CycleCount, Event, Scheduler};

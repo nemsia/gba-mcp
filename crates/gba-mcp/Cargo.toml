@@ -1,0 +1,23 @@
+# ============================================================================
+# gba-mcp — Time-Travel, désassembleur et serveur MCP (périmètre de @dev-mcp)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gba-core = { workspace = true }
+gba-cpu = { workspace = true } # décodeur uniquement (désassembleur live)
+serde = { workspace = true }
+serde_json = { workspace = true } # réponses JSON-RPC
+# Sprint 4 : compression des snapshots du Ring-Buffer
+# lz4_flex = "0.11"
+
+[lints]
+workspace = true

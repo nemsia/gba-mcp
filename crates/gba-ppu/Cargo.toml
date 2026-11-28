@@ -1,0 +1,18 @@
+# ============================================================================
+# gba-ppu — Rendu par scanline (périmètre exclusif de @dev-media)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-ppu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gba-core = { workspace = true }
+
+[lints]
+workspace = true

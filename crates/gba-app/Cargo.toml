@@ -1,0 +1,28 @@
+# ============================================================================
+# gba-app — Application desktop (périmètre exclusif de @dev-media)
+# Voir docs/architecture/workspace-and-rules.md
+# ============================================================================
+
+[package]
+name = "gba-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+gba-core = { workspace = true }
+gba-cpu = { workspace = true }
+gba-mem = { workspace = true }
+gba-ppu = { workspace = true }
+gba-apu = { workspace = true }
+gba-mcp = { workspace = true } # hooks de pilotage externe
+
+# Sprint 3-4 : fenêtre et sortie audio (à activer au moment de l'implémentation
+# pour ne pas ralentir le build des garde-fous tant que le rendu n'existe pas).
+# eframe = { version = "0.29", features = ["default_fonts", "glow"] }
+# cpal = "0.15"
+
+[lints]
+workspace = true

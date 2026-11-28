@@ -1,0 +1,4 @@
+# Toolchain unique pour l'agent local et la CI (doc : docs/workflow/quality-gates.md)
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]
