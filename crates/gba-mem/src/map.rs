@@ -34,6 +34,16 @@ const DISPSTAT_HBLANK_IRQ: u8 = 0b0001_0000;
 const DISPSTAT_VCOUNT_IRQ: u8 = 0b0010_0000;
 /// Masque des bits matériels en écriture (lecture seule).
 const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
+/// Début des registres Timer (`TM0CNT_L` = `0x0400_0100`, pas de 8).
+const TIMER_BASE: usize = 0x100;
+/// `TMxCNT_H` : enable (bit 7).
+const TIMER_ENABLE: u8 = 0x80;
+/// `TMxCNT_H` : IRQ de débordement (bit 6).
+const TIMER_IRQ: u8 = 0x40;
+/// `TMxCNT_H` : mode cascade / comptage sur débordement du timer n-1 (bit 2).
+const TIMER_CASCADE: u8 = 0x04;
+/// `TMxCNT_H` : préscaleur (bits 1..0) : 0=1, 1=64, 2=256, 3=1024.
+const TIMER_PRESCALER_MASK: u8 = 0x03;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -83,6 +93,10 @@ pub struct MemoryMap {
     pending: Vec<Event>,
     /// Dernière scanline observée (détection du front VCount, S2-08).
     last_line: u8,
+    /// Valeurs de recharge (`TMxCNT_L` en écriture) des 4 Timers.
+    timer_reload: [u16; 4],
+    /// Accumulateurs fractionnaires des préscaleurs (S2-06).
+    timer_fraction: [u64; 4],
 }
 
 impl Default for MemoryMap {
@@ -111,6 +125,127 @@ impl MemoryMap {
             frame_base: 0,
             pending: Vec::new(),
             last_line: 0,
+            timer_reload: [0; 4],
+            timer_fraction: [0; 4],
+        }
+    }
+
+    /// Compteur courant du Timer `index` (TMxCNT_L en lecture).
+    fn timer_counter(&self, index: usize) -> u16 {
+        let offset = TIMER_BASE + index * 8;
+        let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
+        let high = u16::from(self.io.get(offset + 1).copied().unwrap_or(0));
+        low | (high << 8)
+    }
+
+    /// Écrit le compteur courant du Timer `index`.
+    fn set_timer_counter(&mut self, index: usize, value: u16) {
+        let offset = TIMER_BASE + index * 8;
+        let bytes = value.to_le_bytes();
+        if let Some(slot) = self.io.get_mut(offset) {
+            *slot = bytes[0];
+        }
+        if let Some(slot) = self.io.get_mut(offset + 1) {
+            *slot = bytes[1];
+        }
+    }
+
+    /// Écriture d'un octet d'un registre Timer (S2-06) :
+    /// - `TMxCNT_L` (slots 0/1) : valeur de RECHARGE par octet ;
+    /// - `TMxCNT_H` (slot 4) : contrôle ; un front montant d'`enable`
+    ///   recharge le compteur (GBATEK).
+    fn write_timer(&mut self, offset: usize, value: u8) {
+        let slot = offset - TIMER_BASE;
+        let index = slot / 8;
+        let within = slot % 8;
+        if index > 3 {
+            return;
+        }
+        match within {
+            0 | 1 => {
+                let current = self.timer_reload[index];
+                let updated = if within == 0 {
+                    (current & 0xFF00) | u16::from(value)
+                } else {
+                    (current & 0x00FF) | (u16::from(value) << 8)
+                };
+                self.timer_reload[index] = updated;
+            }
+            4 => {
+                let control_offset = TIMER_BASE + index * 8 + 4;
+                let previous = self.io.get(control_offset).copied().unwrap_or(0);
+                if let Some(slot) = self.io.get_mut(control_offset) {
+                    *slot = value;
+                }
+                if value & TIMER_ENABLE != 0 && previous & TIMER_ENABLE == 0 {
+                    self.timer_fraction[index] = 0;
+                    self.set_timer_counter(index, self.timer_reload[index]);
+                }
+            }
+            _ => {
+                if let Some(slot) = self.io.get_mut(offset) {
+                    *slot = value;
+                }
+            }
+        }
+    }
+
+    /// Avance les 4 Timers de `cycles` et gère les débordements (S2-06).
+    fn update_timers(&mut self, cycles: u64) {
+        if cycles == 0 {
+            return;
+        }
+        let mut overflows = [0_u64; 4];
+        for index in 0..4 {
+            let control = self
+                .io
+                .get(TIMER_BASE + index * 8 + 4)
+                .copied()
+                .unwrap_or(0);
+            if control & TIMER_ENABLE == 0 {
+                continue;
+            }
+
+            let increments = if control & TIMER_CASCADE != 0 {
+                // Cascade : horloge = débordements du timer précédent.
+                if index == 0 { 0 } else { overflows[index - 1] }
+            } else {
+                let prescaler = match control & TIMER_PRESCALER_MASK {
+                    0 => 1,
+                    1 => 64,
+                    2 => 256,
+                    _ => 1024,
+                };
+                self.timer_fraction[index] += cycles;
+                let steps = self.timer_fraction[index] / prescaler;
+                self.timer_fraction[index] %= prescaler;
+                steps
+            };
+            if increments == 0 {
+                continue;
+            }
+
+            // Simulation des débordements avec recharge (GBATEK).
+            let reload = u64::from(self.timer_reload[index]);
+            let mut counter = u64::from(self.timer_counter(index));
+            let mut remaining = increments;
+            while remaining > 0 {
+                let until_overflow = 0x1_0000_u64.saturating_sub(counter).max(1);
+                if remaining < until_overflow {
+                    counter += remaining;
+                    remaining = 0;
+                } else {
+                    remaining -= until_overflow;
+                    counter = reload;
+                    overflows[index] = overflows[index].saturating_add(1);
+                }
+            }
+            self.set_timer_counter(index, u16::try_from(counter & 0xFFFF).unwrap_or(0));
+
+            if overflows[index] > 0 && control & TIMER_IRQ != 0 {
+                // GBA : débordements Timer0..3 = IF bits 3..6.
+                self.set_interrupt_flag(3 + u8::try_from(index).unwrap_or(0));
+            }
         }
     }
 
@@ -153,6 +288,7 @@ impl MemoryMap {
     /// fin de trame à `228 × 1232`) — ADR-004 §1.
     pub fn tick(&mut self, cycles: u64) {
         self.scheduler.advance(cycles);
+        self.update_timers(cycles);
         while let Some((_, event)) = self.next_event() {
             self.pending.push(event);
             self.record(event);
@@ -333,6 +469,13 @@ impl Bus for MemoryMap {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        // Timers : recharge (TMxCNT_L) et contrôle (TMxCNT_H) par octet.
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if (TIMER_BASE..TIMER_BASE + 0x20).contains(&offset) {
+                self.write_timer(offset, value);
+                return;
+            }
+        }
         // DISPSTAT : bits 0..2 en lecture seule ; VCOUNT : lecture seule (S2-08).
         if let Some((Region::Io, offset)) = Self::locate(addr) {
             if offset == DISPSTAT_OFFSET {
