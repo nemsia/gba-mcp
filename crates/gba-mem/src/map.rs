@@ -44,6 +44,18 @@ const TIMER_IRQ: u8 = 0x40;
 const TIMER_CASCADE: u8 = 0x04;
 /// `TMxCNT_H` : préscaleur (bits 1..0) : 0=1, 1=64, 2=256, 3=1024.
 const TIMER_PRESCALER_MASK: u8 = 0x03;
+/// Début des registres DMA (`DMA0SAD` = `0x0400_00B0`).
+const DMA_BASE: usize = 0xB0;
+/// Registres par canal : SAD(4) + DAD(4) + CNT_L(2) + CNT_H(2).
+const DMA_STRIDE: usize = 12;
+/// `CNT_H` (octet haut) : enable (bit 15 -> bit 7 de l'octet).
+const DMA_ENABLE_HIGH: u8 = 0x80;
+/// `CNT_H` (octet haut) : mode de déclenchement (bits 14..13 -> bits 6..5).
+const DMA_TIMING_MASK: u8 = 0b0110_0000;
+/// `CNT_H` (octet bas) : répétition (bit 5).
+const DMA_REPEAT_LOW: u8 = 0x20;
+/// `CNT_H` (octet bas) : IRQ de fin de transfert (bit 2).
+const DMA_IRQ_LOW: u8 = 0x04;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -327,6 +339,113 @@ impl MemoryMap {
         std::mem::take(&mut self.pending)
     }
 
+    /// Registre 16 bits DMA (`CNT_L`, `CNT_H`).
+    fn dma_control16(&self, offset: usize) -> u16 {
+        let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
+        let high = u16::from(self.io.get(offset + 1).copied().unwrap_or(0));
+        low | (high << 8)
+    }
+
+    /// Registre 32 bits DMA (`SAD`, `DAD`).
+    fn dma_address32(&self, offset: usize) -> u32 {
+        let mut value = 0_u32;
+        for (index, shift) in [0u32, 8, 16, 24].iter().enumerate() {
+            let byte = self.io.get(offset + index).copied().unwrap_or(0);
+            value |= u32::from(byte) << shift;
+        }
+        value
+    }
+
+    /// Exécute le transfert du canal `index` (ticket S2-05).
+    ///
+    /// Simplification assumée : les adresses sont relues dans SAD/DAD à chaque
+    /// déclenchement (le latching matériel interviendra avec les suites
+    /// `mgba-emu/suite`, S2-10) ; le mode source « prohibé » (3) est traité
+    /// en accès fixe.
+    fn run_dma(&mut self, index: usize) {
+        let base = DMA_BASE + index * DMA_STRIDE;
+        let control = self.dma_control16(base + 10);
+        let word_transfer = control & 0x1000 != 0; // bit 12 = transfert de 32 bits
+        let count_field = self.dma_control16(base + 8);
+        let mut count = u32::from(count_field & 0x3FFF);
+        if count == 0 {
+            count = 0x4000; // 0 = 16384 transferts (GBATEK)
+        }
+
+        let dest_adjust = (control >> 8) & 3;
+        let src_adjust = (control >> 6) & 3;
+        let mut source = self.dma_address32(base);
+        let mut destination = self.dma_address32(base + 4);
+        let step = if word_transfer { 4_u32 } else { 2 };
+
+        for _ in 0..count {
+            if word_transfer {
+                let value = self.read32(source);
+                self.write32(destination, value);
+            } else {
+                let value = self.read16(source);
+                self.write16(destination, value);
+            }
+            source = match src_adjust {
+                0 => source.wrapping_add(step),
+                1 => source.wrapping_sub(step),
+                _ => source, // 2/3 : accès fixe (3 = prohibé en GBATEK)
+            };
+            destination = match dest_adjust {
+                // 3 = « incrément + rechargement » : équivalent incrément
+                // pour un transfert unique.
+                0 | 3 => destination.wrapping_add(step),
+                1 => destination.wrapping_sub(step),
+                _ => destination,
+            };
+        }
+
+        if control & u16::from(DMA_IRQ_LOW) != 0 {
+            // GBA : fin de transfert DMA0..3 = IF bits 8..11.
+            self.set_interrupt_flag(8 + u8::try_from(index).unwrap_or(0));
+        }
+    }
+
+    /// Déclenchement par événement (VBlank = 1, HBlank = 2) — ordre croissant
+    /// des canaux (priorité DMA0 > DMA1 > DMA2 > DMA3) ; sans bit `repeat`,
+    /// l'enable est automatiquement effacé après le transfert (GBATEK).
+    fn trigger_dma_for_event(&mut self, timing: u8) {
+        for index in 0..4 {
+            let base = DMA_BASE + index * DMA_STRIDE;
+            let high = self.io.get(base + 11).copied().unwrap_or(0);
+            let low = self.io.get(base + 10).copied().unwrap_or(0);
+            if high & DMA_ENABLE_HIGH == 0 {
+                continue;
+            }
+            if (high & DMA_TIMING_MASK) >> 5 != timing {
+                continue;
+            }
+            self.run_dma(index);
+            if low & DMA_REPEAT_LOW == 0 {
+                if let Some(slot) = self.io.get_mut(base + 11) {
+                    *slot &= !DMA_ENABLE_HIGH;
+                }
+            }
+        }
+    }
+
+    /// Écriture du registre de contrôle DMA (par octet).
+    fn write_dma_control(&mut self, offset: usize, value: u8) {
+        let base = DMA_BASE + (offset - DMA_BASE) / DMA_STRIDE * DMA_STRIDE;
+        if let Some(slot) = self.io.get_mut(offset) {
+            *slot = value;
+        }
+        // Octet haut (bits 15..8) : front ou maintien de l'enable -> déclenche
+        // le mode immédiat (timing 0) à chaque écriture.
+        if offset == base + 11 && value & DMA_ENABLE_HIGH != 0 {
+            let high = value;
+            if (high & DMA_TIMING_MASK) >> 5 == 0 {
+                let index = (base - DMA_BASE) / DMA_STRIDE;
+                self.run_dma(index);
+            }
+        }
+    }
+
     /// Prochain événement si son cycle d'échéance est atteint.
     fn next_event(&self) -> Option<(CycleCount, Event)> {
         let now = self.scheduler.now();
@@ -357,6 +476,7 @@ impl MemoryMap {
         match event {
             Event::HBlankStart => {
                 self.hblank_index = self.hblank_index.saturating_add(1);
+                self.trigger_dma_for_event(2);
                 // Le bit d'enregistrement DISPSTAT conditionne la requête (S2-04).
                 if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_HBLANK_IRQ != 0 {
                     self.set_interrupt_flag(1);
@@ -364,6 +484,7 @@ impl MemoryMap {
             }
             Event::VBlankStart => {
                 self.vblank_emitted = true;
+                self.trigger_dma_for_event(1);
                 if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_VBLANK_IRQ != 0 {
                     self.set_interrupt_flag(0);
                 }
@@ -469,6 +590,19 @@ impl Bus for MemoryMap {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        // DMA : SAD/DAD/CNT écrits octet à octet ; CNT_H déclenche le mode
+        // immédiat (S2-05).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if (DMA_BASE..DMA_BASE + 4 * DMA_STRIDE).contains(&offset) {
+                let within = (offset - DMA_BASE) % DMA_STRIDE;
+                if within == 10 || within == 11 {
+                    self.write_dma_control(offset, value);
+                } else if let Some(slot) = self.io.get_mut(offset) {
+                    *slot = value;
+                }
+                return;
+            }
+        }
         // Timers : recharge (TMxCNT_L) et contrôle (TMxCNT_H) par octet.
         if let Some((Region::Io, offset)) = Self::locate(addr) {
             if (TIMER_BASE..TIMER_BASE + 0x20).contains(&offset) {
