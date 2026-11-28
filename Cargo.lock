@@ -247,6 +247,7 @@ dependencies = [
  "gba-cli",
  "gba-core",
  "gba-cpu",
+ "gba-mem",
  "serde",
  "serde_json",
 ]

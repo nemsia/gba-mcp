@@ -1,0 +1,215 @@
+//! Carte mémoire complète de la GBA (ticket **S2-02**, ADR-004).
+//!
+//! Régions contiguës, miroirs matériels, fenêtre I/O — implémente
+//! [`gba_core::Bus`]. **Aucun timing** ici (ADR-004 §3) : le compteur
+//! d'accès reste à 0 jusqu'à S2-03/S2-12.
+
+use gba_core::Bus;
+use serde::{Deserialize, Serialize};
+
+/// Taille du BIOS (16 Ko).
+const BIOS_SIZE: usize = 0x4000;
+/// Taille de l'EWRAM (256 Ko).
+const EWRAM_SIZE: usize = 0x4_0000;
+/// Taille de l'IWRAM (32 Ko).
+const IWRAM_SIZE: usize = 0x8000;
+/// Fenêtre d'I/O (1 Ko).
+const IO_SIZE: usize = 0x400;
+/// DISPSTAT (`STAT_VBLANK_FLG = 1 shl 0`) : front alternant temporaire.
+const DISPSTAT_OFFSET: usize = 4;
+/// Palette (1 Ko).
+const PALETTE_SIZE: usize = 0x400;
+/// VRAM : 96 Ko utiles.
+const VRAM_SIZE: usize = 0x18_000;
+/// OAM (1 Ko).
+const OAM_SIZE: usize = 0x400;
+/// SRAM/Flash (64 Ko, bus 8 bits).
+const SRAM_SIZE: usize = 0x1_0000;
+/// Fenêtre GamePak : 32 Mo (miroirs 0x08/0x0A/0x0C).
+const ROM_WINDOW: u32 = 0x0200_0000;
+
+/// Régions physiques mappées.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Region {
+    Bios,
+    Ewram,
+    Iwram,
+    Io,
+    Palette,
+    Vram,
+    Oam,
+    Rom,
+    Sram,
+}
+
+/// Carte mémoire complète, sérialisable (état *Time-Travel*, ADR-001).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryMap {
+    bios: Vec<u8>,
+    ewram: Vec<u8>,
+    iwram: Vec<u8>,
+    io: Vec<u8>,
+    palette: Vec<u8>,
+    vram: Vec<u8>,
+    oam: Vec<u8>,
+    rom: Vec<u8>,
+    sram: Vec<u8>,
+}
+
+impl Default for MemoryMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MemoryMap {
+    /// Carte vide, toutes les régions à zéro (la ROM grossit à la demande
+    /// lors du chargement — aucune allocation dans les lectures).
+    pub fn new() -> Self {
+        Self {
+            bios: vec![0; BIOS_SIZE],
+            ewram: vec![0; EWRAM_SIZE],
+            iwram: vec![0; IWRAM_SIZE],
+            io: vec![0; IO_SIZE],
+            palette: vec![0; PALETTE_SIZE],
+            vram: vec![0; VRAM_SIZE],
+            oam: vec![0; OAM_SIZE],
+            rom: Vec::new(),
+            sram: vec![0; SRAM_SIZE],
+        }
+    }
+
+    /// Région + offset (miroirs appliqués) ; `None` = non mappé.
+    fn locate(addr: u32) -> Option<(Region, usize)> {
+        match addr >> 24 {
+            0x00 => Some((Region::Bios, masked(addr, 0x3FFF))),
+            0x02 => Some((Region::Ewram, masked(addr, 0x3_FFFF))),
+            0x03 => Some((Region::Iwram, masked(addr, 0x7FFF))),
+            0x04 => Some((Region::Io, masked(addr, 0x3FF))),
+            0x05 => Some((Region::Palette, masked(addr, 0x3FF))),
+            0x06 => Some((Region::Vram, vram_offset(masked(addr, 0x1_FFFF)))),
+            0x07 => Some((Region::Oam, masked(addr, 0x3FF))),
+            // GamePak : miroirs des fenêtres 0x08 / 0x0A / 0x0C (32 Mo chacune).
+            0x08..=0x0D => Some((Region::Rom, rom_offset(addr))),
+            0x0E => Some((Region::Sram, masked(addr, 0xFFFF))),
+            _ => None,
+        }
+    }
+
+    fn slice_of(&mut self, region: Region) -> &mut [u8] {
+        match region {
+            Region::Bios => &mut self.bios,
+            Region::Ewram => &mut self.ewram,
+            Region::Iwram => &mut self.iwram,
+            Region::Io => &mut self.io,
+            Region::Palette => &mut self.palette,
+            Region::Vram => &mut self.vram,
+            Region::Oam => &mut self.oam,
+            Region::Rom => &mut self.rom,
+            Region::Sram => &mut self.sram,
+        }
+    }
+}
+
+/// Masque d'adresse (miroirs matériels), conversion sans panic.
+fn masked(addr: u32, mask: u32) -> usize {
+    usize::try_from(addr & mask).unwrap_or(0)
+}
+
+/// Offset dans la fenêtre VRAM (fenêtre matérielle de 128 Ko) : les 32 Ko
+/// supérieures (0x0601_8000+) miroitent les 32 Ko initiales — règle à
+/// confirmer sur les démos TONC (Sprint 3).
+fn vram_offset(raw: usize) -> usize {
+    if raw >= VRAM_SIZE {
+        raw - VRAM_SIZE
+    } else {
+        raw
+    }
+}
+
+/// Offset GamePak dans la fenêtre de 32 Mo.
+fn rom_offset(addr: u32) -> usize {
+    usize::try_from(addr.wrapping_sub(0x0800_0000) % ROM_WINDOW).unwrap_or(0)
+}
+
+impl Bus for MemoryMap {
+    fn read8(&mut self, addr: u32) -> u8 {
+        match Self::locate(addr) {
+            // Hack temporaire (ADR-003) conservé jusqu'au vrai DISPSTAT (S2-08) :
+            // le bit VBlank alterne à chaque lecture pour débloquer m_vsync.
+            Some((Region::Io, DISPSTAT_OFFSET)) => {
+                let toggled = self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) ^ 0b1;
+                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
+                    *slot = toggled;
+                }
+                toggled
+            }
+            Some((Region::Rom, offset)) => self.rom.get(offset).copied().unwrap_or(0),
+            Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
+            None => 0,
+        }
+    }
+
+    fn read16(&mut self, addr: u32) -> u16 {
+        // Bus 8 bits du SRAM : l'octet est DUPliqué sur les deux lanes
+        // (GBATEK) — à confirmer par les save tests (S2-10).
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            let byte = self.read8(addr);
+            return u16::from(byte) | (u16::from(byte) << 8);
+        }
+        let low = u16::from(self.read8(addr));
+        let high = u16::from(self.read8(addr.wrapping_add(1)));
+        low | (high << 8)
+    }
+
+    fn read32(&mut self, addr: u32) -> u32 {
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            let byte = u32::from(self.read8(addr));
+            return byte | (byte << 8) | (byte << 16) | (byte << 24);
+        }
+        let low = u32::from(self.read16(addr));
+        let high = u32::from(self.read16(addr.wrapping_add(2)));
+        low | (high << 16)
+    }
+
+    fn write8(&mut self, addr: u32, value: u8) {
+        match Self::locate(addr) {
+            // BIOS = ROM : les écritures sont ignorées (GBATEK).
+            Some((Region::Bios, _)) => {}
+            Some((Region::Rom, offset)) => {
+                if offset >= self.rom.len() {
+                    self.rom.resize(offset + 1, 0);
+                }
+                self.rom[offset] = value;
+            }
+            Some((region, offset)) => {
+                if let Some(slot) = self.slice_of(region).get_mut(offset) {
+                    *slot = value;
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn write16(&mut self, addr: u32, value: u16) {
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            // Bus 8 bits : seul l'octet de poids faible est écrit (GBATEK).
+            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
+        self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+        self.write8(addr.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+    }
+
+    fn write32(&mut self, addr: u32, value: u32) {
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
+        self.write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+        self.write16(
+            addr.wrapping_add(2),
+            u16::try_from(value >> 16).unwrap_or(0),
+        );
+    }
+}
