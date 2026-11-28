@@ -28,6 +28,7 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Proj
 | :--- | :--- | :--- |
 | `arm.gba` (Jsmolka, MIT) | `r12 = 0` | ✅ **100 % — tous les tests passants** (7 473 cycles) |
 | `thumb.gba` (Jsmolka, MIT) | `r7 = 0` | ✅ **100 % — tous les tests passants** (6 935 cycles) |
+| `armwrestler.gba` (homebrew) | à déposer manuellement | 🟡 harnais livré (`tests/cpu_armwrestler.rs`) ; verdict à instruire à la 1re exécution (affichage VRAM, PPU Sprint 3) |
 
 **15 bugs CPU** ont été trouvés puis corrigés par ces suites (dont le groupe
 demi-mot déclenché par les immédiats, la quantité de décalage par registre,
