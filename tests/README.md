@@ -18,6 +18,9 @@
 | `contract_bus.rs` | Contrat `Bus` de `gba-core`, consommé en générique statique. |
 | `savestate_contract.rs` | Contrainte « Sérialisation universelle » et aller-retours d'état. |
 | `machine_contract.rs` | Contrat d'entrée `Machine` (ADR-001) piloté en générique statique. |
+| `cpu_registers.rs` | Fichier de registres ARM7TDMI : banques de modes, CPSR/SPSR (S1-02). |
+| `cpu_decode_arm.rs` | Vecteurs de décodage **ARM 32-bit** (S1-03, `#[ignore = "WIP"]`). |
+| `cpu_decode_thumb.rs` | Vecteurs de décodage **Thumb 16-bit** (S1-04, `#[ignore = "WIP"]`). |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
 | `ppu-<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
@@ -27,22 +30,22 @@
 
 | Test | Statut |
 | :--- | :--- |
-| `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs`, `machine_contract.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
+| `smoke.rs`, `gbatek_constants.rs`, `contract_bus.rs`, `savestate_contract.rs`, `machine_contract.rs`, `cpu_registers.rs` | ✅ verts : ils verrouillent les **contrats** livrés par `@architect`. |
+| `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ⏳ **livrés en TDD** : vecteurs GBATEK vérifiés, `#[ignore = "WIP"]` jusqu'à l'implémentation des décodeurs (S1-03 / S1-04). |
 | `cpu-armwrestler.rs` (suite de référence complète) | ⛔ **Bloqué** : voir ci-dessous. |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
 
 La *Definition of Done* du Sprint 1 exige l'exécution headless de la suite
-`armwrestler-gba`. Le contrat d'entrée unique est désormais livré
-(**ADR-001**, trait `gba_core::Machine`) : le harnais sait *quoi* appeler
-(`load_rom`, `step_instruction`, `run_frame`) mais ne peut pas encore *construire*
-une machine.
+`armwrestler-gba`. Le contrat d'entrée unique est livré (**ADR-001**, trait
+`gba_core::Machine`) et le type concret `gba_cpu::Cpu<B: Bus>` sait s'instancier
+sur un bus à mémoire plate. Il manque l'**exécution** : `step_instruction()`
+(pipeline à 3 étages + exécuteur, tickets S1-05 / S1-06) et l'implémentation de
+`Machine` pour `Cpu`.
 
-**Action attendue (ticket S1-02 du backlog) :** `@dev-core` livre le type
-concret `gba_cpu::Cpu<B: Bus>` sur `feat/cpu-decode-arm`, capable de s'instancier
-sur un bus à mémoire plate. Dès sa fusion, `@qa-reviewer` ouvre
-`test/cpu-armwrestler` avec les tests annotés `#[ignore = "WIP"]`, que
-`@dev-core` fera passer sur ses branches suivantes.
+**Action attendue :** `@dev-core` livre `step_instruction` sur
+`feat/cpu-exec-arm` ; `@qa-reviewer` ouvre alors `test/cpu-armwrestler` avec les
+tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 
 
 ## Harnais de ROMs

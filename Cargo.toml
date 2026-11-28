@@ -86,6 +86,7 @@ unused_workspace_dependencies = "allow"
 
 [dev-dependencies]
 gba-core = { workspace = true }
+gba-cpu = { workspace = true } # tests d'acceptation CPU (registres, décodeurs)
 serde = { workspace = true } # dérive Serialize/Deserialize dans les fixtures de tests
 serde_json = { workspace = true }
 criterion = { workspace = true }

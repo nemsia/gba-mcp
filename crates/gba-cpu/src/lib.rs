@@ -9,16 +9,31 @@
 //!
 //! # Invariants techniques
 //!
-//! 1. **Séparation stricte décodage / exécution** : le décodage est une
-//!    fonction pure retournant une structure d'instruction, sans accès mémoire
-//!    ni effet de bord. Elle est réutilisée comme désassembleur live par
-//!    `gba-mcp`.
+//! 1. **Séparation stricte décodage / exécution** : le décodage
+//!    ([`decode::decode_arm`], [`decode::decode_thumb`]) est une fonction pure
+//!    retournant un [`decode::Instruction`], sans accès mémoire ni effet de
+//!    bord. Elle est réutilisée comme désassembleur live par `gba-mcp`.
 //! 2. **Déterminisme strict** : aucun accès à l'horloge système, tout est
 //!    cadencé par les cycles du `Scheduler` porté par le bus.
 //! 3. Ce crate ne modifie jamais `gba-core` : toute évolution de contrat passe
 //!    par `@architect`.
 //!
-//! # État d'avancement
+//! # État d'avancement (Sprint 1)
 //!
-//! Squelette initial (Sprint 1 « Fondation & CPU ») : les modules
-//! décodeur/exécuteur sont à implémenter.
+//! | Élément | Ticket | Statut |
+//! | :--- | :--- | :--- |
+//! | Registres bankés ([`Registers`]) + CPSR/SPSR | S1-02 | ✅ livré (contrat + logique) |
+//! | Type [`Cpu`] générique sur le bus | S1-02 | ✅ livré (squelette, sans `step`) |
+//! | Décodeur ARM/Thumb ([`decode`]) | S1-03 / S1-04 | ⬜ **contrat livré, corps à implémenter** |
+//! | Exécuteur + pipeline | S1-05 / S1-06 | ⬜ à faire |
+
+pub mod cpu;
+pub mod decode;
+pub mod registers;
+
+pub use cpu::Cpu;
+pub use decode::{
+    AluOp, ArmKind, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Operand, Shift, ShiftOp,
+    ThumbKind, decode_arm, decode_thumb,
+};
+pub use registers::{CpuMode, FLAG_C, FLAG_F, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z, Registers};

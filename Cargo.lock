@@ -227,6 +227,7 @@ name = "gba-cpu"
 version = "0.1.0"
 dependencies = [
  "gba-core",
+ "serde",
 ]
 
 [[package]]
@@ -235,6 +236,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "gba-core",
+ "gba-cpu",
  "serde",
  "serde_json",
 ]
