@@ -236,7 +236,7 @@ impl<B: Bus> Cpu<B> {
             }
             // HLE BIOS au Sprint 2 : pour l'instant l'instruction est ignorée
             // (le PC a déjà avancé), ce qui laisse l'appelant continuer.
-            ArmKind::SoftwareInterrupt { comment: _ } => CYCLES_PER_INSTRUCTION,
+            ArmKind::SoftwareInterrupt { comment } => self.exec_swi(comment),
         }
     }
 
@@ -997,7 +997,7 @@ impl<B: Bus> Cpu<B> {
             }
 
             // HLE BIOS au Sprint 2 : ignorée, le PC a déjà avancé.
-            ThumbKind::SoftwareInterrupt { comment: _ } => CYCLES_PER_INSTRUCTION,
+            ThumbKind::SoftwareInterrupt { comment } => self.exec_swi(u32::from(comment)),
         }
     }
 
@@ -1200,6 +1200,47 @@ impl<B: Bus> Cpu<B> {
         CYCLES_PER_INSTRUCTION
     }
 
+    /// HLE BIOS minimal (ticket S2-07) : `Div` (0x06), `DivArm` (0x07),
+    /// `Sqrt` (0x08). Les autres appels restent des **no-op explicites**
+    /// (CpuSet, Halt, IntrWait : IRQ/PPU requis — tickets ultérieurs).
+    fn exec_swi(&mut self, comment: u32) -> u64 {
+        // Deux conventions de numéro : bits 16:23 (GBATEK, `swi 0x060000`)
+        // et commentaire direct (< 0x100, certains assembleurs).
+        let number = if comment < 0x100 {
+            comment
+        } else {
+            (comment >> 16) & 0xFF
+        };
+
+        match number {
+            // Div : r0 = r0 / r1, r1 = r0 % r1, r3 = |quotient| (GBATEK).
+            0x06 => {
+                let dividend = self.registers.get(0).unwrap_or(0);
+                let divisor = self.registers.get(1).unwrap_or(0);
+                let (quotient, remainder) = signed_div_mod(dividend, divisor);
+                let _ = self.registers.set(0, quotient);
+                let _ = self.registers.set(1, remainder);
+                let _ = self.registers.set(3, absolute_of(quotient));
+            }
+            // DivArm : opérandes inversées (r1 = dividende, r0 = diviseur).
+            0x07 => {
+                let dividend = self.registers.get(1).unwrap_or(0);
+                let divisor = self.registers.get(0).unwrap_or(0);
+                let (quotient, remainder) = signed_div_mod(dividend, divisor);
+                let _ = self.registers.set(0, quotient);
+                let _ = self.registers.set(1, remainder);
+                let _ = self.registers.set(3, absolute_of(quotient));
+            }
+            // Sqrt : racine carrée entière de r0 (Newton entier, déterministe).
+            0x08 => {
+                let value = isqrt(self.registers.get(0).unwrap_or(0));
+                let _ = self.registers.set(0, value);
+            }
+            _ => {}
+        }
+        CYCLES_PER_INSTRUCTION
+    }
+
     /// Quantité de décalage d'un `Shift::*ByRegister` : valeur du registre Rs
     /// masquée sur 8 bits (convention ARM).
     fn shift_amount_from_register(&self, rs: u8, fetch: u32) -> u8 {
@@ -1235,6 +1276,47 @@ impl<B: Bus> Cpu<B> {
 // ============================================================================
 // ALU et Barrel Shifter (fonctions pures)
 // ============================================================================
+
+/// Valeur absolue d'un entier signé codé en complément à deux 32 bits.
+fn absolute_of(value: u32) -> u32 {
+    if value >> 31 == 1 {
+        0_u32.wrapping_sub(value)
+    } else {
+        value
+    }
+}
+
+/// Division/reste signés façon BIOS (GBATEK Div) : division par zéro ->
+/// quotient = ±1 selon le signe du dividende, reste = dividende.
+/// (Comportement à confirmer sur les BIOS math tests, S2-10.)
+fn signed_div_mod(dividend: u32, divisor: u32) -> (u32, u32) {
+    if divisor == 0 {
+        let quotient = if dividend >> 31 == 1 { 1 } else { u32::MAX };
+        return (quotient, dividend);
+    }
+    let left = dividend as i32;
+    let right = divisor as i32;
+    let quotient = left.wrapping_div(right);
+    let remainder = left.wrapping_rem(right);
+    (
+        u32::from_le_bytes(quotient.to_le_bytes()),
+        u32::from_le_bytes(remainder.to_le_bytes()),
+    )
+}
+
+/// Racine carrée entière (Newton, entiers seuls : déterministe, sans f64).
+fn isqrt(value: u32) -> u32 {
+    if value < 2 {
+        return value;
+    }
+    let mut current = value;
+    let mut next = current.div_ceil(2);
+    while next < current {
+        current = next;
+        next = (current + value / current) / 2;
+    }
+    current
+}
 
 /// Additionne un offset signé à une base sans conversion de signe.
 fn add_signed(base: u32, offset: i32) -> u32 {
