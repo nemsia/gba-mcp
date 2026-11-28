@@ -12,6 +12,7 @@
 | [`architecture/adr/001-contrat-machine.md`](./architecture/adr/001-contrat-machine.md) | ADR-001 : contrat d'entrée `Machine` et supertrait `Savestate` | `@architect`, Tous les agents |
 | [`architecture/adr/002-cli-headless.md`](./architecture/adr/002-cli-headless.md) | ADR-002 : emplacement du binaire CLI headless (`gba-cli`) | `@architect`, `@dev-core` |
 | [`architecture/adr/003-roms-et-bus.md`](./architecture/adr/003-roms-et-bus.md) | ADR-003 : ROMs de référence (jamais versionnées) et bus mémoire du Sprint 1 | `@architect`, `@qa-reviewer`, `@dev-core` |
+| [`architecture/adr/004-scheduler-open-bus-waitstates.md`](./architecture/adr/004-scheduler-open-bus-waitstates.md) | ADR-004 : `Scheduler` par `gba-mem`, open bus = 0, waitstates par compteur d'accès | `@architect`, `@dev-core` |
 | [`agents/README.md`](./agents/README.md) | Matrice des rôles, périmètres exclusifs et responsabilités | Chef de projet, Agents |
 | [`agents/architect.md`](./agents/architect.md) | Fiche de rôle et prompt système de `@architect` | `@architect` |
 | [`agents/dev-core.md`](./agents/dev-core.md) | Fiche de rôle et prompt système de `@dev-core` | `@dev-core` |
