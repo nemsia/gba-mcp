@@ -69,6 +69,10 @@ impl<B: Bus> Cpu<B> {
             }
         };
 
+        // Le bus fait avancer son temps matériel (Scheduler, ADR-004 §1) —
+        // no-op pour les bus sans timing (FlatBus, tests).
+        self.bus.tick(cycles);
+
         self.cycles = self.cycles.saturating_add(cycles);
         cycles
     }

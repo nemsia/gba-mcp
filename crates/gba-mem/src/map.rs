@@ -4,7 +4,10 @@
 //! [`gba_core::Bus`]. **Aucun timing** ici (ADR-004 §3) : le compteur
 //! d'accès reste à 0 jusqu'à S2-03/S2-12.
 
-use gba_core::Bus;
+use gba_core::{
+    Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, CycleCount, Event, SCANLINES_PER_FRAME, Scheduler,
+    VISIBLE_SCANLINES,
+};
 use serde::{Deserialize, Serialize};
 
 /// Taille du BIOS (16 Ko).
@@ -54,6 +57,16 @@ pub struct MemoryMap {
     oam: Vec<u8>,
     rom: Vec<u8>,
     sram: Vec<u8>,
+    /// Ordonnanceur partagé (ADR-004 §1 : le bus en est propriétaire).
+    scheduler: Scheduler,
+    /// Prochaine scanline dont le HBlank sera émis (0..228).
+    hblank_index: u64,
+    /// VBlank déjà émis pour la trame courante.
+    vblank_emitted: bool,
+    /// Cycle de début de trame courant (repère absolu).
+    frame_base: CycleCount,
+    /// Événements émis et en attente de consommation.
+    pending: Vec<Event>,
 }
 
 impl Default for MemoryMap {
@@ -76,6 +89,78 @@ impl MemoryMap {
             oam: vec![0; OAM_SIZE],
             rom: Vec::new(),
             sram: vec![0; SRAM_SIZE],
+            scheduler: Scheduler::new(),
+            hblank_index: 0,
+            vblank_emitted: false,
+            frame_base: 0,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Ordonnanceur partagé (lecture seule).
+    pub fn scheduler(&self) -> &Scheduler {
+        &self.scheduler
+    }
+
+    /// Ordonnanceur partagé (mutation — planification d'événements externes).
+    pub fn scheduler_mut(&mut self) -> &mut Scheduler {
+        &mut self.scheduler
+    }
+
+    /// Fait avancer le temps matériel et **émet les événements arrivés à
+    /// échéance** (HBlank à `ligne × 1232 + 960`, VBlank à la ligne 160,
+    /// fin de trame à `228 × 1232`) — ADR-004 §1.
+    pub fn tick(&mut self, cycles: u64) {
+        self.scheduler.advance(cycles);
+        while let Some((_, event)) = self.next_event() {
+            self.pending.push(event);
+            self.record(event);
+        }
+    }
+
+    /// Retire et retourne les événements émis depuis le dernier appel.
+    pub fn drain_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Prochain événement si son cycle d'échéance est atteint.
+    fn next_event(&self) -> Option<(CycleCount, Event)> {
+        let now = self.scheduler.now();
+        let frame_len = u64::from(SCANLINES_PER_FRAME) * CYCLES_PER_SCANLINE;
+
+        let mut best: Option<(CycleCount, Event)> = None;
+        if self.hblank_index < u64::from(SCANLINES_PER_FRAME) {
+            let at = self.frame_base
+                + self.hblank_index * CYCLES_PER_SCANLINE
+                + (CYCLES_PER_SCANLINE - CYCLES_PER_HBLANK);
+            best = Some((at, Event::HBlankStart));
+        }
+        if !self.vblank_emitted {
+            let at = self.frame_base + u64::from(VISIBLE_SCANLINES) * CYCLES_PER_SCANLINE;
+            if best.map(|(cycle, _)| at < cycle).unwrap_or(true) {
+                best = Some((at, Event::VBlankStart));
+            }
+        }
+        let frame_end = self.frame_base + frame_len;
+        if best.map(|(cycle, _)| frame_end <= cycle).unwrap_or(true) {
+            best = Some((frame_end, Event::FrameComplete));
+        }
+        best.filter(|(cycle, _)| *cycle <= now)
+    }
+
+    /// Comptabilise un événement émis et fait avancer l'état du séquenceur.
+    fn record(&mut self, event: Event) {
+        match event {
+            Event::HBlankStart => self.hblank_index = self.hblank_index.saturating_add(1),
+            Event::VBlankStart => self.vblank_emitted = true,
+            Event::FrameComplete => {
+                self.frame_base = self
+                    .frame_base
+                    .saturating_add(u64::from(SCANLINES_PER_FRAME) * CYCLES_PER_SCANLINE);
+                self.hblank_index = 0;
+                self.vblank_emitted = false;
+            }
+            _ => {}
         }
     }
 
@@ -199,6 +284,11 @@ impl Bus for MemoryMap {
         }
         self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
         self.write8(addr.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+    }
+
+    fn tick(&mut self, cycles: u64) {
+        // Appel explicite à la méthode inhérente (éviter l'auto-récursion).
+        MemoryMap::tick(self, cycles);
     }
 
     fn write32(&mut self, addr: u32, value: u32) {

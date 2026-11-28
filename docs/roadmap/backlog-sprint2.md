@@ -15,14 +15,14 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge*.
 | **S2-01** | ADR-004 : `gba-mem` propriétaire du `Scheduler`, politique *open bus* et *waitstates* par région | `@architect` | `arch/*` | — | — | ⬜ À faire |
 | **S2-02** | Carte mémoire complète (miroirs EWRAM/IWRAM/VRAM/GamePak, fenêtres I/O, SRAM) | `@dev-core` | `feat/mem-map` | `tests/mem_map.rs` | S2-01 | ✅ Livré (ADR-004) |
 | **S2-03** | Branchement du `Scheduler` : HBlank/VBlank, débordements de Timer, transferts DMA au cycle exact | `@dev-core` | `feat/mem-scheduler` | `tests/mem_events.rs` | S2-02 | ✅ Livré (11 tests verts) |
-| **S2-04** | Contrôleur d'interruptions `IE`/`IF`/`IME` + entrée en mode IRQ (vecteur `0x18`) | `@dev-core` | `feat/mem-irq` | `tests/mem_irq.rs` | S2-03 | ⬜ À faire |
+| **S2-04** | Contrôleur d'interruptions `IE`/`IF`/`IME` + entrée en mode IRQ (vecteur `0x18`) | `@dev-core` | `feat/mem-irq` | `tests/mem_irq.rs` | S2-03 | ✅ Livré (7 tests verts) |
 | **S2-05** | 4 canaux DMA (priorité DMA0 > DMA1 > DMA2 > DMA3, modes 0-3, déclencheurs) | `@dev-core` | `feat/mem-dma` | `tests/mem_dma.rs` | S2-04 | ⬜ À faire |
-| **S2-06** | 4 Timers (précharge, cascade, écritures ON/OFF) | `@dev-core` | `feat/mem-timers` | `tests/mem_timers.rs` | S2-03 | ⬜ À faire |
+| **S2-06** | 4 Timers (précharge, cascade, écritures ON/OFF) | `@dev-core` | `feat/mem-timers` | `tests/mem_timers.rs` | S2-03 | ✅ Livré (7 tests verts) |
 | **S2-07** | HLE BIOS minimal : `SWI` Div/DivArm (appelés par les suites de référence) + ajout de `jsmolka/bios.gba` (pré-construite, MIT) à `scripts/fetch-roms.sh` | `@dev-core` | `feat/mem-bios-hle` | `tests/mem_swi.rs` | S2-04 | ⬜ À faire |
-| **S2-08** | `DISPSTAT`/`VCOUNT` réels pilotés par le `Scheduler` (remplace le hack de test de l'ADR-003) | `@dev-core` | `feat/mem-dispstat` | `tests/mem_dispstat.rs` | S2-03 | ⬜ À faire |
+| **S2-08** | `DISPSTAT`/`VCOUNT` réels pilotés par le `Scheduler` (remplace le hack de test de l'ADR-003) | `@dev-core` | `feat/mem-dispstat` | `tests/mem_dispstat.rs` | S2-03 | ✅ Livré (7 tests verts) |
 | **S2-09** | Bascule `tests/common` et `gba-cli::FlatBus` vers `gba-mem` (supprime la duplication ADR-003) | `@dev-core` + `@qa-reviewer` | `refactor/mem-buses` | — | S2-02 | ✅ Livré (11 tests verts) |
-| **S2-10** | Suites de référence **`mgba-emu/suite` (MIT)** : build devkitARM, intégration `ref_*`, instruction du verdict (voir question n°1) + revue open bus sur les *I/O read tests* | `@qa-reviewer` + `@dev-core` | `test/mem-suites` | lui-même | S2-05, S2-06 | 🔄 Outillage livré : `fetch-roms.sh --yes` (4 ROMs MIT vérifiées : arm, thumb, bios, unsafe) + `--suite` (clone + build mgba via DEVKITARM ou Docker) ; reste : verdict + exécution |
-| **S2-12** | *Waitstates* GamePak (4/2/3/2, séquentiel/non) + *prefetch buffer* derrière `take_access_cycles` (ADR-004 §3) — conditionne les 1560 *Timing tests* | `@dev-core` | `feat/mem-waitstates` | `tests/mem_timing.rs` | S2-03 | ⬜ À faire |
+| **S2-10** | Suites de référence **`mgba-emu/suite` (MIT)** : build devkitARM, intégration `ref_*`, instruction du verdict (voir question n°1) + revue open bus sur les *I/O read tests* | `@qa-reviewer` + `@dev-core` | `test/mem-suites` | lui-même | S2-05, S2-06 | ⬜ À faire |
+| **S2-12** | *Waitstates* GamePak (4/2/3/2, séquentiel/non) + *prefetch buffer* derrière `take_access_cycles` (ADR-004 §3) — conditionne les 1560 *Timing tests* | `@dev-core` | `feat/mem-waitstates` | `tests/mem_timing.rs` | S2-03 | ✅ Livré (7 tests verts) |
 | **S2-11** | Benchmarks : coût d'un appel mémoire, 60 FPS maintenus (criterion) | `@qa-reviewer` | `test/mem-bench` | `benches/` | S2-02 | ✅ Livré (11 tests verts) |
 
 ## Chemin critique
