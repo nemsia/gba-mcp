@@ -22,3 +22,4 @@
 | [`workflow/quality-gates.md`](./workflow/quality-gates.md) | Lints Cargo, script `gate.sh` et garde-fous CI | Tous les agents, CI |
 | [`roadmap/sprints.md`](./roadmap/sprints.md) | Plan de livraison en 4 sprints et critères d'acceptation | Chef de projet, `@qa-reviewer` |
 | [`roadmap/backlog-sprint1.md`](./roadmap/backlog-sprint1.md) | Backlog détaillé du Sprint 1 : tickets, dépendances, questions ouvertes | Chef de projet, `@architect`, `@dev-core` |
+| [`roadmap/backlog-sprint2.md`](./roadmap/backlog-sprint2.md) | Backlog détaillé du Sprint 2 : bus, IRQ, DMA, Timers, HLE BIOS | Chef de projet, `@architect`, `@dev-core` |

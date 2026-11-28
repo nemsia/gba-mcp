@@ -1,6 +1,6 @@
 # ============================================================================
-# gba-mem — Bus mémoire, IRQ, DMA, Timers (périmètre exclusif de @dev-core)
-# Voir docs/architecture/workspace-and-rules.md
+# gba-mem — Carte mémoire, IRQ, DMA, Timers (périmètre exclusif de @dev-core)
+# Voir docs/architecture/workspace-and-rules.md et backlog-sprint2.md
 # ============================================================================
 
 [package]
@@ -13,6 +13,7 @@ publish = false
 
 [dependencies]
 gba-core = { workspace = true }
+serde = { workspace = true } # état sérialisable (Time-Travel, ADR-001)
 
 [lints]
 workspace = true

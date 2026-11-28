@@ -1,0 +1,57 @@
+# Backlog détaillé — Sprint 2 « Bus, DMA & BIOS »
+
+Source : [`sprints.md`](./sprints.md). Objectif : *passage des tests
+**gba-tests** (Jsmolka) sur les transferts **DMA**, les **Timers** et les
+**interruptions**, avec un bus réel et un `Scheduler` branché.*
+
+Rappel du pipeline (`../workflow/git-workflow.md`) : tests d'abord
+(`test/*`, `#[ignore = "WIP"]`), puis implémentation (`feat/*`), `scripts/gate.sh`
+vert sur chaque PR, audit `@qa-reviewer`, *squash and merge*.
+
+## Tickets
+
+| ID | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **S2-01** | ADR-004 : `gba-mem` propriétaire du `Scheduler`, politique *open bus* et *waitstates* par région | `@architect` | `arch/*` | — | — | ⬜ À faire |
+| **S2-02** | Carte mémoire complète (miroirs EWRAM/IWRAM/VRAM/GamePak, fenêtres I/O, SRAM) | `@dev-core` | `feat/mem-map` | `tests/mem_map.rs` | S2-01 | ⬜ À faire |
+| **S2-03** | Branchement du `Scheduler` : HBlank/VBlank, débordements de Timer, transferts DMA au cycle exact | `@dev-core` | `feat/mem-scheduler` | `tests/mem_events.rs` | S2-02 | ⬜ À faire |
+| **S2-04** | Contrôleur d'interruptions `IE`/`IF`/`IME` + entrée en mode IRQ (vecteur `0x18`) | `@dev-core` | `feat/mem-irq` | `tests/mem_irq.rs` | S2-03 | ⬜ À faire |
+| **S2-05** | 4 canaux DMA (priorité DMA0 > DMA1 > DMA2 > DMA3, modes 0-3, déclencheurs) | `@dev-core` | `feat/mem-dma` | `tests/mem_dma.rs` | S2-04 | ⬜ À faire |
+| **S2-06** | 4 Timers (précharge, cascade, écritures ON/OFF) | `@dev-core` | `feat/mem-timers` | `tests/mem_timers.rs` | S2-03 | ⬜ À faire |
+| **S2-07** | HLE BIOS minimal : `SWI` Div/DivArm (appelés par les suites de référence), entrées clés | `@dev-core` | `feat/mem-bios-hle` | `tests/mem_swi.rs` | S2-04 | ⬜ À faire |
+| **S2-08** | `DISPSTAT`/`VCOUNT` réels pilotés par le `Scheduler` (remplace le hack de test de l'ADR-003) | `@dev-core` | `feat/mem-dispstat` | `tests/mem_dispstat.rs` | S2-03 | ⬜ À faire |
+| **S2-09** | Bascule `tests/common` et `gba-cli::FlatBus` vers `gba-mem` (supprime la duplication ADR-003) | `@dev-core` + `@qa-reviewer` | `refactor/mem-buses` | — | S2-02 | ⬜ À faire |
+| **S2-10** | Suites de référence DMA/Timer/IRQ : intégration au harnais `ref_*` | `@qa-reviewer` | `test/mem-suites` | lui-même | S2-05, S2-06 | ⬜ À faire (question n°1) |
+| **S2-11** | Benchmarks : coût d'un appel mémoire, 60 FPS maintenus (criterion) | `@qa-reviewer` | `test/mem-bench` | `benches/` | S2-02 | ⬜ À faire |
+
+## Chemin critique
+
+```
+S2-01 ─> S2-02 ─> S2-03 ─┬─> S2-04 ─> S2-05 ─> S2-10
+                          ├─> S2-06 ─────────────┘
+                          ├─> S2-07 (SWI Div : déjà présent dans les suites actuelles)
+                          └─> S2-08 ─> S2-09
+```
+
+## Critères d'acceptation du Sprint 2 (DoD)
+
+1. `./scripts/gate.sh` vert sur `main` et **aucune régression** des 2 suites
+   de référence (`arm.gba`, `thumb.gba` restent à 100 %).
+2. Les tests **DMA, Timers et interruptions** exigés par `sprints.md` passent
+   en CLI headless (`gba-cli`).
+3. Les `FlatBus` de `tests/` et de `gba-cli` sont **supprimés** (ADR-003,
+   duplication levée) : un seul bus, `gba-mem`.
+4. Aucun `.unwrap()`/`panic!()` dans `crates/*`, tout état sérialisable.
+
+## Questions ouvertes
+
+1. **Suites DMA/Timer/IRQ** : le dépôt `jsmolka/gba-tests` n'expose pas de
+   dossier `dma`/`timer` (arm, thumb, memory, ppu, save, bios, unsafe, nes).
+   Quelle(s) source(s) utiliser pour la DoD ? Pistes : les tests `bios`/`unsafe`
+   de Jsmolka (appels SWI + zones I/O), **FuzzARM** (DenSinH), ou les tests
+   mGBA — à choisir (licences à vérifier, ADR-003 fait foi : MIT/opensource
+   uniquement, téléchargement scriptable avec SHA-256).
+2. **Bus et Timing réel** : introduire les *waitstates* GamePak (16 bits vs 32
+   bits, séquential/non-sequential) dès S2-02 ou différer après les suites ?
+   (Impact sur le décompte exact de `run_frame` — les suites actuelles sont
+   indifférentes, le PPU du Sprint 3 lui ne l'est pas.)
