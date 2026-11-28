@@ -221,6 +221,7 @@ version = "0.1.0"
 dependencies = [
  "gba-core",
  "gba-cpu",
+ "serde",
 ]
 
 [[package]]
@@ -243,6 +244,7 @@ name = "gba-emu"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "gba-cli",
  "gba-core",
  "gba-cpu",
  "serde",

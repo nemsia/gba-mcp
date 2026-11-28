@@ -53,6 +53,7 @@ gba-ppu = { path = "crates/gba-ppu" }
 gba-apu = { path = "crates/gba-apu" }
 gba-mcp = { path = "crates/gba-mcp" }
 gba-app = { path = "crates/gba-app" }
+gba-cli = { path = "crates/gba-cli" }
 
 # ----------------------------------------------------------------------------
 # Garde-fous transformés en erreurs de compilation (docs/workflow/quality-gates.md)
@@ -87,6 +88,7 @@ unused_workspace_dependencies = "allow"
 
 [dev-dependencies]
 gba-core = { workspace = true }
+gba-cli = { workspace = true } # tests de la CLI (tests/cli_headless.rs)
 gba-cpu = { workspace = true } # tests d'acceptation CPU (registres, décodeurs)
 serde = { workspace = true } # dérive Serialize/Deserialize dans les fixtures de tests
 serde_json = { workspace = true }
