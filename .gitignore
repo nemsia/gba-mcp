@@ -4,7 +4,9 @@
 .DS_Store
 
 # ROMs et sauvegardes : jamais versionnées (droits des suites de test communautaires)
-/roms/
+# Seules les sommes de contrôle sont versionnées (ADR-003).
+/roms/*
+!/roms/checksums.txt
 *.gba
 *.agb
 *.bin

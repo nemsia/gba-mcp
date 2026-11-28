@@ -1,0 +1,2 @@
+77ee88662552bdc885c1080c0172ff119d54db791bd73b21808cf1ff1fe5b40e  arm.gba
+b5cb2291df4ab314b31c598acd9bff2ccfa0b38efff29daadfe97422ce369b67  thumb.gba

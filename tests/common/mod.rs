@@ -8,6 +8,7 @@
 //! | BIOS | `0x0000_0000` | 16 Ko (zéros : pas de dump BIOS au Sprint 1) |
 //! | EWRAM | `0x0200_0000` | 256 Ko |
 //! | IWRAM | `0x0300_0000` | 32 Ko |
+//! | I/O | `0x0400_0000` | 1 Ko (DISPSTAT : front VBlank alternant) |
 //! | GamePak ROM | `0x0800_0000` | 8 Mo |
 //!
 //! Toute autre adresse est **ignorée** en écriture et lit `0` en lecture
@@ -25,6 +26,10 @@ const BIOS_SIZE: usize = 0x4000;
 const EWRAM_SIZE: usize = 0x4_0000;
 /// Taille de l'IWRAM (32 Ko).
 const IWRAM_SIZE: usize = 0x8000;
+/// Offset de DISPSTAT (`STAT_VBLANK_FLG = 1 shl 0`) dans la fenêtre I/O.
+const DISPSTAT_OFFSET: usize = 4;
+/// Taille de la fenêtre d'I/O mappée (1 Ko).
+const IO_SIZE: usize = 0x400;
 /// Base du GamePak ROM.
 const ROM_BASE: u32 = 0x0800_0000;
 /// Taille du GamePak ROM mappée par ce bus (8 Mo).
@@ -40,6 +45,7 @@ pub(crate) struct FlatBus {
     ewram: Vec<u8>,
     iwram: Vec<u8>,
     rom: Vec<u8>,
+    io: Vec<u8>,
 }
 
 impl FlatBus {
@@ -50,6 +56,7 @@ impl FlatBus {
             ewram: vec![0; EWRAM_SIZE],
             iwram: vec![0; IWRAM_SIZE],
             rom: vec![0; ROM_SIZE],
+            io: vec![0; IO_SIZE],
         }
     }
 
@@ -59,6 +66,7 @@ impl FlatBus {
             0x00 => Some((Region::Bios, masked(addr, 0x3FFF))),
             0x02 => Some((Region::Ewram, masked(addr, 0x3FFFF))),
             0x03 => Some((Region::Iwram, masked(addr, 0x7FFF))),
+            0x04 => Some((Region::Io, masked(addr, 0x3FF))),
             // GamePak : miroirs des 8 Mo sur toute la plage 0x08..0x0D.
             0x08..=0x0D => Some((Region::Rom, masked(addr.wrapping_sub(ROM_BASE), ROM_MASK))),
             _ => None,
@@ -71,6 +79,7 @@ impl FlatBus {
             Region::Ewram => &mut self.ewram,
             Region::Iwram => &mut self.iwram,
             Region::Rom => &mut self.rom,
+            Region::Io => &mut self.io,
         }
     }
 }
@@ -81,6 +90,7 @@ enum Region {
     Bios,
     Ewram,
     Iwram,
+    Io,
     Rom,
 }
 
@@ -92,6 +102,17 @@ fn masked(addr: u32, mask: u32) -> usize {
 impl Bus for FlatBus {
     fn read8(&mut self, addr: u32) -> u8 {
         match Self::locate(addr) {
+            // DISPSTAT : le bit VBlank (STAT_VBLANK_FLG = 1 shl 0) alterne à
+            // chaque lecture, ce qui débloque la macro `m_vsync` des ROMs de
+            // test (leur boucle attend un front montant puis descendant).
+            // Le vrai registre arrive avec le PPU au Sprint 3 (ADR-003).
+            Some((Region::Io, DISPSTAT_OFFSET)) => {
+                let toggled = self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) ^ 0b1;
+                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
+                    *slot = toggled;
+                }
+                toggled
+            }
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
         }
