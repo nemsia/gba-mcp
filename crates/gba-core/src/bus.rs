@@ -33,4 +33,22 @@ pub trait Bus {
 
     /// Écrit un mot (32 bits) à `addr`.
     fn write32(&mut self, addr: u32, value: u32);
+
+    /// Fait avancer le **temps matériel** lié à ces accès : le bus propriétaire
+    /// fait avancer son `Scheduler` et émet HBlank/VBlank/Timers/DMA (ADR-004 §1).
+    ///
+    /// Implémentation par défaut : no-op — les bus sans timing (`FlatBus`,
+    /// bus de test) ne font rien et les suites restent identiques.
+    fn tick(&mut self, cycles: u64) {
+        let _ = cycles;
+    }
+
+    /// Consomme et retourne les cycles d'accès mémorisés pour l'instruction
+    /// en cours (waitstates — ADR-004 §3). Défaut : 0.
+    fn take_access_cycles(&mut self) -> u64 {
+        0
+    }
+
+    /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
+    fn reset_access_cycles(&mut self) {}
 }

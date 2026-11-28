@@ -24,9 +24,10 @@ structurantes avant les tickets S2-02 à S2-08 :
 
 - Une instance unique, créée avec la machine, exposée par
   `MemoryMap::scheduler()` / `scheduler_mut()`.
-- L'exécuteur appelle `tick(n_cycles)` **après chaque instruction** ; le bus
-  déclenche `HBlank`, `VBlank`, débordements de Timers et transferts DMA au
-  cycle exact.
+- Le passage du temps est appelé par l'exécuteur **après chaque instruction**
+  via la méthode **`Bus::tick(n_cycles)`** (à implémentation par défaut : no-op,
+  même mécanisme que le compteur d'accès §3) ; le bus propriétaire déclenche
+  `HBlank`, `VBlank`, débordements de Timers et transferts DMA au cycle exact.
 - **Aucun `Arc<Mutex<...>>`** (règle inchangée) : le CPU possède le bus, le
   bus possède le `Scheduler`.
 
