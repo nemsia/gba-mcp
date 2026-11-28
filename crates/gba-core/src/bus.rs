@@ -51,4 +51,13 @@ pub trait Bus {
 
     /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
     fn reset_access_cycles(&mut self) {}
+
+    /// Ligne d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
+    ///
+    /// Implémentation par défaut : `false` — les bus sans contrôleur
+    /// d'interruptions (`FlatBus`, bus de test) ne déclenchent jamais d'IRQ.
+    /// Le masque `CPSR.I` reste du ressort du CPU (gba-cpu).
+    fn irq_pending(&self) -> bool {
+        false
+    }
 }
