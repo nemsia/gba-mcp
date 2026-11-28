@@ -1,8 +1,8 @@
 //! Tests d'acceptation de l'**exécuteur ARM** (ticket S1-05).
 //!
-//! Périmètre `@qa-reviewer`. Tous ces tests sont `#[ignore = "WIP"]` tant que
-//! `Cpu::step_instruction()` est un stub retournant 0 : la branche
-//! `feat/cpu-exec-arm` les activera en les retirant.
+//! Périmètre `@qa-reviewer`. Ces tests étaient `#[ignore = "WIP"]` tant que
+//! `Cpu::step_instruction()` retournait 0 ; la branche `feat/cpu-exec-arm`
+//! les a activés avec l'implémentation de l'exécuteur.
 //!
 //! Bus à mémoire plate fourni par [`common`] (ADR-003). Encodages vérifiés
 //! contre un désassembleur de référence (Capstone).
@@ -34,7 +34,6 @@ fn une_machine(code: &[u32]) -> Cpu<FlatBus> {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mov_imm_met_a_jour_le_registre_et_le_pc() {
     let mut cpu = une_machine(&[0xE3A0_0042]); // MOV r0, #0x42
 
@@ -47,7 +46,6 @@ fn mov_imm_met_a_jour_le_registre_et_le_pc() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn cmp_positionne_les_drapeaux_nzcv() {
     // MOV r0, #0 ; CMP r0, #0 -> Z = 1, C = 1 (pas d'emprunt), N = V = 0.
     let mut cpu = une_machine(&[0xE3A0_0000, 0xE350_0000]);
@@ -63,7 +61,6 @@ fn cmp_positionne_les_drapeaux_nzcv() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn cmp_soustraction_genere_un_emprunt() {
     // MOV r0, #0 ; CMP r0, #1 -> 0 - 1 : N = 1, C = 0 (emprunt), Z = 0.
     let mut cpu = une_machine(&[0xE3A0_0000, 0xE350_0001]);
@@ -78,7 +75,6 @@ fn cmp_soustraction_genere_un_emprunt() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn adds_additionne_sans_debordement() {
     // MOV r1, #1 ; ADDS r2, r1, #2 -> r2 = 3.
     let mut cpu = une_machine(&[0xE3A0_1001, 0xE291_2002]);
@@ -92,7 +88,6 @@ fn adds_additionne_sans_debordement() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn lecture_de_pc_donne_pc_plus_8_en_mode_arm() {
     // Invariant pipeline à 3 étages : l'opérande PC lit fetch + 8.
     let mut cpu = une_machine(&[0xE1A0_000F]); // MOV r0, pc
@@ -104,10 +99,9 @@ fn lecture_de_pc_donne_pc_plus_8_en_mode_arm() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ecriture_et_relecture_sur_iwram() {
     // STR r0, [r1] ; LDR r2, [r1] avec r0/r1 amorcés par le test.
-    let mut cpu = une_machine(&[0xE581_0000, 0xE591_0000]);
+    let mut cpu = une_machine(&[0xE581_0000, 0xE591_2000]);
     cpu.registers_mut().set(0, 0xDEAD_BEEF);
     cpu.registers_mut().set(1, IWRAM_BASE + 0x10);
 
@@ -119,7 +113,6 @@ fn ecriture_et_relecture_sur_iwram() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn multiplication_de_deux_registres() {
     // MOV r2, #3 ; MOV r3, #4 ; MUL r1, r2, r3 -> r1 = 12.
     let mut cpu = une_machine(&[0xE3A0_2003, 0xE3A0_3004, 0xE001_0392]);
@@ -131,7 +124,6 @@ fn multiplication_de_deux_registres() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branche_relative_saute_les_instructions_intermediaires() {
     // B +4 (imm24 = 1) : la cible vaut fetch + 8 + 4 = ROM_BASE + 12.
     let mut cpu = une_machine(&[0xEA00_0001, 0xE3A0_0001, 0xE3A0_0002]);
@@ -147,7 +139,6 @@ fn branche_relative_saute_les_instructions_intermediaires() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branche_avec_liaison_ecrit_le_registre_lien() {
     // BL +4 : R14 = adresse de l'instruction suivante.
     let mut cpu = une_machine(&[0xEB00_0001, 0xE3A0_0001, 0xE3A0_0002]);
@@ -159,7 +150,6 @@ fn branche_avec_liaison_ecrit_le_registre_lien() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn branch_exchange_peut_passer_en_thumb() {
     // BX lr avec R14 = (ROM_BASE + 8) | 1 : bit 0 -> drapeau T, PC aligné.
     let mut cpu = une_machine(&[0xE12F_FF1E]);
@@ -172,7 +162,6 @@ fn branch_exchange_peut_passer_en_thumb() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn push_ecrit_sur_la_pile_utilisateur() {
     // PUSH {r0} = STMDB sp!, {r0} : mémoire[sp - 4] = r0, sp -= 4.
     let mut cpu = une_machine(&[0xE92D_0001]);
@@ -185,7 +174,6 @@ fn push_ecrit_sur_la_pile_utilisateur() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn run_frame_consomme_une_trame_complete() {
     // Le programme est du MOV inoffensif : la trame doit se terminer au bout
     // de 280 896 cycles (228 scanlines x 1232), jamais en boucle infinie.
@@ -198,7 +186,6 @@ fn run_frame_consomme_une_trame_complete() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn la_ram_n_est_pas_touchee_par_le_chargement_de_rom() {
     let mut cpu = une_machine(&[0xE1A0_0000]);
 

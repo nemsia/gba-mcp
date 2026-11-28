@@ -29,6 +29,7 @@
 
 pub mod cpu;
 pub mod decode;
+pub mod exec;
 pub mod registers;
 
 pub use cpu::{CYCLES_PER_FRAME, Cpu, ROM_BASE, USER_STACK};

@@ -2,13 +2,16 @@
 //!
 //! # Contrat d'exécution (ADR-001, tickets S1-02 et S1-05)
 //!
+//! L'exécution proprement dite vit dans [`crate::exec`] (implémentation de
+//! [`Cpu::step_instruction`] et [`Cpu::run_frame`]).
+//!
 //! | Élément | Rôle | Statut |
 //! | :--- | :--- | :--- |
 //! | [`Cpu::new`] / [`Cpu::reset`] | Instanciation et repli électrique | ✅ |
 //! | [`Machine::load_rom`] | Écrit l'image à [`ROM_BASE`] et amorce le CPU | ✅ |
 //! | [`Cpu::next_instruction`] | Lecture + décodage de l'instruction à `PC` | ✅ |
-//! | [`Cpu::step_instruction`] | Exécution d'une instruction (retourne les cycles) | ⬜ **stub S1-05 : 0** |
-//! | [`Cpu::run_frame`] | Exécution d'une trame ([`CYCLES_PER_FRAME`] cycles) | ⬜ **stub S1-05 : 0** |
+//! | [`Cpu::step_instruction`] | Exécution d'une instruction (retourne les cycles) | ✅ (`exec` : S1-05, ARM) |
+//! | [`Cpu::run_frame`] | Exécution d'une trame ([`CYCLES_PER_FRAME`] cycles) | ✅ (`exec` : S1-05) |
 //!
 //! # Modèle de pipeline
 //!
@@ -38,10 +41,12 @@ pub const CYCLES_PER_FRAME: u64 = 280_896;
 /// boucles critiques (voir `docs/architecture/workspace-and-rules.md`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cpu<B: Bus> {
-    bus: B,
-    registers: Registers,
+    // `pub(crate)` : le module `exec` manipule directement ces champs
+    // (aucune surcouche d'appel dans la boucle d'exécution).
+    pub(crate) bus: B,
+    pub(crate) registers: Registers,
     /// Compteur de cycles machine, aligné sur le `Scheduler` partagé.
-    cycles: u64,
+    pub(crate) cycles: u64,
 }
 
 impl<B: Bus> Cpu<B> {
@@ -100,32 +105,6 @@ impl<B: Bus> Cpu<B> {
         } else {
             decode_arm(self.bus.read32(pc))
         }
-    }
-
-    /// Exécute la prochaine instruction et retourne le **nombre de cycles
-    /// consommés**, ajoutés au compteur de [`Cpu::cycle`].
-    ///
-    /// # Statut
-    ///
-    /// **Stub (ticket S1-05)** : retourne systématiquement `0` et ne modifie
-    /// aucun état, tant que `@dev-core` n'a pas livré l'exécuteur sur
-    /// `feat/cpu-exec-arm`. Les tests d'acceptation correspondants
-    /// (`tests/cpu_exec_arm.rs`) sont annotés `#[ignore = "WIP"]`.
-    pub fn step_instruction(&mut self) -> u64 {
-        0
-    }
-
-    /// Exécute jusqu'à la fin de la trame courante et retourne les cycles
-    /// consommés.
-    ///
-    /// # Statut
-    ///
-    /// **Stub (ticket S1-05)** : retourne `0`. L'implémentation bouclera sur
-    /// [`Cpu::step_instruction`] jusqu'à [`CYCLES_PER_FRAME`] — elle doit
-    /// absolument se rompre si `step_instruction` retourne `0`, sous peine de
-    /// boucler indéfiniment.
-    pub fn run_frame(&mut self) -> u64 {
-        0
     }
 }
 
