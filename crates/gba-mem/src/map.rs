@@ -18,17 +18,22 @@ const EWRAM_SIZE: usize = 0x4_0000;
 const IWRAM_SIZE: usize = 0x8000;
 /// Fenêtre d'I/O (1 Ko).
 const IO_SIZE: usize = 0x400;
-/// DISPSTAT (`STAT_VBLANK_FLG = 1 shl 0`) : front alternant temporaire.
+/// DISPSTAT (bits 0..7) : drapeaux matériels + bits d'enregistrement.
 const DISPSTAT_OFFSET: usize = 4;
+/// VCOUNT (bit 0..7) : numéro de scanline courant — lecture seule (S2-08).
+const VCOUNT_OFFSET: usize = 6;
 /// Offset `IE` (16 bits) — masque d'interruptions autorisées.
 const IE_OFFSET: usize = 0x200;
 /// Offset `IF` (16 bits) — **écriture « 1 pour effacer »** (GBATEK).
 const IF_OFFSET: usize = 0x202;
 /// Offset `IME` (bit 0) — validation globale.
 const IME_OFFSET: usize = 0x208;
-/// DISPSTAT : enable IRQ VBlank (bit 3) / HBlank (bit 4).
+/// DISPSTAT : enable IRQ VBlank (bit 3) / HBlank (bit 4) / VCount (bit 5).
 const DISPSTAT_VBLANK_IRQ: u8 = 0b0000_1000;
 const DISPSTAT_HBLANK_IRQ: u8 = 0b0001_0000;
+const DISPSTAT_VCOUNT_IRQ: u8 = 0b0010_0000;
+/// Masque des bits matériels en écriture (lecture seule).
+const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -76,6 +81,8 @@ pub struct MemoryMap {
     frame_base: CycleCount,
     /// Événements émis et en attente de consommation.
     pending: Vec<Event>,
+    /// Dernière scanline observée (détection du front VCount, S2-08).
+    last_line: u8,
 }
 
 impl Default for MemoryMap {
@@ -103,7 +110,32 @@ impl MemoryMap {
             vblank_emitted: false,
             frame_base: 0,
             pending: Vec::new(),
+            last_line: 0,
         }
+    }
+
+    /// Numéro de scanline courant (0..=227).
+    fn vcount(&self) -> u8 {
+        let pos = self.scheduler.now().saturating_sub(self.frame_base);
+        let line = pos / CYCLES_PER_SCANLINE;
+        u8::try_from(line.min(u64::from(SCANLINES_PER_FRAME) - 1)).unwrap_or(0)
+    }
+
+    /// Octet de poids faible de DISPSTAT (S2-08) : drapeaux matériels
+    /// synthétisés depuis l'horloge + bits d'enregistrement (3..7).
+    fn read_dispstat_low(&self) -> u8 {
+        let stored = self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & !DISPSTAT_HARDWARE_BITS;
+        let pos = self.scheduler.now().saturating_sub(self.frame_base);
+        let line = pos / CYCLES_PER_SCANLINE;
+        let line_pos = pos % CYCLES_PER_SCANLINE;
+
+        let vblank =
+            u8::from(line >= u64::from(VISIBLE_SCANLINES) && line < u64::from(SCANLINES_PER_FRAME));
+        let hblank = u8::from(line_pos >= CYCLES_PER_SCANLINE - CYCLES_PER_HBLANK);
+        let setting = self.io.get(DISPSTAT_OFFSET + 1).copied().unwrap_or(0);
+        let vcount = u8::from(line == u64::from(setting) && line < u64::from(SCANLINES_PER_FRAME));
+
+        stored | vblank | (hblank << 1) | (vcount << 2)
     }
 
     /// Ordonnanceur partagé (lecture seule).
@@ -124,6 +156,17 @@ impl MemoryMap {
         while let Some((_, event)) = self.next_event() {
             self.pending.push(event);
             self.record(event);
+        }
+
+        // IRQ VCount (DISPSTAT bit 5) : front à chaque changement de ligne.
+        let line = self.vcount();
+        if line != self.last_line {
+            let setting = self.io.get(DISPSTAT_OFFSET + 1).copied().unwrap_or(0);
+            let enabled = self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_VCOUNT_IRQ;
+            if line == setting && enabled != 0 {
+                self.set_interrupt_flag(2);
+            }
+            self.last_line = line;
         }
     }
 
@@ -256,15 +299,11 @@ fn rom_offset(addr: u32) -> usize {
 impl Bus for MemoryMap {
     fn read8(&mut self, addr: u32) -> u8 {
         match Self::locate(addr) {
-            // Hack temporaire (ADR-003) conservé jusqu'au vrai DISPSTAT (S2-08) :
-            // le bit VBlank alterne à chaque lecture pour débloquer m_vsync.
-            Some((Region::Io, DISPSTAT_OFFSET)) => {
-                let toggled = self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) ^ 0b1;
-                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
-                    *slot = toggled;
-                }
-                toggled
-            }
+            // DISPSTAT réel (S2-08) : drapeaux VBlank/HBlank/VCount calculés
+            // depuis l'horloge — remplace le hack temporaire de l'ADR-003.
+            Some((Region::Io, DISPSTAT_OFFSET)) => self.read_dispstat_low(),
+            // VCOUNT : scanline courant, lecture seule.
+            Some((Region::Io, VCOUNT_OFFSET)) => self.vcount(),
             Some((Region::Rom, offset)) => self.rom.get(offset).copied().unwrap_or(0),
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
@@ -294,6 +333,18 @@ impl Bus for MemoryMap {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        // DISPSTAT : bits 0..2 en lecture seule ; VCOUNT : lecture seule (S2-08).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == DISPSTAT_OFFSET {
+                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
+                    *slot = value & !DISPSTAT_HARDWARE_BITS;
+                }
+                return;
+            }
+            if offset == VCOUNT_OFFSET {
+                return;
+            }
+        }
         // IF : écriture « 1 pour effacer » (GBATEK).
         if let Some((Region::Io, offset)) = Self::locate(addr) {
             if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
