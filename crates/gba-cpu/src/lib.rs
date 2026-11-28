@@ -31,7 +31,7 @@ pub mod cpu;
 pub mod decode;
 pub mod registers;
 
-pub use cpu::Cpu;
+pub use cpu::{CYCLES_PER_FRAME, Cpu, ROM_BASE, USER_STACK};
 pub use decode::{
     AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Operand,
     Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,

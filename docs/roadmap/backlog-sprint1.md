@@ -13,10 +13,10 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Proj
 | ID | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **S1-01** | Contrat d'entrée `Machine` + ADR-001 | `@architect` | `arch/sprint1-cadrage` | `tests/machine_contract.rs` | — | ✅ Livré (en revue) |
-| **S1-02** | Type concret `Cpu<B: Bus>` : registres bankés (`IRQ`/`FIQ`/`SVC`/`ABT`/`UND`), CPSR/SPSR, `reset` | `@dev-core` | `feat/cpu-core-regs` | `tests/cpu_registers.rs` | S1-01 | ⬜ À faire |
-| **S1-03** | Décodeur **ARM** pur : `decode_arm(u32) -> Instruction`, zéro effet de bord | `@dev-core` | `feat/cpu-decode-arm` | `tests/cpu_decode_arm.rs` | S1-02 | ⬜ À faire |
-| **S1-04** | Décodeur **Thumb** pur : `decode_thumb(u16) -> Instruction` | `@dev-core` | `feat/cpu-decode-thumb` | `tests/cpu_decode_thumb.rs` | S1-03 | ⬜ À faire |
-| **S1-05** | Exécuteur ARM : ALU + Barrel Shifter, mémoire, branches, pipeline 3 étages (`PC + 8`) | `@dev-core` | `feat/cpu-exec-arm` | `tests/cpu_exec_arm.rs` | S1-03 | ⬜ À faire |
+| **S1-02** | Type concret `Cpu<B: Bus>` : registres bankés (`IRQ`/`FIQ`/`SVC`/`ABT`/`UND`), CPSR/SPSR, `reset` | `@dev-core` | `arch/cpu-contract` | `tests/cpu_registers.rs` | S1-01 | ✅ Livré (12 tests verts) |
+| **S1-03** | Décodeur **ARM** pur : `decode_arm(u32) -> Instruction`, zéro effet de bord | `@dev-core` | `feat/cpu-decode` | `tests/cpu_decode_arm.rs` | S1-02 | ✅ Livré (27 tests verts) |
+| **S1-04** | Décodeur **Thumb** pur : `decode_thumb(u16) -> Instruction` | `@dev-core` | `feat/cpu-decode` | `tests/cpu_decode_thumb.rs` | S1-03 | ✅ Livré (22 tests verts) |
+| **S1-05** | Exécuteur ARM : ALU + Barrel Shifter, mémoire, branches, pipeline 3 étages (`PC + 8`) | `@dev-core` | `feat/cpu-exec-arm` | `tests/cpu_exec_arm.rs` | S1-03 | 🔄 Contrat livré (`arch/cpu-exec-contract`), tests TDD rédigés |
 | **S1-06** | Exécuteur Thumb (`PC + 4`), formats 1 à 19 | `@dev-core` | `feat/cpu-exec-thumb` | `tests/cpu_exec_thumb.rs` | S1-04, S1-05 | ⬜ À faire |
 | **S1-07** | Harnais headless `armwrestler-gba` : chargement ROM, exécution, compte-rendu des vecteurs + `scripts/fetch-roms.sh` (ADR-003) | `@qa-reviewer` | `test/cpu-armwrestler` | `tests/cpu_armwrestler.rs` | S1-02, S1-05 | ⛔ Bloqué |
 | **S1-08** | Binaire CLI headless : `run --rom <fichier> --frames <n>` | `@dev-core` | `feat/cli-headless` | `tests/cli_headless.rs` | S1-05, S1-06 | ⬜ À faire (ADR-002) |
@@ -32,7 +32,7 @@ S1-01 ─┬─> S1-02 ─┬─> S1-03 ─┬─> S1-05 ─┬─> S1-06 ─┬
        └──────────> S1-07 (harnais armwrestler) <─┘
 ```
 
-- **S1-07 ne peut être écrit qu'après S1-02** : le harnais doit *construire*
+- **S1-07 exige S1-02 et S1-05** : le harnais doit *construire*
   une machine. Le contrat (`Machine`) est déjà livré (S1-01).
 - Les tests TDD des tickets S1-03 à S1-06 sont rédigés **et fusionnés sur
   `main` avant** l'ouverture de la branche `feat/*` correspondante (règle n°2

@@ -1,33 +1,57 @@
-//! Type concret [`Cpu`] : cœur ARM7TDMI générique sur le bus ([`gba_core::Bus`]).
+//! Type concret [`Cpu`] : cœur `ARM7TDMI` générique sur le bus ([`gba_core::Bus`]).
 //!
-//! # État d'avancement (Sprint 1)
+//! # Contrat d'exécution (ADR-001, tickets S1-02 et S1-05)
 //!
-//! Le squelette fournit l'instanciation, l'accès au bus et au fichier de
-//! registres (ticket **S1-02**). L'exécution (`step_instruction`, pipeline à
-//! 3 étages, appels mémoire) arrive au ticket **S1-05** : elle consomme
-//! [`decode::decode_arm`] / [`decode::decode_thumb`] et le trait
-//! [`gba_core::Machine`].
+//! | Élément | Rôle | Statut |
+//! | :--- | :--- | :--- |
+//! | [`Cpu::new`] / [`Cpu::reset`] | Instanciation et repli électrique | ✅ |
+//! | [`Machine::load_rom`] | Écrit l'image à [`ROM_BASE`] et amorce le CPU | ✅ |
+//! | [`Cpu::next_instruction`] | Lecture + décodage de l'instruction à `PC` | ✅ |
+//! | [`Cpu::step_instruction`] | Exécution d'une instruction (retourne les cycles) | ⬜ **stub S1-05 : 0** |
+//! | [`Cpu::run_frame`] | Exécution d'une trame ([`CYCLES_PER_FRAME`] cycles) | ⬜ **stub S1-05 : 0** |
+//!
+//! # Modèle de pipeline
+//!
+//! `registers.pc()` porte l'**adresse de fetch courante**. L'exécuteur devra
+//! présenter `PC + 8` (ARM) ou `PC + 4` (Thumb) comme opérande quand `R15` est
+//! lu, conformément au pipeline à 3 étages (`docs/agents/dev-core.md`).
 
-use gba_core::Bus;
+use gba_core::{Bus, GBA_HEADER_SIZE, Machine, RomError, Savestate};
+use serde::{Deserialize, Serialize};
 
-use crate::registers::Registers;
+use crate::decode::{Instruction, decode_arm, decode_thumb};
+use crate::registers::{CpuMode, FLAG_F, FLAG_I, FLAG_T, Registers};
+
+/// Adresse de base du GamePak ROM (Sprint 1 : mémoire plate, ADR-003).
+pub const ROM_BASE: u32 = 0x0800_0000;
+
+/// Pile utilisateur (`SP_usr`) telle que la laisse le BIOS avant le saut
+/// vers `0x0800_0000`.
+pub const USER_STACK: u32 = 0x0300_7F00;
+
+/// Cycles par trame : 228 scanlines × 1232 cycles = 280 896 (≈ 59,73 Hz).
+pub const CYCLES_PER_FRAME: u64 = 280_896;
 
 /// Cœur `ARM7TDMI` paramétré par son bus mémoire.
 ///
 /// La généricité statique `<B: Bus>` est privilégiée sur `dyn Bus` dans les
 /// boucles critiques (voir `docs/architecture/workspace-and-rules.md`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cpu<B: Bus> {
     bus: B,
     registers: Registers,
+    /// Compteur de cycles machine, aligné sur le `Scheduler` partagé.
+    cycles: u64,
 }
 
 impl<B: Bus> Cpu<B> {
-    /// Crée un CPU branché sur `bus`, en état de réinitialisation (SVC, PC = 0).
+    /// Crée un CPU branché sur `bus`, en état de réinitialisation
+    /// (mode Supervisor, `PC = 0` = BIOS, cycle 0).
     pub fn new(bus: B) -> Self {
         Self {
             bus,
             registers: Registers::new(),
+            cycles: 0,
         }
     }
 
@@ -51,9 +75,253 @@ impl<B: Bus> Cpu<B> {
         &mut self.registers
     }
 
-    /// Remet le CPU en état de réinitialisation (registres uniquement ;
-    /// l'état de la mémoire appartient au bus).
+    /// Cycle courant de la machine (compteur incrémenté par l'exécuteur).
+    pub fn cycle(&self) -> u64 {
+        self.cycles
+    }
+
+    /// Repli électrique : registres à l'état du BIOS (`PC = 0`, mode
+    /// Supervisor) et compteur de cycles remis à zéro. L'état de la mémoire
+    /// appartient au bus et n'est pas touché.
     pub fn reset(&mut self) {
         self.registers = Registers::new();
+        self.cycles = 0;
+    }
+
+    /// Lit et **décode** l'instruction à l'adresse de fetch courante (`PC`),
+    /// sans modifier aucun état (seule la lecture du bus a lieu).
+    ///
+    /// Le mode ARM ou Thumb est sélectionné par le drapeau `T` du CPSR.
+    /// C'est la porte d'entrée du désassembleur live de `gba-mcp`.
+    pub fn next_instruction(&mut self) -> Instruction {
+        let pc = self.registers.pc();
+        if self.registers.flag(FLAG_T) {
+            decode_thumb(self.bus.read16(pc))
+        } else {
+            decode_arm(self.bus.read32(pc))
+        }
+    }
+
+    /// Exécute la prochaine instruction et retourne le **nombre de cycles
+    /// consommés**, ajoutés au compteur de [`Cpu::cycle`].
+    ///
+    /// # Statut
+    ///
+    /// **Stub (ticket S1-05)** : retourne systématiquement `0` et ne modifie
+    /// aucun état, tant que `@dev-core` n'a pas livré l'exécuteur sur
+    /// `feat/cpu-exec-arm`. Les tests d'acceptation correspondants
+    /// (`tests/cpu_exec_arm.rs`) sont annotés `#[ignore = "WIP"]`.
+    pub fn step_instruction(&mut self) -> u64 {
+        0
+    }
+
+    /// Exécute jusqu'à la fin de la trame courante et retourne les cycles
+    /// consommés.
+    ///
+    /// # Statut
+    ///
+    /// **Stub (ticket S1-05)** : retourne `0`. L'implémentation bouclera sur
+    /// [`Cpu::step_instruction`] jusqu'à [`CYCLES_PER_FRAME`] — elle doit
+    /// absolument se rompre si `step_instruction` retourne `0`, sous peine de
+    /// boucler indéfiniment.
+    pub fn run_frame(&mut self) -> u64 {
+        0
+    }
+}
+
+/// Porte d'entrée machine d'un CPU branché sur un bus sérialisable
+/// (garantie *Time-Travel*, voir ADR-001).
+impl<B> Machine for Cpu<B>
+where
+    B: Bus + Savestate,
+{
+    fn load_rom(&mut self, rom: &[u8]) -> Result<(), RomError> {
+        if rom.len() < GBA_HEADER_SIZE {
+            return Err(RomError::TooSmall { len: rom.len() });
+        }
+
+        // Écriture par octets : simple et suffisante pour les images de test.
+        // À optimiser en écritures 16/32 bits dès `gba-mem` (Sprint 2).
+        for (index, byte) in rom.iter().enumerate() {
+            let offset = u32::try_from(index).unwrap_or(u32::MAX);
+            self.bus.write8(ROM_BASE.wrapping_add(offset), *byte);
+        }
+
+        // Amorçage : le BIOS bascule en mode System, IRQ/FIQ masqués, pile
+        // utilisateur initialisée, puis saute en `0x0800_0000`.
+        self.registers = Registers::new();
+        self.registers
+            .set_cpsr(CpuMode::System.bits() | FLAG_I | FLAG_F);
+        let _ = self.registers.set(13, USER_STACK);
+        let _ = self.registers.set(15, ROM_BASE);
+        self.cycles = 0;
+        Ok(())
+    }
+
+    fn step_instruction(&mut self) -> u64 {
+        Cpu::step_instruction(self)
+    }
+
+    fn run_frame(&mut self) -> u64 {
+        Cpu::run_frame(self)
+    }
+
+    fn cycle(&self) -> u64 {
+        Cpu::cycle(self)
+    }
+
+    fn reset(&mut self) {
+        Cpu::reset(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gba_core::{Bus, Machine, RomError};
+
+    use super::{Cpu, ROM_BASE, USER_STACK};
+    use crate::decode::{AluOp, ArmKind, Condition, Instruction, Operand};
+    use crate::registers::{CpuMode, FLAG_F, FLAG_I, FLAG_T};
+
+    /// Bus de test : 64 Ko mappés sur la zone GamePak ROM.
+    #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+    struct TestBus {
+        mem: Vec<u8>,
+    }
+
+    impl TestBus {
+        fn new() -> Self {
+            Self {
+                mem: vec![0; 0x1_0000],
+            }
+        }
+
+        fn index(addr: u32) -> usize {
+            let offset = addr.wrapping_sub(ROM_BASE) % 0x1_0000;
+            usize::try_from(offset).unwrap_or(0)
+        }
+    }
+
+    impl gba_core::Bus for TestBus {
+        fn read8(&mut self, addr: u32) -> u8 {
+            let index = Self::index(addr);
+            self.mem.get(index).copied().unwrap_or(0)
+        }
+
+        fn read16(&mut self, addr: u32) -> u16 {
+            let index = Self::index(addr);
+            let low = u16::from(self.read8(addr));
+            let high = u16::from(self.mem.get(index + 1).copied().unwrap_or(0));
+            low | (high << 8)
+        }
+
+        fn read32(&mut self, addr: u32) -> u32 {
+            let low = u32::from(self.read16(addr));
+            let high = u32::from(self.read16(addr.wrapping_add(2)));
+            low | (high << 16)
+        }
+
+        fn write8(&mut self, addr: u32, value: u8) {
+            let index = Self::index(addr);
+            if let Some(slot) = self.mem.get_mut(index) {
+                *slot = value;
+            }
+        }
+
+        fn write16(&mut self, addr: u32, value: u16) {
+            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            self.write8(addr.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+        }
+
+        fn write32(&mut self, addr: u32, value: u32) {
+            self.write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+            self.write16(
+                addr.wrapping_add(2),
+                u16::try_from(value >> 16).unwrap_or(0),
+            );
+        }
+    }
+
+    /// Construit une image valide (≥ 192 octets) contenant `code`.
+    fn une_rom(code: &[u8]) -> Vec<u8> {
+        let mut rom = vec![0; gba_core::GBA_HEADER_SIZE];
+        for (index, byte) in code.iter().enumerate() {
+            if let Some(slot) = rom.get_mut(index) {
+                *slot = *byte;
+            }
+        }
+        rom
+    }
+
+    #[test]
+    fn une_image_trop_courte_est_rejetee() {
+        let mut cpu = Cpu::new(TestBus::new());
+        let court = vec![0; gba_core::GBA_HEADER_SIZE - 1];
+
+        assert_eq!(
+            cpu.load_rom(&court),
+            Err(RomError::TooSmall {
+                len: gba_core::GBA_HEADER_SIZE - 1
+            })
+        );
+        assert_eq!(cpu.registers().pc(), 0);
+    }
+
+    #[test]
+    fn le_chargement_amorce_le_processeur() {
+        // MOV r0, #0x42 (little-endian) en tête d'image.
+        let mut cpu = Cpu::new(TestBus::new());
+        assert_eq!(cpu.load_rom(&une_rom(&[0x42, 0x00, 0xA0, 0xE3])), Ok(()));
+
+        assert_eq!(cpu.registers().pc(), ROM_BASE);
+        assert_eq!(cpu.registers().mode(), CpuMode::System);
+        assert!(cpu.registers().flag(FLAG_I));
+        assert!(cpu.registers().flag(FLAG_F));
+        assert_eq!(cpu.registers().sp(), USER_STACK);
+        assert_eq!(cpu.cycle(), 0);
+        // L'image est bien placée à 0x0800_0000.
+        assert_eq!(cpu.bus_mut().read8(ROM_BASE), 0x42);
+        assert_eq!(cpu.bus_mut().read8(ROM_BASE + 3), 0xE3);
+    }
+
+    #[test]
+    fn next_instruction_decode_le_code_arm() {
+        let mut cpu = Cpu::new(TestBus::new());
+        assert_eq!(cpu.load_rom(&une_rom(&[0x42, 0x00, 0xA0, 0xE3])), Ok(()));
+
+        assert_eq!(
+            cpu.next_instruction(),
+            Instruction::Arm {
+                cond: Condition::Al,
+                kind: ArmKind::DataProcessing {
+                    op: AluOp::Mov,
+                    set_flags: false,
+                    rn: 0,
+                    rd: 0,
+                    operand: Operand::Immediate(0x42),
+                },
+            }
+        );
+        // Aucun effet de bord : le PC n'a pas bougé.
+        assert_eq!(cpu.registers().pc(), ROM_BASE);
+        assert_eq!(cpu.cycle(), 0);
+    }
+
+    #[test]
+    fn next_instruction_decode_le_code_thumb_sans_modifier_le_bus() {
+        // MOV r0, #0 (encodage Thumb 0x2000, little-endian).
+        let mut cpu = Cpu::new(TestBus::new());
+        assert_eq!(cpu.load_rom(&une_rom(&[0x00, 0x20])), Ok(()));
+        cpu.registers_mut().set_flag(FLAG_T, true);
+
+        assert_eq!(
+            cpu.next_instruction(),
+            Instruction::Thumb(crate::decode::ThumbKind::MoveCompareAddSubtract {
+                op: AluOp::Mov,
+                rd: 0,
+                imm: 0,
+            })
+        );
+        assert_eq!(cpu.registers().pc(), ROM_BASE);
     }
 }
