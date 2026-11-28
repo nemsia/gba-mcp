@@ -27,6 +27,7 @@
 | `cli_headless.rs` | Contrat de la CLI headless (S1-08) : codes 0/1/2, rapport, trace registres. |
 | `mem_map.rs` | Carte mémoire `gba-mem` (S2-02) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule. |
 | `mem_events.rs` | Branchement du `Scheduler` (S2-03) : HBlank/VBlank/fin de trame au cycle exact. |
+| `mem_dispstat.rs` | `DISPSTAT`/`VCOUNT` réels (S2-08). |
 | `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/I-O/ROM. |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |

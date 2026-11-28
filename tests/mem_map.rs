@@ -145,14 +145,3 @@ fn adresses_non_mappees_lisent_zero_et_ignorent_les_ecritures() {
         assert_eq!(map.read32(addr), 0, "0x{addr:08X} non mappée");
     }
 }
-
-#[test]
-fn dispstat_alterne_temporairement_jusqua_s2_08() {
-    // Hack conservé de l'ADR-003 : le front VBlank alterne à chaque lecture
-    // pour débloquer m_vsync des suites de référence — remplacé par le vrai
-    // DISPSTAT au ticket S2-08.
-    let mut map = une_carte();
-    let first = map.read32(0x0400_0004) & 1;
-    let second = map.read32(0x0400_0004) & 1;
-    assert_ne!(first, second, "front VBlank alternant");
-}
