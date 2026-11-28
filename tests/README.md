@@ -23,7 +23,8 @@
 | `cpu_decode_thumb.rs` | Vecteurs de décodage **Thumb 16-bit** (S1-04). |
 | `cpu_exec_arm.rs` | Exécuteur ARM : drapeaux, pipeline `PC + 8`, mémoire, branches (S1-05). |
 | `cpu_exec_thumb.rs` | Exécuteur Thumb : formats 1 à 19, pipeline `PC + 4` (S1-06). |
-| `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/ROM. |
+| `cpu_ref_roms.rs` | Harnais des suites de référence (S1-07, `#[ignore = "roms"]`, verdict r12/r7). |
+| `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/I-O/ROM. |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
 | `ppu-<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
@@ -37,7 +38,7 @@
 | `cpu_decode_arm.rs`, `cpu_decode_thumb.rs` | ✅ **verts** (S1-03 / S1-04 livrés par `feat/cpu-decode`) : 25 vecteurs GBATEK vérifiés contre Capstone. |
 | `cpu_exec_arm.rs` | ✅ **verts** (S1-05 livré par `feat/cpu-exec-arm`) : 13 tests d'exécution ARM. |
 | `cpu_exec_thumb.rs` | ✅ **verts** (S1-06 livré par `feat/cpu-exec-thumb`) : 11 tests d'exécution Thumb. |
-| `cpu-armwrestler.rs` (suite de référence complète) | ⛔ **Bloqué** : voir ci-dessous. |
+| `cpu_ref_roms.rs` | 🟡 **livré** : armwrestler reste manuel (licence) ; suites MIT automatisables — ARM ≥ 226 tests / Thumb ≥ 212 (résidus ci-dessous). |
 
 ### Blocage Sprint 1 — harnais `armwrestler-gba`
 

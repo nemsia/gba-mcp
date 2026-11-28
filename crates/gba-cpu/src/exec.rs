@@ -245,7 +245,22 @@ impl<B: Bus> Cpu<B> {
         fetch: u32,
         raw: u32,
     ) -> u64 {
-        let left = self.operand_reg(rn, fetch, 8);
+        // ARM7TDMI : quand la quantité de décalage vient d'un REGISTRE (Rs),
+        // un PC lu comme opérande vaut fetch + 12 (et non + 8) — couvert par
+        // les tests ref n°224 « PC as shifted register » et n°225 « PC as
+        // operand 1 with shifted register ».
+        let register_shift = matches!(
+            operand,
+            Operand::Register {
+                shift: Shift::LslByRegister(_)
+                    | Shift::LsrByRegister(_)
+                    | Shift::AsrByRegister(_)
+                    | Shift::RorByRegister(_),
+                ..
+            }
+        );
+        let rn_delta = if register_shift { 12 } else { 8 };
+        let left = self.operand_reg(rn, fetch, rn_delta);
         let carry_in = self.registers.flag(FLAG_C);
         let (right, shifter_carry) = self.resolve_operand(operand, fetch, carry_in, raw);
         let (value, alu_carry, alu_overflow) = alu_compute(op, left, right, carry_in);
@@ -432,9 +447,9 @@ impl<B: Bus> Cpu<B> {
         let is_load = access != HalfAccess::StoreHalf;
         if is_load {
             let value = match access {
-                HalfAccess::LoadHalf => u32::from(self.bus.read16(addr)),
+                HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
                 HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
-                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr)),
+                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr & !1)),
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
             };
             self.set_reg(rd, value);
@@ -554,7 +569,38 @@ impl<B: Bus> Cpu<B> {
                 (value, carry)
             }
             Operand::Register { rm, shift } => {
-                let value = self.operand_reg(rm, fetch, 8);
+                // PC comme Rm avec décalage par registre : fetch + 12.
+                let delta = if rm == 15
+                    && matches!(
+                        shift,
+                        Shift::LslByRegister(_)
+                            | Shift::LsrByRegister(_)
+                            | Shift::AsrByRegister(_)
+                            | Shift::RorByRegister(_)
+                    ) {
+                    12
+                } else {
+                    8
+                };
+                let value = self.operand_reg(rm, fetch, delta);
+                // `Shift::*ByRegister` porte le NUMÉRO de registre Rs (contrat
+                // de décodage) : la quantité de décalage est sa VALEUR (masquée
+                // sur 8 bits), lue ici.
+                let shift = match shift {
+                    Shift::LslByRegister(rs) => {
+                        Shift::LslByRegister(self.shift_amount_from_register(rs, fetch))
+                    }
+                    Shift::LsrByRegister(rs) => {
+                        Shift::LsrByRegister(self.shift_amount_from_register(rs, fetch))
+                    }
+                    Shift::AsrByRegister(rs) => {
+                        Shift::AsrByRegister(self.shift_amount_from_register(rs, fetch))
+                    }
+                    Shift::RorByRegister(rs) => {
+                        Shift::RorByRegister(self.shift_amount_from_register(rs, fetch))
+                    }
+                    other => other,
+                };
                 shift_with_carry(shift, value, carry_in)
             }
         }
@@ -1012,9 +1058,9 @@ impl<B: Bus> Cpu<B> {
         let is_load = access != HalfAccess::StoreHalf;
         if is_load {
             let value = match access {
-                HalfAccess::LoadHalf => u32::from(self.bus.read16(addr)),
+                HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
                 HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
-                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr)),
+                HalfAccess::LoadSignedHalf => sign_extend16(self.bus.read16(addr & !1)),
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
             };
             self.set_reg(rd, value);
@@ -1037,6 +1083,25 @@ impl<B: Bus> Cpu<B> {
             self.set_pc(target & !3);
         }
         CYCLES_PER_INSTRUCTION
+    }
+
+    /// Quantité de décalage d'un `Shift::*ByRegister` : valeur du registre Rs
+    /// masquée sur 8 bits (convention ARM).
+    fn shift_amount_from_register(&self, rs: u8, fetch: u32) -> u8 {
+        u8::try_from(self.operand_reg(rs, fetch, 8) & 0xFF).unwrap_or(0)
+    }
+
+    /// Chargement d'un demi-mot : adresse alignée puis **rotation ARM7** si
+    /// l'adresse est impaire (test ref Thumb n°211 « Misaligned load half
+    /// (rotated) » — 0x00FF lu en impair donne 0xFF000000).
+    fn read_halfword_unaligned(&mut self, addr: u32) -> u32 {
+        let half = u32::from(self.bus.read16(addr & !1));
+        let rotation = (addr & 1) * 8;
+        if rotation == 0 {
+            half
+        } else {
+            half.rotate_right(rotation)
+        }
     }
 
     /// Positionne N et Z ; C et V ne sont modifiés que si renseignés.
@@ -1148,8 +1213,9 @@ fn shift_with_carry(shift: Shift, value: u32, carry_in: bool) -> (u32, bool) {
             } else if amount >= 32 {
                 (sign_mask(value), value >> 31 == 1)
             } else {
-                let shifted = (value >> amount) | (u32::MAX << (32 - amount));
-                (shifted, (value >> (amount - 1)) & 1 == 1)
+                // Remplissage par le SEUL bit de signe (0 si positif !).
+                let fill = sign_mask(value) & (u32::MAX << (32 - amount));
+                ((value >> amount) | fill, (value >> (amount - 1)) & 1 == 1)
             }
         }
         Shift::Ror(0) => {
@@ -1198,8 +1264,8 @@ fn shift_with_carry(shift: Shift, value: u32, carry_in: bool) -> (u32, bool) {
             } else if amount >= 32 {
                 (sign_mask(value), value >> 31 == 1)
             } else {
-                let shifted = (value >> amount) | (u32::MAX << (32 - amount));
-                (shifted, (value >> (amount - 1)) & 1 == 1)
+                let fill = sign_mask(value) & (u32::MAX << (32 - amount));
+                ((value >> amount) | fill, (value >> (amount - 1)) & 1 == 1)
             }
         }
         Shift::RorByRegister(amount) => {

@@ -18,9 +18,21 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Proj
 | **S1-04** | Décodeur **Thumb** pur : `decode_thumb(u16) -> Instruction` | `@dev-core` | `feat/cpu-decode` | `tests/cpu_decode_thumb.rs` | S1-03 | ✅ Livré (22 tests verts) |
 | **S1-05** | Exécuteur ARM : ALU + Barrel Shifter, mémoire, branches, pipeline 3 étages (`PC + 8`) | `@dev-core` | `feat/cpu-exec-arm` | `tests/cpu_exec_arm.rs` | S1-03 | ✅ Livré (13 tests verts) |
 | **S1-06** | Exécuteur Thumb (`PC + 4`), formats 1 à 19 | `@dev-core` | `feat/cpu-exec-thumb` | `tests/cpu_exec_thumb.rs` | S1-04, S1-05 | ✅ Livré (11 tests verts) |
-| **S1-07** | Harnais headless `armwrestler-gba` : chargement ROM, exécution, compte-rendu des vecteurs + `scripts/fetch-roms.sh` (ADR-003) | `@qa-reviewer` | `test/cpu-armwrestler` | `tests/cpu_armwrestler.rs` | S1-02, S1-05 | ⛔ Bloqué |
+| **S1-07** | Harnais headless `armwrestler-gba` : chargement ROM, exécution, compte-rendu des vecteurs + `scripts/fetch-roms.sh` (ADR-003) | `@qa-reviewer` | `test/cpu-armwrestler` | `tests/cpu_armwrestler.rs` | S1-02, S1-05 | ✅ Livré (harnais + fetch-roms.sh) |
 | **S1-08** | Binaire CLI headless : `run --rom <fichier> --frames <n>` | `@dev-core` | `feat/cli-headless` | `tests/cli_headless.rs` | S1-05, S1-06 | ⬜ À faire (ADR-002) |
 | **S1-09** | Validation continue : `gate.sh` vert + audit de chaque PR | `@qa-reviewer` | revues | — | tous | ⟳ Continu |
+
+### Résidus connus (suites de référence, après S1-07)
+
+| Suite | Verdict | Sujet | Ticket proposé |
+| :--- | :--- | :--- | :--- |
+| ARM (`arm.gba`) | ≥ 226 tests verts, puis dérive hors ROM (PC = 0x007A_05C0) | branche/cible invalide après `t225` | `feat/cpu-exec-arm-suite` : instruire la boucle pour localiser la cible fautive |
+| Thumb (`thumb.gba`) | 212 | `t212` « Misaligned load half signed » (LDRSH non aligné) | rotation matérielle sur les chargements signés (suite de `read_halfword_unaligned`) |
+
+Correctifs déjà apportés par les suites (6 bugs CPU) : groupe demi-mot gated sur
+`I = 0`, quantité de décalage par registre lue en *valeur*, remplissage ASR
+signé, suffixe BL non signé, `PC + 12` avec décalage par registre, rotation des
+`LDRH` impairs.
 
 ## Chemin critique
 

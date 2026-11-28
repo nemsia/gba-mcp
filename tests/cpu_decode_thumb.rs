@@ -461,6 +461,26 @@ fn branch_avec_liaison_sur_deux_demi_mots() {
 }
 
 #[test]
+fn suffixe_bl_est_non_signe() {
+    // Régression S1-07 : la moitié basse d'un BL n'est JAMAIS signée (le
+    // signe vit dans la moitié haute) — F7FF FFFB doit valoir +4086 et non
+    // -10 (cible 0x0800054E depuis 0x08000554).
+    assert_eq!(
+        decode_thumb(0xFFFB),
+        Instruction::Thumb(ThumbKind::BranchLinkSuffix { offset: 0x0FF6 })
+    );
+    assert_eq!(
+        decode_thumb(0xF800),
+        Instruction::Thumb(ThumbKind::BranchLinkSuffix { offset: 0 })
+    );
+    // Le préfixe, lui, est signé et poids fort : 0x7FF -> -4096.
+    assert_eq!(
+        decode_thumb(0xF7FF),
+        Instruction::Thumb(ThumbKind::BranchLinkPrefix { offset: -4096 })
+    );
+}
+
+#[test]
 fn condition_reservee_retourne_undecoded() {
     // cond = 0b1110 est indéfinie en format 15 (B conditionnel).
     assert_eq!(decode_thumb(0xDE00), Instruction::Undecoded(0xDE00));

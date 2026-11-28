@@ -741,7 +741,12 @@ fn decode_arm_misc(word: u32) -> Option<ArmKind> {
         });
     }
 
-    if field(word, 7, 0x1) == 1 && field(word, 4, 0x1) == 1 {
+    // Transferts à demi-mot / signés : seulement si I (bit 25) = 0.
+    // Sans ce test, un Data Processing à opérande immédiate dont l'octet
+    // porte les bits 7 et 4 (ex. 0xFF : MOV r0, #0xFF) serait indûment
+    // rejeté comme un encodage indéfini — régression attrapée par le test
+    // ref_arm (n°106 « Overflow flag addition »).
+    if field(word, 25, 0x1) == 0 && field(word, 7, 0x1) == 1 && field(word, 4, 0x1) == 1 {
         return decode_halfword_transfer(word);
     }
 
@@ -1159,7 +1164,11 @@ fn decode_thumb_region_111(word: u32) -> Option<ThumbKind> {
         0b11110 => Some(ThumbKind::BranchLinkPrefix {
             offset: ((imm11 << 21) as i32) >> 9,
         }),
-        0b11111 => Some(ThumbKind::BranchLinkSuffix { offset }),
+        // Le suffixe porte la PARTIE BASSE : non signée (le signe est
+        // entièrement dans la moitié haute) — ARM ARM format 18.
+        0b11111 => Some(ThumbKind::BranchLinkSuffix {
+            offset: i32::try_from(imm11 * 2).unwrap_or(0),
+        }),
         _ => None,
     }
 }

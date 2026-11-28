@@ -9,11 +9,13 @@
 //!
 //! # Verdict
 //!
-//! D'après `lib/macros.inc` et `lib/header.asm` de jsmolka/gba-tests (MIT) :
-//! **r12 porte le verdict** — `0` = « All tests passed », sinon r12 contient
-//! le numéro du premier test en échec avant que la ROM n'entre dans sa
-//! boucle `idle` (l'affichage final passe par `m_vsync`, débloqué ici par le
-//! DISPSTAT de test de [`common::FlatBus`]).
+//! D'après `lib/macros.inc`, `arm/arm.asm` et `thumb/thumb.asm` de
+//! jsmolka/gba-tests (MIT) : **le registre de verdict vaut 0 si tout passe**,
+//! sinon il porte le numéro du premier test en échec — `r12` pour la suite
+//! ARM (`m_exit` écrit r12) et `r7` pour la suite Thumb (`m_exit` écrit r7),
+//! car `m_test_eval` sauve puis restaure r0-r12. La ROM finit dans la boucle
+//! `idle` ; l'affichage passe par `m_vsync`, débloqué ici par le DISPSTAT de
+//! test de [`common::FlatBus`].
 
 mod common;
 
@@ -30,7 +32,7 @@ const STABLE_THRESHOLD: u64 = 64;
 
 /// Exécute une suite jusqu'à sa boucle finale et retourne son verdict (`r12`),
 /// ou `None` si les suites de référence ne sont pas activées.
-fn run_reference_suite(rom_path: &str) -> Option<u32> {
+fn run_reference_suite(rom_path: &str, verdict_register: u8) -> Option<u32> {
     let enabled = std::env::var("GBA_REF_ROMS")
         .map(|value| value == "1")
         .unwrap_or(false);
@@ -79,7 +81,12 @@ fn run_reference_suite(rom_path: &str) -> Option<u32> {
         cpu.registers().pc()
     );
 
-    let verdict = cpu.registers().get(12).unwrap_or(u32::MAX);
+    // `m_test_eval` sauve-restaure r0-r12 : le verdict tient dans r12 pour
+    // les suites ARM (m_exit écrit r12) et dans r7 pour Thumb (m_exit écrit r7).
+    let verdict = cpu
+        .registers()
+        .get(usize::from(verdict_register))
+        .unwrap_or(u32::MAX);
     eprintln!(
         "{rom_path} : verdict r12 = {verdict} après {} cycles",
         cpu.cycle()
@@ -90,7 +97,7 @@ fn run_reference_suite(rom_path: &str) -> Option<u32> {
 #[test]
 #[ignore = "roms"]
 fn ref_arm_suite_renvoie_un_verdict() {
-    if let Some(verdict) = run_reference_suite("roms/arm.gba") {
+    if let Some(verdict) = run_reference_suite("roms/arm.gba", 12) {
         assert_eq!(
             verdict, 0,
             "premier test ARM en échec : n°{verdict} (sources : arm/*.asm, jsmolka/gba-tests)"
@@ -101,7 +108,7 @@ fn ref_arm_suite_renvoie_un_verdict() {
 #[test]
 #[ignore = "roms"]
 fn ref_thumb_suite_renvoie_un_verdict() {
-    if let Some(verdict) = run_reference_suite("roms/thumb.gba") {
+    if let Some(verdict) = run_reference_suite("roms/thumb.gba", 7) {
         assert_eq!(
             verdict, 0,
             "premier test Thumb en échec : n°{verdict} (sources : thumb/*.asm, jsmolka/gba-tests)"

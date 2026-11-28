@@ -88,6 +88,72 @@ fn adds_additionne_sans_debordement() {
 }
 
 #[test]
+fn decalage_arithmetique_a_droite_remplit_uniquement_le_signe() {
+    // Régression S1-07 (test ref n°158) : ASR sur valeur POSITIVE ne doit pas
+    // être rempli de 1s (64 ASR 6 == 1), mais l'étendre si négatif.
+    let mut cpu = une_machine(&[
+        0xE3A0_0040, // MOV r0, #64
+        0xE1A0_0340, // ASR r0, r0, #6
+        0xE3A0_0080, // MOV r0, #0x80
+        0xE1A0_0C00, // LSL r0, r0, #24
+        0xE1A0_0FC0, // ASR r0, r0, #31
+    ]);
+    cpu.step_instruction();
+    cpu.step_instruction();
+    assert_eq!(cpu.registers().get(0), Some(1), "64 ASR 6 == 1 (positif)");
+
+    cpu.step_instruction();
+    cpu.step_instruction();
+    cpu.step_instruction();
+    assert_eq!(
+        cpu.registers().get(0),
+        Some(0xFFFF_FFFF),
+        "0x80000000 ASR 31 == 0xFFFFFFFF (étend le signe)"
+    );
+}
+
+#[test]
+fn pc_comme_operande_avec_decalage_pregistre_vaut_fetch_plus_12() {
+    // Régression S1-07 (tests ref n°224/n°225) : ARM7TDMI lit PC + 12 quand
+    // la quantité de décalage vient d'un registre.
+    let mut cpu = une_machine(&[
+        0xE3A0_0000, // MOV r0, #0
+        0xE1A0_001F, // MOV r0, PC, LSL r0   (décalage par registre)
+        0xE150_000F, // CMP r0, PC           (décalage immédiat)
+    ]);
+    cpu.step_instruction();
+    cpu.step_instruction();
+    cpu.step_instruction();
+
+    // mov lit 0x...10 + 12 = cmp + 8 (0x...1C) : les deux PC concordent.
+    assert!(
+        cpu.registers().flag(FLAG_Z),
+        "CMP r0, pc doit voir l'égalité"
+    );
+    assert_eq!(
+        cpu.registers().get(0),
+        Some(ROM_BASE + 4 + 12),
+        "PC lu avec décalage par registre = fetch + 12"
+    );
+}
+
+#[test]
+fn decalage_a_gauche_pregistre_de_32() {
+    // Régression S1-07 (test ref n°152) : la quantité vient de la VALEUR de
+    // Rs (32), pas de son numéro de registre. LSL #32 -> 0, Z = 1, C = bit 0.
+    let mut cpu = une_machine(&[0xE3A0_0001, 0xE3A0_1020, 0xE1B0_0110]);
+    // MOV r0, #1 ; MOV r1, #32 ; MOVS r0, r0, LSL r1
+    cpu.step_instruction();
+    cpu.step_instruction();
+    cpu.step_instruction();
+
+    assert_eq!(cpu.registers().get(0), Some(0));
+    assert!(cpu.registers().flag(FLAG_Z));
+    assert!(cpu.registers().flag(FLAG_C));
+    assert!(!cpu.registers().flag(FLAG_N));
+}
+
+#[test]
 fn lecture_de_pc_donne_pc_plus_8_en_mode_arm() {
     // Invariant pipeline à 3 étages : l'opérande PC lit fetch + 8.
     let mut cpu = une_machine(&[0xE1A0_000F]); // MOV r0, pc

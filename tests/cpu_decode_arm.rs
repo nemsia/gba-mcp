@@ -497,6 +497,51 @@ fn encodages_inconnus_retournent_undecoded() {
 }
 
 #[test]
+fn immediat_avec_bits_7_et_4_poses_ne_craint_pas_le_groupe_demi_mot() {
+    // Régression S1-07 : 0xFF porte bit7 = bit4 = 1 — l'opérande immédiate
+    // (I = 1) doit primer sur la détection des transferts à demi-mot (I = 0).
+    assert_eq!(
+        decode_arm(0xE3A0_00FF),
+        Instruction::Arm {
+            cond: Condition::Al,
+            kind: ArmKind::DataProcessing {
+                op: AluOp::Mov,
+                set_flags: false,
+                rn: 0,
+                rd: 0,
+                operand: Operand::Immediate(0xFF),
+            },
+        }
+    );
+    assert_eq!(
+        decode_arm(0xE380_0CFF),
+        Instruction::Arm {
+            cond: Condition::Al,
+            kind: ArmKind::DataProcessing {
+                op: AluOp::Orr,
+                set_flags: false,
+                rn: 0,
+                rd: 0,
+                operand: Operand::Immediate(0x0000_FF00),
+            },
+        }
+    );
+    assert_eq!(
+        decode_arm(0xE380_08FF),
+        Instruction::Arm {
+            cond: Condition::Al,
+            kind: ArmKind::DataProcessing {
+                op: AluOp::Orr,
+                set_flags: false,
+                rn: 0,
+                rd: 0,
+                operand: Operand::Immediate(0x00FF_0000),
+            },
+        }
+    );
+}
+
+#[test]
 fn decode_arm_est_pure_et_totale() {
     // Même entrée -> même sortie, sans effet de bord (désassembleur live).
     for word in [0x0000_0000, 0xFFFF_FFFF, 0xE3A0_0042, 0x1234_5678] {
