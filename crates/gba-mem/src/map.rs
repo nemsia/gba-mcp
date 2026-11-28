@@ -20,6 +20,15 @@ const IWRAM_SIZE: usize = 0x8000;
 const IO_SIZE: usize = 0x400;
 /// DISPSTAT (`STAT_VBLANK_FLG = 1 shl 0`) : front alternant temporaire.
 const DISPSTAT_OFFSET: usize = 4;
+/// Offset `IE` (16 bits) — masque d'interruptions autorisées.
+const IE_OFFSET: usize = 0x200;
+/// Offset `IF` (16 bits) — **écriture « 1 pour effacer »** (GBATEK).
+const IF_OFFSET: usize = 0x202;
+/// Offset `IME` (bit 0) — validation globale.
+const IME_OFFSET: usize = 0x208;
+/// DISPSTAT : enable IRQ VBlank (bit 3) / HBlank (bit 4).
+const DISPSTAT_VBLANK_IRQ: u8 = 0b0000_1000;
+const DISPSTAT_HBLANK_IRQ: u8 = 0b0001_0000;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -118,6 +127,22 @@ impl MemoryMap {
         }
     }
 
+    /// Pose le bit `bit` dans `IF`.
+    fn set_interrupt_flag(&mut self, bit: u8) {
+        let offset = IF_OFFSET + usize::from(bit / 8);
+        let mask = 1_u8 << (bit % 8);
+        if let Some(slot) = self.io.get_mut(offset) {
+            *slot |= mask;
+        }
+    }
+
+    /// Lit un registre I/O de 16 bits (`IE`, `IF`...).
+    fn read_io16(&self, offset: usize) -> u16 {
+        let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
+        let high = u16::from(self.io.get(offset + 1).copied().unwrap_or(0));
+        low | (high << 8)
+    }
+
     /// Retire et retourne les événements émis depuis le dernier appel.
     pub fn drain_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.pending)
@@ -151,8 +176,19 @@ impl MemoryMap {
     /// Comptabilise un événement émis et fait avancer l'état du séquenceur.
     fn record(&mut self, event: Event) {
         match event {
-            Event::HBlankStart => self.hblank_index = self.hblank_index.saturating_add(1),
-            Event::VBlankStart => self.vblank_emitted = true,
+            Event::HBlankStart => {
+                self.hblank_index = self.hblank_index.saturating_add(1);
+                // Le bit d'enregistrement DISPSTAT conditionne la requête (S2-04).
+                if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_HBLANK_IRQ != 0 {
+                    self.set_interrupt_flag(1);
+                }
+            }
+            Event::VBlankStart => {
+                self.vblank_emitted = true;
+                if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_VBLANK_IRQ != 0 {
+                    self.set_interrupt_flag(0);
+                }
+            }
             Event::FrameComplete => {
                 self.frame_base = self
                     .frame_base
@@ -258,6 +294,15 @@ impl Bus for MemoryMap {
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
+        // IF : écriture « 1 pour effacer » (GBATEK).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
+                if let Some(slot) = self.io.get_mut(offset) {
+                    *slot &= !value;
+                }
+                return;
+            }
+        }
         match Self::locate(addr) {
             // BIOS = ROM : les écritures sont ignorées (GBATEK).
             Some((Region::Bios, _)) => {}
@@ -277,6 +322,20 @@ impl Bus for MemoryMap {
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
+        // IF : écriture « 1 pour effacer » (GBATEK).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
+                let shift = (offset - IF_OFFSET) * 8;
+                let mask = value << shift;
+                if let Some(low) = self.io.get_mut(IF_OFFSET) {
+                    *low &= !u8::try_from(mask & 0xFF).unwrap_or(0);
+                }
+                if let Some(high) = self.io.get_mut(IF_OFFSET + 1) {
+                    *high &= !u8::try_from(mask >> 8).unwrap_or(0);
+                }
+                return;
+            }
+        }
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
             // Bus 8 bits : seul l'octet de poids faible est écrit (GBATEK).
             self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
@@ -289,6 +348,19 @@ impl Bus for MemoryMap {
     fn tick(&mut self, cycles: u64) {
         // Appel explicite à la méthode inhérente (éviter l'auto-récursion).
         MemoryMap::tick(self, cycles);
+    }
+
+    /// `IME && (IE & IF)` — ticket S2-04.
+    fn irq_pending(&self) -> bool {
+        let enabled = self
+            .io
+            .get(IME_OFFSET)
+            .map(|value| value & 1 == 1)
+            .unwrap_or(false);
+        if !enabled {
+            return false;
+        }
+        self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) != 0
     }
 
     fn write32(&mut self, addr: u32, value: u32) {

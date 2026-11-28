@@ -24,7 +24,7 @@ use crate::decode::{
     AluOp, ArmKind, BlockMode, HalfAccess, HalfOffset, HiOp, Instruction, Operand, Shift, ShiftOp,
     ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
-use crate::registers::{CpuMode, FLAG_C, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
+use crate::registers::{CpuMode, FLAG_C, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
 
 /// Cycles par instruction en mémoire plate (placeholder Sprint 1).
 const CYCLES_PER_INSTRUCTION: u64 = 1;
@@ -37,6 +37,17 @@ impl<B: Bus> Cpu<B> {
     /// indéfini est ignoré : le PC avance et la machine continue.
     pub fn step_instruction(&mut self) -> u64 {
         let fetch = self.registers.pc();
+
+        // Entrée IRQ (ticket S2-04) : ligne du bus + masque CPSR.I.
+        // L'entrée CONSOMME l'instruction : le handler (vecteur 0x18)
+        // s'exécute à l'appel suivant, LR = prochaine instruction + 4.
+        if !self.registers.flag(FLAG_I) && self.bus.irq_pending() {
+            self.enter_irq(fetch);
+            self.bus.tick(CYCLES_PER_INSTRUCTION);
+            self.cycles = self.cycles.saturating_add(CYCLES_PER_INSTRUCTION);
+            return CYCLES_PER_INSTRUCTION;
+        }
+
         let thumb = self.registers.flag(FLAG_T);
 
         let cycles = if thumb {
@@ -603,6 +614,19 @@ impl<B: Bus> Cpu<B> {
     // --------------------------------------------------------------------
     // Accès registres, pipeline et Barrel Shifter
     // --------------------------------------------------------------------
+
+    /// Bascule en mode IRQ (ticket S2-04) : `SPSR <- CPSR`, masque I posé,
+    /// drapeau T effacé (le handler est ARM), `LR = fetch + 8` (retour par
+    /// `SUBS PC, LR, #4`) et `PC = 0x18` (vecteur IRQ).
+    fn enter_irq(&mut self, fetch: u32) {
+        let previous = self.registers.cpsr();
+        self.registers.switch_mode(CpuMode::Irq);
+        let _ = self.registers.set_spsr(previous);
+        self.registers.set_flag(FLAG_I, true);
+        self.registers.set_flag(FLAG_T, false);
+        let _ = self.registers.set(14, fetch.wrapping_add(8));
+        self.set_pc(0x18);
+    }
 
     /// Écrit `value` dans le registre `index` (hors PC, géré par l'appelant).
     fn set_reg(&mut self, index: u8, value: u32) {
