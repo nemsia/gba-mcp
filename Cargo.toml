@@ -77,8 +77,16 @@ cast_sign_loss = "warn"
 [lints]
 workspace = true
 
+# La matrice des dépendances est déclarée d'avance pour matérialiser les
+# périmètres des agents (docs/agents/README.md) : les dépendances encore
+# inutilisées par les squelettes de crates sont donc attendues.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+unused_workspace_dependencies = "allow"
+
 [dev-dependencies]
 gba-core = { workspace = true }
+serde = { workspace = true } # dérive Serialize/Deserialize dans les fixtures de tests
 serde_json = { workspace = true }
 criterion = { workspace = true }
 
