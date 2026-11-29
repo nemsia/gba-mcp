@@ -52,6 +52,18 @@ impl<B: Bus> Cpu<B> {
 
         let thumb = self.registers.flag(FLAG_T);
 
+        // Open bus I/O (ADR-004 §2, révisé sur preuve — suite io-read) : le
+        // bus doit refléter la **dernière instruction pré-fetchée** pendant
+        // l'exécution. Pipeline ARM7TDMI à deux profondeurs : en Thumb, le
+        // dernier demi-mot pré-fetché est à `fetch + 4` ; en ARM, le mot à
+        // `fetch + 8` (poids fort ignoré : le bus expose une valeur 16 bits).
+        let open_bus = if thumb {
+            u32::from(self.bus.read16(fetch.wrapping_add(4)))
+        } else {
+            self.bus.read32(fetch.wrapping_add(8)) & 0xFFFF
+        };
+        self.bus.set_open_bus(u16::try_from(open_bus).unwrap_or(0));
+
         let cycles = if thumb {
             let raw = self.bus.read16(fetch);
             match decode_thumb(raw) {

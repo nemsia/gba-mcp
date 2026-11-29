@@ -147,6 +147,11 @@ pub struct MemoryMap {
     timer_reload: [u16; 4],
     /// Accumulateurs fractionnaires des préscaleurs (S2-06).
     timer_fraction: [u64; 4],
+    /// **Open bus** (ADR-004 §2) : dernière instruction pré-fetchée, poussée
+    /// par le CPU avant chaque instruction — restituée par les lectures I/O
+    /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
+    /// tests *I/O read*).
+    open_bus: u16,
 }
 
 /// Dispatch IRQ du BIOS, **documenté par GBATEK** (« BIOS Interrupt
@@ -213,6 +218,7 @@ impl MemoryMap {
             keys: 0,
             timer_reload: [0; 4],
             timer_fraction: [0; 4],
+            open_bus: 0,
         }
     }
 
@@ -604,7 +610,11 @@ impl MemoryMap {
             0x00 => Some((Region::Bios, masked(addr, 0x3FFF))),
             0x02 => Some((Region::Ewram, masked(addr, 0x3_FFFF))),
             0x03 => Some((Region::Iwram, masked(addr, 0x7FFF))),
-            0x04 => Some((Region::Io, masked(addr, 0x3FF))),
+            // Fenêtre I/O : GBATEK limite les registres à 0x04000000-0x040003FE —
+            // `04000400h-0FFFFFFFh` est inutilisé : PAS de miroir, l'offset
+            // complet est conservé pour que la lecture y renvoie l'open bus
+            // (ADR-004 §2 — suite io-read, attente `INVALID (100C)`).
+            0x04 => Some((Region::Io, masked(addr, 0xFF_FFFF))),
             0x05 => Some((Region::Palette, masked(addr, 0x3FF))),
             0x06 => Some((Region::Vram, vram_offset(masked(addr, 0x1_FFFF)))),
             0x07 => Some((Region::Oam, masked(addr, 0x3FF))),
@@ -626,6 +636,44 @@ impl MemoryMap {
             Region::Oam => &mut self.oam,
             Region::Rom => &mut self.rom,
             Region::Sram => &mut self.sram,
+        }
+    }
+
+    /// Lecture d'un octet I/O classé (S2-10, revue *open bus*) :
+    /// - zone `>= 0x400` (GBATEK « inutilisé ») et registres *write-only* :
+    ///   **open bus** ([`MemoryMap::open_bus_byte`]) ;
+    /// - registres masqués : valeur stockée `& masque` (octet de poids
+    ///   faible ou fort selon la parité) ;
+    /// - autres : octet brut (registres hors revue, comportement inchangé).
+    fn io_read8(&self, offset: usize) -> u8 {
+        if offset >= IO_SIZE {
+            return self.open_bus_byte(offset);
+        }
+        let slot = u16::try_from(offset & !1).unwrap_or(0);
+        if io_is_write_only(slot) {
+            return self.open_bus_byte(offset);
+        }
+        let raw = self.io.get(offset).copied().unwrap_or(0);
+        match io_read_mask(slot) {
+            Some(mask) => {
+                let mask_byte = if offset & 1 == 0 {
+                    u8::try_from(mask & 0xFF).unwrap_or(0)
+                } else {
+                    u8::try_from(mask >> 8).unwrap_or(0)
+                };
+                raw & mask_byte
+            }
+            None => raw,
+        }
+    }
+
+    /// Octet de la valeur *open bus* pour l'octet `offset` (parité de
+    /// l'adresse — mêmes lanes que GBATEK/mGBA, ADR-004 §2).
+    fn open_bus_byte(&self, offset: usize) -> u8 {
+        if offset & 1 == 0 {
+            u8::try_from(self.open_bus & 0xFF).unwrap_or(0)
+        } else {
+            u8::try_from(self.open_bus >> 8).unwrap_or(0)
         }
     }
 }
@@ -651,6 +699,84 @@ fn rom_offset(addr: u32) -> usize {
     usize::try_from(addr.wrapping_sub(0x0800_0000) % ROM_WINDOW).unwrap_or(0)
 }
 
+/// Masque de lecture d'un registre I/O (offset 16 bits pair depuis
+/// `0x0400_0000`).
+///
+/// `Some(mask)` : registre **lisible** — la lecture renvoie la valeur
+/// stockée `& mask` ; `Some(0)` : adresse inutilisée documentée (GBATEK),
+/// toujours à `0`. Source : suite `mgba-emu/suite` (`io-read.c` : écriture
+/// de `0xFFFF` puis relecture) + tables GBATEK. `None` : registre hors
+/// revue (comportement inchangé).
+const fn io_read_mask(offset: u16) -> Option<u16> {
+    match offset {
+        // BGxCNT : bit 13 (Display Area Overflow) inutilisé sur BG0/BG1.
+        0x0008 | 0x000A => Some(0xDFFF),
+        0x000C | 0x000E => Some(0xFFFF),
+        // Fenêtres (WININ/WINOUT) + alpha blending.
+        0x0048 | 0x004A => Some(0x3F3F),
+        0x0050 => Some(0x3FFF),
+        0x0052 => Some(0x1F1F),
+        // Son PSG : masques d'écriture GBATEK.
+        0x0060 => Some(0x007F),
+        0x0062 | 0x0068 => Some(0xFFC0),
+        0x0064 | 0x006C | 0x0074 => Some(0x4000),
+        0x0070 => Some(0x00E0),
+        0x0072 => Some(0xE000),
+        0x0078 => Some(0xFF00),
+        0x007C => Some(0x40FF),
+        0x0080 => Some(0xFF77),
+        0x0082 => Some(0x770F),
+        0x0084 => Some(0x0080),
+        // Wave RAM : pleinement lisible.
+        0x0090 | 0x0092 | 0x0094 | 0x0096 | 0x0098 | 0x009A | 0x009C | 0x009E => Some(0xFFFF),
+        // DMA CNT_L : count interne non exposé → lit 0 ; CNT_H masqué.
+        0x00B8 | 0x00C4 | 0x00D0 | 0x00DC => Some(0x0000),
+        0x00BA | 0x00C6 | 0x00D2 => Some(0xF7E0),
+        0x00DE => Some(0xFFE0),
+        // Adresses inutilisées documentées (réserves son, SIO, internes).
+        0x0066 | 0x006A | 0x006E | 0x0076 | 0x007A | 0x007E | 0x0086 | 0x008A | 0x0136 | 0x0142
+        | 0x015A | 0x0206 | 0x020A | 0x0302 => Some(0x0000),
+        _ => None,
+    }
+}
+
+/// Registres I/O **write-only** (GBATEK) : la lecture renvoie l'*open bus*
+/// (ADR-004 §2). Source : suite `mgba-emu/suite` (`io-read.c`, 79 attentes
+/// `0xDEAD`, dont `0400100Ch` au-delà de la fenêtre) + GBATEK.
+const fn io_is_write_only(offset: u16) -> bool {
+    matches!(
+        offset,
+        // Scroll BG0..3.
+        0x0010 | 0x0012 | 0x0014 | 0x0016
+        | 0x0018 | 0x001A | 0x001C | 0x001E
+        // Référence affine BG2/BG3 : PA..PD + X/Y.
+        | 0x0020 | 0x0022 | 0x0024 | 0x0026
+        | 0x0028 | 0x002A | 0x002C | 0x002E
+        | 0x0030 | 0x0032 | 0x0034 | 0x0036
+        | 0x0038 | 0x003A | 0x003C | 0x003E
+        // Fenêtres (WIN0/1 H/V).
+        | 0x0040 | 0x0042 | 0x0044 | 0x0046
+        // MOSAIC + réserve 4E + BLDY + réserves 56..5E.
+        | 0x004C | 0x004E | 0x0054
+        | 0x0056 | 0x0058 | 0x005A | 0x005C | 0x005E
+        // Réserves 8C/8E.
+        | 0x008C | 0x008E
+        // FIFO A/B + réserves A8..AE.
+        | 0x00A0 | 0x00A2 | 0x00A4 | 0x00A6
+        | 0x00A8 | 0x00AA | 0x00AC | 0x00AE
+        // DMA SAD/DAD (4 canaux).
+        | 0x00B0 | 0x00B2 | 0x00B4 | 0x00B6
+        | 0x00BC | 0x00BE | 0x00C0 | 0x00C2
+        | 0x00C8 | 0x00CA | 0x00CC | 0x00CE
+        | 0x00D4 | 0x00D6 | 0x00D8 | 0x00DA
+        // Zone inutilisée E0..FE.
+        | 0x00E0 | 0x00E2 | 0x00E4 | 0x00E6
+        | 0x00E8 | 0x00EA | 0x00EC | 0x00EE
+        | 0x00F0 | 0x00F2 | 0x00F4 | 0x00F6
+        | 0x00F8 | 0x00FA | 0x00FC | 0x00FE
+    )
+}
+
 impl Bus for MemoryMap {
     fn read8(&mut self, addr: u32) -> u8 {
         match Self::locate(addr) {
@@ -662,6 +788,9 @@ impl Bus for MemoryMap {
             // KEYINPUT : état du clavier (GBATEK « R », 10 bits actifs à 0).
             Some((Region::Io, KEYINPUT_OFFSET)) => self.keyinput_le()[0],
             Some((Region::Io, KEYINPUT_HIGH)) => self.keyinput_le()[1],
+            // Fenêtre I/O : classement lecture (masque / *write-only* /
+            // zone inutilisée → open bus — ADR-004 §2, suite io-read).
+            Some((Region::Io, offset)) => self.io_read8(offset),
             Some((Region::Rom, offset)) => self.rom.get(offset).copied().unwrap_or(0),
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
@@ -795,6 +924,13 @@ impl Bus for MemoryMap {
             return false;
         }
         self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) != 0
+    }
+
+    /// **Open bus** (ADR-004 §2) : valeur poussée par le CPU avant chaque
+    /// instruction (dernière instruction pré-fetchée) — restituée par les
+    /// lectures I/O *write-only* et la zone `04000400h-0FFFFFFFh`.
+    fn set_open_bus(&mut self, value: u16) {
+        self.open_bus = value;
     }
 
     fn write32(&mut self, addr: u32, value: u32) {

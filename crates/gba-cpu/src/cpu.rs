@@ -192,12 +192,15 @@ mod tests {
     #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
     struct TestBus {
         mem: Vec<u8>,
+        /// Dernière valeur poussée par `Cpu::step_instruction` (open bus).
+        last_open_bus: u16,
     }
 
     impl TestBus {
         fn new() -> Self {
             Self {
                 mem: vec![0; 0x1_0000],
+                last_open_bus: 0,
             }
         }
 
@@ -244,6 +247,10 @@ mod tests {
                 addr.wrapping_add(2),
                 u16::try_from(value >> 16).unwrap_or(0),
             );
+        }
+
+        fn set_open_bus(&mut self, value: u16) {
+            self.last_open_bus = value;
         }
     }
 
@@ -328,5 +335,35 @@ mod tests {
             })
         );
         assert_eq!(cpu.registers().pc(), ROM_BASE);
+    }
+
+    #[test]
+    fn step_instruction_pousse_l_open_bus_depuis_le_prefetch() {
+        // Thumb : le bus reçoit le demi-mot à `fetch + 4` (pipeline à deux
+        // profondeurs — ADR-004 §2, revue sur preuve S2-10).
+        let mut cpu = Cpu::new(TestBus::new());
+        // MOV r0, #0 ; NOP ; 0xBEEF (literal à fetch + 4) ; NOP.
+        let code = [0x00, 0x20, 0x00, 0x00, 0xEF, 0xBE, 0x00, 0x00];
+        assert_eq!(cpu.load_rom(&une_rom(&code)), Ok(()));
+        cpu.registers_mut().set_flag(FLAG_T, true);
+
+        cpu.step_instruction();
+        assert_eq!(
+            cpu.bus.last_open_bus, 0xBEEF,
+            "Thumb : open bus = demi-mot à fetch + 4"
+        );
+
+        // ARM : le mot à `fetch + 8`, poids faible (le bus expose u16).
+        let mut cpu = Cpu::new(TestBus::new());
+        let mut code = vec![0xE1, 0xA0, 0x00, 0x00]; // MOV r0, r0
+        code.extend_from_slice(&[0_u8; 4]); // fetch + 4
+        code.extend_from_slice(&0x0000_DEADu32.to_le_bytes()); // fetch + 8
+        assert_eq!(cpu.load_rom(&une_rom(&code)), Ok(()));
+
+        cpu.step_instruction();
+        assert_eq!(
+            cpu.bus.last_open_bus, 0xDEAD,
+            "ARM : open bus = poids faible du mot à fetch + 8"
+        );
     }
 }
