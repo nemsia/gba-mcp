@@ -57,6 +57,11 @@ pub struct Cpu<B: Bus> {
     pub(crate) registers: Registers,
     /// Compteur de cycles machine, aligné sur le `Scheduler` partagé.
     pub(crate) cycles: u64,
+    /// **Pré-fetch assemblé** de l'instruction en cours (S2-10) : ARM =
+    /// mot à `fetch + 8` ; Thumb = demi-mot à `fetch + 4` dupliqué.
+    /// Restitué par les lectures de données vers les mémoires
+    /// inutilisées (GBATEK « Unpredictable Things »).
+    pub(crate) prefetch: u32,
 }
 
 impl<B: Bus> Cpu<B> {
@@ -67,6 +72,7 @@ impl<B: Bus> Cpu<B> {
             bus,
             registers: Registers::new(),
             cycles: 0,
+            prefetch: 0,
         }
     }
 

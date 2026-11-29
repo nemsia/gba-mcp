@@ -1,7 +1,7 @@
 # ADR-004 : Propriété du `Scheduler`, *open bus* et *waitstates* (Sprint 2)
 
 - **Date :** 2026-11-28
-- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10)**
+- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-mem`, `gba-core` (trait `Bus`), `gba-cpu` (comptage des cycles)
 
@@ -44,10 +44,18 @@ structurantes avant les tickets S2-02 à S2-08 :
   même mécanisme que `tick`/`irq_pending`) ; `Cpu::step_instruction` pousse
   la valeur avant chaque instruction (pipeline à deux profondeurs : Thumb =
   demi-mot à `fetch + 4`, ARM = mot à `fetch + 8`).
-- **Portée :** la révision ne concerne que la **région I/O** (la preuve) ;
-  les lectures hors régions mappées restent à `0` au Sprint 2 (écart
-  documenté — l'*open bus* DMA/autres régions sera tranché sur preuve
-  distincte, cf. backlog S2-10/S2-12).
+- **Portée (2ᵉ révision, S2-10) :** les preuves sont désormais reçues pour
+  **trois canaux** :
+  1. **I/O** : open bus = pré-fetch (PR `feat/mem-io-read`) ;
+  2. **DMA** sur BIOS/mémoires inutilisées : **traces** du bus — dernière
+     unité réellement transférée (PR `fix/mem-dma-gbatek`) ;
+  3. **CPU** sur mémoires inutilisées (`00004000h-01FFFFFFh`,
+     `10000000h+`) : **pré-fetch assemblé** — ARM `[$+8]`, Thumb `[$+4]`
+     dupliqué + rotation/isolement d'adresse (PR `feat/cpu-open-bus-unused`).
+  Il **reste** : la **protection BIOS** (lecture avec PC hors BIOS =
+  dernier opcode BIOS fetché — nécessite une image BIOS réelle, ticket
+  dédié) et l'ouverture éventuelle du pré-fetch aux autres régions déjà
+  couvertes par des preuves spécifiques.
 - La continuité des `FlatBus` d'ADR-003 est préservée : `open_bus` vaut `0`
   tant que le CPU ne l'a pas poussé — les 2 suites de référence restent à
   100 %.

@@ -57,12 +57,19 @@ impl<B: Bus> Cpu<B> {
         // l'exécution. Pipeline ARM7TDMI à deux profondeurs : en Thumb, le
         // dernier demi-mot pré-fetché est à `fetch + 4` ; en ARM, le mot à
         // `fetch + 8` (poids fort ignoré : le bus expose une valeur 16 bits).
-        let open_bus = if thumb {
-            u32::from(self.bus.read16(fetch.wrapping_add(4)))
+        // Open bus I/O (u16) + pré-fetch **assemblé** (GBATEK) : ARM =
+        // mot à fetch+8 complet ; Thumb = demi-mot à fetch+4 dupliqué
+        // (LSW = MSW) — ce dernier est restitué par les lectures de
+        // données vers les mémoires inutilisées.
+        let prefetch = if thumb {
+            let half = u32::from(self.bus.read16(fetch.wrapping_add(4)));
+            half | (half << 16)
         } else {
-            self.bus.read32(fetch.wrapping_add(8)) & 0xFFFF
+            self.bus.read32(fetch.wrapping_add(8))
         };
-        self.bus.set_open_bus(u16::try_from(open_bus).unwrap_or(0));
+        self.prefetch = prefetch;
+        self.bus
+            .set_open_bus(u16::try_from(prefetch & 0xFFFF).unwrap_or(0));
 
         let cycles = if thumb {
             let raw = self.bus.read16(fetch);
@@ -430,7 +437,7 @@ impl<B: Bus> Cpu<B> {
 
         if load {
             let value = if byte {
-                u32::from(self.bus.read8(addr))
+                u32::from(self.read_data8(addr))
             } else {
                 // ARM7 : lecture mot non alignée = mot aligné pivoté.
                 self.read_word_unaligned(addr)
@@ -489,14 +496,14 @@ impl<B: Bus> Cpu<B> {
         if is_load {
             let value = match access {
                 HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
-                HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
+                HalfAccess::LoadSignedByte => sign_extend8(self.read_data8(addr)),
                 // ARM7 : LDRSH sur adresse impaire se comporte en LDRSB
                 // (test ref Thumb n°212 « Misaligned load half signed »).
                 HalfAccess::LoadSignedHalf => {
                     if addr & 1 == 1 {
-                        sign_extend8(self.bus.read8(addr))
+                        sign_extend8(self.read_data8(addr))
                     } else {
-                        sign_extend16(self.bus.read16(addr))
+                        sign_extend16(self.read_data16(addr))
                     }
                 }
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
@@ -556,7 +563,7 @@ impl<B: Bus> Cpu<B> {
             // La cible est la PREMIÈRE adresse du bloc (IA : base,
             // DA : base - 0x40 + 4 — tests ref n°515/530/531).
             if load {
-                let target = self.bus.read32(first & !3);
+                let target = self.read_data32(first & !3);
                 self.set_pc(target & !3);
             } else {
                 self.bus.write32(first & !3, fetch.wrapping_add(12));
@@ -584,7 +591,7 @@ impl<B: Bus> Cpu<B> {
             }
             let register = u8::try_from(index).unwrap_or(0);
             if load {
-                let value = self.bus.read32(addr & !3);
+                let value = self.read_data32(addr & !3);
                 if index == 15 {
                     // LDM avec R15 : la cible est alignée sur mot.
                     self.set_pc(value & !3);
@@ -730,7 +737,7 @@ impl<B: Bus> Cpu<B> {
 
     /// Lit un mot avec la rotation de l'ARM7 pour les adresses non alignées.
     fn read_word_unaligned(&mut self, addr: u32) -> u32 {
-        let aligned = self.bus.read32(addr & !3);
+        let aligned = self.read_data32(addr & !3);
         let rotation = (addr & 3) * 8;
         if rotation == 0 {
             aligned
@@ -886,7 +893,7 @@ impl<B: Bus> Cpu<B> {
                     .wrapping_add(self.operand_reg(ro, fetch, 4));
                 if load {
                     let value = if byte {
-                        u32::from(self.bus.read8(addr))
+                        u32::from(self.read_data8(addr))
                     } else {
                         self.read_word_unaligned(addr)
                     };
@@ -927,7 +934,7 @@ impl<B: Bus> Cpu<B> {
                 let addr = self.operand_reg(rb, fetch, 4).wrapping_add(offset);
                 if load {
                     let value = if byte {
-                        u32::from(self.bus.read8(addr))
+                        u32::from(self.read_data8(addr))
                     } else {
                         self.read_word_unaligned(addr)
                     };
@@ -1119,12 +1126,12 @@ impl<B: Bus> Cpu<B> {
                 if registers & (1_u8 << index) == 0 {
                     continue;
                 }
-                let value = self.bus.read32(sp & !3);
+                let value = self.read_data32(sp & !3);
                 self.set_reg(u8::try_from(index).unwrap_or(0), value);
                 sp = sp.wrapping_add(4);
             }
             if extra {
-                let target = self.bus.read32(sp & !3);
+                let target = self.read_data32(sp & !3);
                 sp = sp.wrapping_add(4);
                 // POP {PC} : reste en Thumb, alignement demi-mot.
                 self.set_pc(target & !1);
@@ -1167,7 +1174,7 @@ impl<B: Bus> Cpu<B> {
             //  - STM : stocke `fetch + 6` à [base] (valeur attendue par la ROM) ;
             //  - write-back de 0x40 dans les deux cas.
             if load {
-                let target = self.bus.read32(base & !3);
+                let target = self.read_data32(base & !3);
                 self.set_pc(target & !1);
             } else {
                 self.bus.write32(base & !3, fetch.wrapping_add(6));
@@ -1182,7 +1189,7 @@ impl<B: Bus> Cpu<B> {
             list &= list.wrapping_sub(1); // retire le bit de poids faible
             let register = u8::try_from(bit).unwrap_or(0);
             if load {
-                let value = self.bus.read32(addr & !3);
+                let value = self.read_data32(addr & !3);
                 self.set_reg(register, value);
             } else if u32::from(register) == u32::from(rb) {
                 // Base dans la liste (refs n°230/232) : valeur d'origine si
@@ -1214,14 +1221,14 @@ impl<B: Bus> Cpu<B> {
         if is_load {
             let value = match access {
                 HalfAccess::LoadHalf => self.read_halfword_unaligned(addr),
-                HalfAccess::LoadSignedByte => sign_extend8(self.bus.read8(addr)),
+                HalfAccess::LoadSignedByte => sign_extend8(self.read_data8(addr)),
                 // ARM7 : LDRSH sur adresse impaire se comporte en LDRSB
                 // (test ref Thumb n°212 « Misaligned load half signed »).
                 HalfAccess::LoadSignedHalf => {
                     if addr & 1 == 1 {
-                        sign_extend8(self.bus.read8(addr))
+                        sign_extend8(self.read_data8(addr))
                     } else {
-                        sign_extend16(self.bus.read16(addr))
+                        sign_extend16(self.read_data16(addr))
                     }
                 }
                 HalfAccess::StoreHalf => 0, // exclu par `is_load`
@@ -1389,11 +1396,47 @@ impl<B: Bus> Cpu<B> {
         u8::try_from(self.operand_reg(rs, fetch, 8) & 0xFF).unwrap_or(0)
     }
 
+    /// Adresse de mémoire **inutilisée** pour les lectures de données
+    /// (GBATEK « Unpredictable Things ») : `00004000h-01FFFFFFh` et
+    /// `10000000h+`. La protection BIOS (`< 4000h`, dernier opcode fetché)
+    /// exige une image BIOS réelle — ticket dédié.
+    fn is_unused(addr: u32) -> bool {
+        let region = addr >> 24;
+        region == 0x01 || (region == 0x00 && addr & 0x00FF_FFFF >= 0x4000) || region >= 0x10
+    }
+
+    /// Lecture de donnée 8 bits : mémoire inutilisée = octet du pré-fetch
+    /// assemblé (isolement GBATEK selon l'adresse), sinon bus.
+    fn read_data8(&mut self, addr: u32) -> u8 {
+        if Self::is_unused(addr) {
+            return u8::try_from((self.prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0);
+        }
+        self.bus.read8(addr)
+    }
+
+    /// Lecture de donnée 16 bits : mémoire inutilisée = demi-mot du
+    /// pré-fetch isolé selon l'adresse (GBATEK), sinon bus.
+    fn read_data16(&mut self, addr: u32) -> u16 {
+        if Self::is_unused(addr) {
+            return u16::try_from((self.prefetch >> ((addr & 2) * 8)) & 0xFFFF).unwrap_or(0);
+        }
+        self.bus.read16(addr)
+    }
+
+    /// Lecture de donnée 32 bits : mémoire inutilisée = pré-fetch complet
+    /// (ARM : `[$+8]` ; Thumb : `[$+4]` dupliqué), sinon bus.
+    fn read_data32(&mut self, addr: u32) -> u32 {
+        if Self::is_unused(addr) {
+            return self.prefetch;
+        }
+        self.bus.read32(addr)
+    }
+
     /// Chargement d'un demi-mot : adresse alignée puis **rotation ARM7** si
     /// l'adresse est impaire (test ref Thumb n°211 « Misaligned load half
     /// (rotated) » — 0x00FF lu en impair donne 0xFF000000).
     fn read_halfword_unaligned(&mut self, addr: u32) -> u32 {
-        let half = u32::from(self.bus.read16(addr & !1));
+        let half = u32::from(self.read_data16(addr & !1));
         let rotation = (addr & 1) * 8;
         if rotation == 0 {
             half
