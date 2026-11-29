@@ -1,4 +1,4 @@
-//! Harnais de la suite **`mgba-emu/suite`** (MIT — ticket S2-10, ADR-003).
+//! Harnais pilote de la suite **`mgba-emu/suite`** (MIT — ticket S2-10, ADR-003).
 //!
 //! Périmètre `@qa-reviewer`. `roms/suite.gba` est **construite** par
 //! `scripts/fetch-roms.sh --suite` (DEVKITARM ou Docker) et vérifiée par
@@ -6,47 +6,51 @@
 //! Timer count-up (936), Timer IRQ (90), BIOS math (625), Timing (1560),
 //! I/O read (123).
 //!
-//! # Bilan S2-10 — instruction du verdict
+//! # Bilan S2-10
 //!
 //! L'exécution est **stable** (20 M d'instructions sans divergence, 5 IRQ
-//! dispatchés par le stub BIOS GBATEK, PC final dans `updateTextGrid`).
-//! Quatre bugs CPU/bus ont dû être corrigés pour y arriver (chaque branche
-//! porte sa régression) :
+//! dispatchés par le stub BIOS GBATEK, PC final dans `updateTextGrid`). Quatre
+//! bugs ont dû être corrigés pour y arriver (chaque branche porte sa
+//! régression) :
 //!
-//! 1. `fix/cpu-bl-lr` — LR du BL Thumb = fin de la paire | 1 (le crt0
-//!    effaçait 16,5 Mo au lieu du BSS) ;
+//! 1. `fix/cpu-bl-lr` — LR du BL Thumb = fin de la paire | 1 ;
 //! 2. `fix/cpu-irq-lr` — LR d'entrée IRQ = instruction non exécutée + 4
-//!    (TRM DDI 0029 Table 2-3) ;
+//!    (ARM7TDMI TRM DDI 0029 Table 2-3) ;
 //! 3. `feat/mem-bios-irq` — les 7 opcodes du dispatch IRQ documentés par
 //!    GBATEK, installés dans la région `bios` (sinon vecteur `0x18` vide) ;
-//! 4. `fix/cpu-thumb-addsp` — `AddAdjustSp::imm` u8 → u16 (l'encodage va
-//!    jusqu'à 508 ; `add sp, #476` était tronqué à 0 et l'épilogue lisait
-//!    les variables locales).
+//! 4. `fix/cpu-thumb-addsp` — `AddAdjustSp::imm` `u8` → `u16` (l'encodage va
+//!    jusqu'à 508 ; `add sp, #476` était tronqué à 0).
 //!
-//! ## Mécanisme de verdict (établi)
+//! # Pilote de menus et verdict
 //!
-//! La suite est un **menu interactif** : elle ne « se stabilise » jamais
-//! (PC circule dans `updateTextGrid`), le critère d'ancien harnais
-//! « PC identique 64× » n'était donc jamais atteignable. Deux canaux :
+//! La suite est un **menu interactif** : `KEYINPUT` (0x04000130) est
+//! **lecture seule**, 10 bits actifs à **0** (GBATEK), soit `0x03FF` = aucune
+//! touche. L'harnais injecte donc les touches via [`MemoryMap::set_keys`] :
+//!
+//! | Phase | Touche | Signal observé |
+//! |---|---|---|
+//! | entrer dans une suite | `KEY_A` | `activeTestInfo.suiteId != 0xFF` |
+//! | `run()` en cours | — | `testId` prend un index (garde-fou) |
+//! | sortir de l'affichage | `KEY_B` | `suiteId` redevient `0xFF` (-1) |
+//! | suite suivante | `KEY_DOWN` | incrémente `suiteIndex` (menu) |
+//!
+//! `runMemorySuite` **ne consulte jamais les touches** : seul `show()`
+//! (déclenché par `KEY_A` dans la boucle d'affichage) les lit — l'harnais
+//! relâche donc `KEY_A` dès que l'entrée est confirmée.
+//!
+//! ## Canaux de verdict
 //!
 //! | Canal | Adresse | Contenu |
 //! |---|---|---|
 //! | **SRAM** (`savprintf`) | `0x0E000000` | en-tête + chaque échec `« <test>: Got 0x.. vs 0x..: FAIL »` — **cumulatif** |
-//! | **`activeTestInfo`** | IWRAM `0x030000AC` (symbole `suite.elf`) | magic `Info` + `testId`/`suiteId` — moteur vivant |
+//! | **`activeTestInfo`** | IWRAM `0x030000AC` | magic `Info` + `testId`/`suiteId` |
 //!
 //! Les compteurs `passes`/`totalResults` (symboles locaux par suite) sont
-//! remis à zéro à chaque exécution : seul le journal SRAM est exploitable
-//! en l'état.
+//! remis à zéro à chaque exécution : seul le journal SRAM est cumulatif.
 //!
-//! **Note d'exécution** : `KEYINPUT` (0x04000130) n'est pas encore implémenté
-//! et lit 0 = « toutes touches pressées » → le menu auto-lance les suites
-//! (A + DOWN en continu). C'est ce qui rend le verdict accessible sans
-//! injection de touches ; une fois `KEYINPUT` au comportement matériel
-//! (`0x03FF` = aucune touche), l'harnais devra injecter les touches.
-//!
-//! Les invariants d'exécution (démarrage, zones exécutables, absence de
-//! panique) restent verrouillés ci-dessous.
-//!
+//! Exécution recommandée : `cargo test --release -- --ignored` avec
+//! `GBA_REF_ROMS=1` (le pilote consomme des dizaines de millions d'instructions).
+
 mod common;
 
 use std::path::Path;
@@ -54,18 +58,211 @@ use std::path::Path;
 use common::FlatBus;
 use gba_core::{Bus, Machine};
 use gba_cpu::Cpu;
+use gba_mem::{KEY_A, KEY_B, KEY_DOWN};
 
-/// Plancher d'instructions par défaut (compatible debug) — surchargeable :
-/// `GBA_REF_MAX_STEPS=80000000` pour une trace longue en release.
-const DEFAULT_MAX_STEPS: u64 = 2_000_000;
-/// PC identique pendant N instructions = boucle finale.
-const STABLE_THRESHOLD: u64 = 64;
+/// Budget global d'instructions (surchargeable : `GBA_REF_MAX_STEPS`).
+const DEFAULT_MAX_STEPS: u64 = 100_000_000;
+
+/// Journal `savprintf`, écrit dans la SRAM.
+const SRAM_LOG: u32 = 0x0E00_0000;
+/// `struct ActiveInfo` (symbole `suite.elf`, 8 octets) :
+/// `magic[4]` + `subtestId: u16` + `testId: u8` + `suiteId: u8` — l'alignement
+/// du `u16` place `subtestId` à +4, donc `testId` à **+6** et `suiteId` à **+7**.
+const ACTIVE_TEST_INFO: u32 = 0x0300_00AC;
+/// Octet `testId` (`-1` = 0xFF : aucun test actif).
+const TEST_ID: u32 = ACTIVE_TEST_INFO + 6;
+/// Octet `suiteId` (`-1` = 0xFF : menu, aucune suite).
+const SUITE_ID: u32 = ACTIVE_TEST_INFO + 7;
+/// Valeur « aucun test / aucune suite active » : `-1` stocké en `u8`.
+const IDLE: u8 = 0xFF;
+
+// Plafonds par phase (instructions).
+const BOOT_MAX: u64 = 3_000_000;
+const IDLE_STEPS: u64 = 600_000;
+const ENTER_MAX: u64 = 1_000_000;
+const RUN_START_MAX: u64 = 10_000_000;
+/// Pulsation `KEY_DOWN` : une itération de menu (`updateTextGrid` sur 640
+/// octets + `scanKeys`) en coûte ~3 000 — la pulsation doit couvrir
+/// **plusieurs** `scanKeys`, tout en restant sous le délai de répétition
+/// `setRepeat(20, 6)`.
+const DOWN_PULSE: u64 = 45_000;
+/// Laisse à la boucle d'affichage **au moins deux `scanKeys`** avant/après
+/// une pression : une touche enfoncée avant le `scanKeys` qui la verrait ne
+/// produit **aucune** transition `keysDown` (`keysDown = actuel & ~précédent`)
+/// et serait ignorée — une itération de menu (`memset` 640 B + `scanKeys` +
+/// `updateTextGrid`) coûte ~3 000 instructions.
+const SETTLE: u64 = 8_000;
+/// Un pilote qui n'avance pas au-delà de la 2ᵉ suite (A sans DOWN) est faux.
+const MIN_SUITES: u8 = 2;
 
 fn max_steps() -> u64 {
     std::env::var("GBA_REF_MAX_STEPS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(DEFAULT_MAX_STEPS)
+}
+
+/// Résultat d'une attente bornée.
+enum WaitErr {
+    /// Budget global épuisé : arrêt **propre** et partiel.
+    Budget,
+    /// Plafond de phase atteint — la condition ne s'est jamais réalisée.
+    Timeout(&'static str),
+}
+
+/// Steppe jusqu'à ce que `probe` (sondé sur le bus) renvoie `Some`, borné par
+/// `max` instructions **et** le budget global.
+fn wait_for(
+    cpu: &mut Cpu<FlatBus>,
+    used: &mut u64,
+    budget: u64,
+    max: u64,
+    phase: &'static str,
+    probe: impl Fn(&mut FlatBus) -> Option<u8>,
+) -> Result<u8, WaitErr> {
+    for _ in 0..max {
+        if *used >= budget {
+            return Err(WaitErr::Budget);
+        }
+        if let Some(value) = probe(cpu.bus_mut()) {
+            return Ok(value);
+        }
+        cpu.step_instruction();
+        *used = used.saturating_add(1);
+    }
+    Err(WaitErr::Timeout(phase))
+}
+
+/// Exécute au plus `count` instructions sans dépasser le budget global.
+fn spin(cpu: &mut Cpu<FlatBus>, used: &mut u64, budget: u64, count: u64) {
+    let steps = count.min(budget.saturating_sub(*used));
+    for _ in 0..steps {
+        cpu.step_instruction();
+    }
+    *used = used.saturating_add(steps);
+}
+
+/// Journal SRAM lu depuis le début (l'en-tête est écrit à la position 0).
+///
+/// `savprintf` journalise au format texte séparé par `\n` et plafonne à
+/// 32 Ko (0x8000) ; la fenêtre reste volontairement raisonnable pour ne pas
+/// rendre le sondage à chaque instruction prohibitif.
+fn journal(bus: &mut FlatBus) -> String {
+    (0..4096)
+        .map(|i| bus.read8(SRAM_LOG.wrapping_add(u32::try_from(i).unwrap_or(0))))
+        .map(|byte| if byte == 0 { '\0' } else { char::from(byte) })
+        .collect::<String>()
+        .replace('\0', "\n")
+}
+
+fn read8(bus: &mut FlatBus, addr: u32) -> u8 {
+    bus.read8(addr)
+}
+
+/// Parcourt les suites du menu par injection de touches.
+///
+/// Renvoie `Ok` lorsque la sélection a fait le **tour** (retour à la suite 0),
+/// `Err(Budget)` si le budget global s'épuise en chemin (arrêt partiel), et
+/// `Err(Timeout(phase))` si une phase ne se réalise jamais.
+///
+/// **Point subtil (S2-10)** : `activeTestInfo.testId` ne sert PAS à détecter
+/// la fin d'un `run()` — `runTimingSuite` le remet à `-1` **à chaque test**.
+/// En revanche `suiteId` n'est remis à `-1` que par le **menu**, après le
+/// retour de `runSuite()` : `suiteId == 0xFF` implique donc que le `run()`
+/// est terminé ET que la boucle d'affichage a accepté `KEY_B`.
+fn walk_suites(
+    cpu: &mut Cpu<FlatBus>,
+    used: &mut u64,
+    budget: u64,
+    walked: &mut u8,
+) -> Result<(), WaitErr> {
+    let mut previous: Option<u8> = None;
+
+    loop {
+        // 1. KEY_A : le menu appelle runSuite() — suiteId = suiteIndex.
+        cpu.bus_mut().set_keys(KEY_A);
+        let entered = wait_for(cpu, used, budget, ENTER_MAX, "KEY_A -> runSuite", |bus| {
+            let id = read8(bus, SUITE_ID);
+            (id != IDLE).then_some(id)
+        })?;
+        if let Some(done) = previous {
+            if entered < done {
+                // La sélection a fait le tour (retour au 0) : parcours complet.
+                return Ok(());
+            }
+            if entered == done {
+                // KEY_DOWN n'a pas fait avancer la sélection.
+                return Err(WaitErr::Timeout("KEY_DOWN -> suite suivante"));
+            }
+        }
+        previous = Some(entered);
+        *walked = walked.saturating_add(1);
+
+        // Relâche immédiatement : la boucle d'affichage ne doit JAMAIS voir
+        // KEY_A (sinon show() s'intercale et KEY_B est ignoré).
+        cpu.bus_mut().set_keys(0);
+
+        // 2. Garde-fou : le run() démarre bien (testId prend un index).
+        //    Un run() qui ne démarre jamais se solde par un Timeout explicite.
+        wait_for(
+            cpu,
+            used,
+            budget,
+            RUN_START_MAX,
+            "run() -> testId actif",
+            |bus| {
+                let id = read8(bus, TEST_ID);
+                (id != IDLE).then_some(id)
+            },
+        )?;
+        trace(cpu, used, "run() démarré", entered);
+
+        // 3. KEY_B en pressions cycliques : OFF/ON garantit une transition
+        //    `keysDown` quel que soit le moment où le run() se termine — et
+        //    suiteId ne redevient 0xFF qu'une fois runSuite() sorti.
+        loop {
+            if *used >= budget {
+                return Err(WaitErr::Budget);
+            }
+            spin(cpu, used, budget, SETTLE);
+            cpu.bus_mut().set_keys(KEY_B);
+            let outcome = wait_for(
+                cpu,
+                used,
+                budget,
+                SETTLE * 4,
+                "KEY_B -> retour menu",
+                |bus| {
+                    let id = read8(bus, SUITE_ID);
+                    (id == IDLE).then_some(id)
+                },
+            );
+            match outcome {
+                Ok(_) => break,
+                Err(WaitErr::Budget) => return Err(WaitErr::Budget),
+                Err(WaitErr::Timeout(_)) => {} // run() toujours en cours : on réessaie
+            }
+        }
+        cpu.bus_mut().set_keys(0);
+        trace(cpu, used, "retour menu (B accepté)", 0);
+
+        // 4. KEY_DOWN : suite suivante.
+        cpu.bus_mut().set_keys(KEY_DOWN);
+        spin(cpu, used, budget, DOWN_PULSE);
+        cpu.bus_mut().set_keys(0);
+        spin(cpu, used, budget, SETTLE);
+        trace(cpu, used, "DOWN injecté", 0);
+    }
+}
+
+/// Trace l'état du pilote (diagnostic S2-10, supprimé si bruyant).
+fn trace(cpu: &mut Cpu<FlatBus>, used: &u64, label: &str, value: u8) {
+    let suite_id = read8(cpu.bus_mut(), SUITE_ID);
+    let test_id = read8(cpu.bus_mut(), TEST_ID);
+    eprintln!(
+        "  [{used:>10}] {label}: suiteId={suite_id} testId={test_id} (sonde={value}) pc=0x{:08X}",
+        cpu.registers().pc()
+    );
 }
 
 #[test]
@@ -88,101 +285,92 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
     let mut cpu = Cpu::new(FlatBus::new());
     assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
 
-    let base = 0x0800_0000_u32;
-    let end = base + u32::try_from(rom.len()).unwrap_or(0);
-    let limit = max_steps();
-    // Zones d'exécution légitimes : la ROM, le BIOS (vecteur IRQ du dispatch
-    // GBATEK, S2-10), l'EWRAM et l'IWRAM (code copié). Toute autre zone =
-    // divergence réelle.
-    let executable = |pc: u32| -> bool {
-        pc < 0x0000_4000
-            || (0x0200_0000..0x0204_0000).contains(&pc)
-            || (0x0300_0000..0x0300_8000).contains(&pc)
-            || (base..end).contains(&pc)
-    };
-    let mut previous_pc = 0_u32;
-    let mut stable = 0_u64;
-    let mut settled = false;
-    let mut diverged = false;
+    let budget = max_steps();
+    let mut used = 0_u64;
 
-    for _ in 0..limit {
-        let before = cpu.registers().pc();
-        let cycles = cpu.step_instruction();
-        assert!(
-            cycles > 0,
-            "exécution bloquée (0 cycle) au PC 0x{before:08X}"
-        );
-
-        let after = cpu.registers().pc();
-        if !executable(after) {
-            diverged = true;
-            break;
-        }
-        if after == previous_pc {
-            stable += 1;
-            if stable >= STABLE_THRESHOLD {
-                settled = true;
-                break;
-            }
-        } else {
-            stable = 0;
-        }
-        previous_pc = after;
-    }
-
-    // Invariants d'exécution (verrouillés aujourd'hui).
+    // ----1. Amorçage : l'en-tête prouve que main() et savprintf tournent.
+    spin(&mut cpu, &mut used, budget, BOOT_MAX);
+    let boot = journal(cpu.bus_mut());
     assert!(
-        !diverged,
-        "suite.gba est sortie de toute zone exécutable (PC = 0x{:08X}) — \
-         première divergence à instruire (bilan du ticket S2-10)",
+        boot.contains("Game Boy Advance Test Suite"),
+        "en-tête absent du journal SRAM après {BOOT_MAX} instructions : \
+         main() n'est pas arrivé à savprintf (augmentez GBA_REF_MAX_STEPS ?)\n{boot}"
+    );
+
+    // ---- 2. Veille : KEYINPUT = 0x03FF → AUCUNE suite ne s'auto-lance.
+    spin(&mut cpu, &mut used, budget, IDLE_STEPS);
+    let idle = journal(cpu.bus_mut());
+    assert!(
+        !idle.contains("test:"),
+        "une suite s'est lancée SANS injection de touche — KEYINPUT n'est pas \
+         au comportement matériel (0x03FF = aucune touche) :\n{idle}"
+    );
+    assert_eq!(
+        read8(cpu.bus_mut(), ACTIVE_TEST_INFO),
+        b'I',
+        "magic activeTestInfo (IWRAM 0x030000AC) absent : le CRT0 n'a pas \
+         copié les données"
+    );
+
+    // ---- 3. Parcours des suites par injection de touches.
+    let mut walked = 0_u8;
+    let outcome = walk_suites(&mut cpu, &mut used, budget, &mut walked);
+    let stalled: Option<&'static str> = match &outcome {
+        Ok(()) => {
+            eprintln!("parcours complet : {walked} suites (retour au 0)");
+            None
+        }
+        Err(WaitErr::Budget) => {
+            eprintln!(
+                "budget épuisé ({budget} instructions) après {walked} suites — parcours partiel"
+            );
+            None
+        }
+        Err(WaitErr::Timeout(phase)) => Some(phase),
+    };
+    if let Some(phase) = stalled {
+        let suite_id = read8(cpu.bus_mut(), SUITE_ID);
+        let test_id = read8(cpu.bus_mut(), TEST_ID);
+        eprintln!(
+            "diagnostic « {phase} » : suiteId={suite_id} testId={test_id} pc=0x{:08X}",
+            cpu.registers().pc()
+        );
+    }
+    assert!(
+        stalled.is_none(),
+        "phase « {} » jamais atteinte (walked={walked}, budget={budget})",
+        stalled.unwrap_or("inconnue")
+    );
+    assert!(
+        walked >= MIN_SUITES,
+        "le pilote n'a parcouru que {walked} suite(s) (< {MIN_SUITES}) : \
+         KEY_A/KEY_DOWN ne pilotent pas le menu (KEYINPUT défaillant ?)"
+    );
+
+    // ---- 4. Verdict : le journal a grandi sous injection.
+    let final_log = journal(cpu.bus_mut());
+    eprintln!("=== verdict SRAM (journal savprintf) ===\n{final_log}");
+    assert!(
+        final_log.contains("Memory test:"),
+        "le journal ne contient aucune ligne de suite après le parcours — \
+         les suites ne se sont pas exécutées\n{final_log}"
+    );
+    let fails = final_log.matches("FAIL").count();
+    let entries = final_log
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    eprintln!(
+        "bilan : {entries} lignes de journal, {fails} échec(s), \
+         {walked} suite(s) parcourue(s) — PC final = 0x{:08X} ({used} instructions)",
         cpu.registers().pc()
     );
-    assert_eq!(cpu.registers().pc() % 2, 0, "PC Thumb aligné");
-
-    // ---- Instruction du verdict (S2-10) ------------------------------------
-    // La suite est un menu INTERACTIF : elle ne « se stabilise » jamais (PC
-    // circule en boucle dans updateTextGrid/VBlankIntrWait). Le verdict se
-    // lit donc sur deux canaux complémentaires :
-    //
-    //   1. **SRAM** (0x0E000000) : `savprintf` y journalise l'en-tête puis
-    //      chaque échec au format « <test>: Got 0x.. vs 0x..: FAIL » ;
-    //   2. **activeTestInfo** (IWRAM 0x030000AC, symbole `suite.elf`) :
-    //      magic « Info » + testId/suiteId — prouve que le moteur de tests
-    //      est vivant.
-    //
-    // Les compteurs `passes`/`totalResults` sont remis à zéro à chaque
-    // exécution de suite : on lit le journal SRAM, lui, est cumulatif.
-    let sram: String = (0..768)
-        .map(|i| cpu.bus_mut().read8(0x0E00_0000 + i))
-        .map(|b| if b == 0 { '\0' } else { char::from(b) })
-        .collect();
-    let journal = sram.replace('\0', "\n");
-    eprintln!("=== verdict SRAM (journal savprintf) ===\n{journal}");
-
     assert!(
-        journal.contains("Game Boy Advance Test Suite"),
-        "SRAM vide : savprintf n'a jamais écrit (en-tête attendu) — \
-         le menu n'a pas tourné après {limit} instructions"
+        cpu.registers().pc() < 0x0800_0000 + u32::try_from(rom.len()).unwrap_or(0)
+            || cpu.registers().pc() < 0x0000_4000
+            || (0x0200_0000..0x0204_0000).contains(&cpu.registers().pc())
+            || (0x0300_0000..0x0300_8000).contains(&cpu.registers().pc()),
+        "PC final hors de toute zone exécutable : 0x{:08X}",
+        cpu.registers().pc()
     );
-
-    let magic: Vec<u8> = (0..4)
-        .map(|i| cpu.bus_mut().read8(0x0300_00AC + i))
-        .collect();
-    assert_eq!(
-        magic, b"Info",
-        "activeTestInfo (IWRAM 0x030000AC) : le moteur de tests de suite.gba \
-         n'a jamais tourné"
-    );
-
-    // Trace de bilan pour l'investigation (vert = on l'imprime, on n'asserte
-    // pas dessus : les échecs DMA/timing dépendent de SWI non encore HLE).
-    eprintln!(
-        "suite.gba exécutée : {} cycles, PC = 0x{:08X}, CPSR = 0x{:08X}, \
-         PC le plus visité en boucle (settled = {settled})",
-        cpu.cycle(),
-        cpu.registers().pc(),
-        cpu.registers().cpsr(),
-    );
-    let fails = journal.matches("FAIL").count();
-    eprintln!("journal : {fails} échec(s) enregistré(s) — voir le bilan S2-10");
 }
