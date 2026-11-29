@@ -72,6 +72,7 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 | `mem_timers.rs` | ✅ **8 verts** (S2-06 livré par `feat/mem-timers`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`. |
 | `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |
 | `mem_keypad.rs` | ✅ **5 verts** (S2-10 livré par `feat/mem-keyinput`) : `KEYINPUT` matériel (`0x03FF`), lecture seule, injection. |
+| `mem_io_read.rs` | ✅ **5 verts** (S2-10 livré par `arch/bus-open-bus` + `feat/mem-io-read`) : masques de lecture I/O (GBATEK), registres *write-only* → **open bus** (`Bus::set_open_bus`, ADR-004 §2 révisé sur preuve), zone `04000400h+` sans miroir, poussée CPU `fetch + 4`/`fetch + 8`. **Suite `ioRead` : 130/130.** |
 | `ref_mgba_suite.rs` | ✅ **VERT** (S2-10) — **harnais pilote** : parcourt les suites par injection `KEY_A`/`KEY_B`/`KEY_DOWN`, verdict lu dans le journal **SRAM/`savprintf`** (cumulatif) et `activeTestInfo` (IWRAM `0x030000AC`). |
 
 ### Instruction du verdict `suite.gba` (S2-10)
@@ -89,10 +90,12 @@ donc inatteignable. Le verdict se lit sur deux canaux :
 Les compteurs `passes`/`totalResults` sont remis à zéro à chaque exécution de
 suite : inutilisables tels quels.
 
-**Note d'exécution :** `KEYINPUT` (0x04000130) n'est pas encore implémenté et
-lit `0` = « toutes touches pressées » → le menu auto-lance les suites. Une fois
-`KEYINPUT` au comportement matériel (`0x03FF` = aucune touche), l'harnais devra
-injecter les touches pour piloter les menus.
+**Note d'exécution :** `KEYINPUT` (0x04000130) est désormais au comportement
+matériel (`0x03FF` = aucune touche, injection via `set_keys`) : l'harnais
+**pilote le menu** en pressions cycliques (`KEY_A` = lancer, `KEY_B` = retour,
+`KEY_DOWN` = suite suivante). La revue *open bus* a porté la suite `ioRead`
+de **10/130 à 130/130** (registres *write-only* → open bus `0xDEAD`, masques
+de lecture GBATEK, zone `04000400h+` sans miroir).
 
 ## Harnais de ROMs
 

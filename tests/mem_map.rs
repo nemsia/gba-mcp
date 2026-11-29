@@ -62,7 +62,10 @@ fn palette_oam_et_io_miroit_1_ko() {
 
     assert_eq!(map.read16(0x0500_0400), 0x7FFF, "palette +1 Ko");
     assert_eq!(map.read16(0x0700_0400), 0x1234, "OAM +1 Ko");
-    assert_eq!(map.read16(0x0400_0400), 0x0403, "I/O +1 Ko");
+    // GBATEK : `04000400h-04FFFFFFh` est inutilisé — la fenêtre I/O ne
+    // miroite PAS (contrairement à la palette/OAM) : la lecture renvoie
+    // l'open bus, ici 0 (défaut ADR-004 §2, pushé par le CPU en exécution).
+    assert_eq!(map.read16(0x0400_0400), 0, "I/O non miroité (open bus)");
 }
 
 #[test]
