@@ -68,7 +68,7 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 | `mem_events.rs` | ✅ **verts** (S2-03 livré par `feat/mem-scheduler`) : HBlank/VBlank/fin de trame au cycle exact. |
 | `mem_irq.rs` | ✅ **9 verts** (S2-04 + dispatch BIOS S2-10) : `IE`/`IF`/`IME`, entrée IRQ, **dispatch GBATEK** vers l'handler utilisateur `[03007FFC]`, retour `SUBS PC, LR, #4` à l'instruction interrompue. |
 | `cpu_swi.rs` | ✅ **12 verts** (S2-07 + S2-10) : `Div`/`DivArm`/`Sqrt` HLE + **`CpuSet`/`CpuFastSet`** (copie/remplissage 16/32 bits, alignements ARM7 `LDRH [pair] ROR 8`, arrondi `CpuFastSet` ×8, rejet silencieux de la source BIOS). |
-| `mem_dma.rs` | ✅ **9 verts** (S2-05 livré par `feat/mem-dma`) : transferts 16/32, `count 0 = 16384`, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`. |
+| `mem_dma.rs` | ✅ **13 verts** (S2-05 + revue GBATEK S2-10 `fix/mem-dma-gbatek`) : transferts 16/32, `count 0` = 16384 (DMA0-2) / **65536 (DMA3)**, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`, **alignement** src/dest sur l'unité, **masques SAD/DAD** 27/28 bits, **traces de bus** sur sources BIOS/inutilisées. |
 | `mem_timers.rs` | ✅ **8 verts** (S2-06 livré par `feat/mem-timers`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`. |
 | `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |
 | `mem_keypad.rs` | ✅ **5 verts** (S2-10 livré par `feat/mem-keyinput`) : `KEYINPUT` matériel (`0x03FF`), lecture seule, injection. |

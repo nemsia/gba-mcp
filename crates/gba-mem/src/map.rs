@@ -82,14 +82,23 @@ const TIMER_PRESCALER_MASK: u8 = 0x03;
 const DMA_BASE: usize = 0xB0;
 /// Registres par canal : SAD(4) + DAD(4) + CNT_L(2) + CNT_H(2).
 const DMA_STRIDE: usize = 12;
-/// `CNT_H` (octet haut) : enable (bit 15 -> bit 7 de l'octet).
+/// `CNT_H` — carte GBATEK (revue S2-10) : bits 5-6 destination,
+/// 7-8 source, 9 repeat, 10 type (1 = 32 bits), 12-13 timing,
+/// 14 IRQ, 15 enable.
+const DMA_DEST_SHIFT: u16 = 5;
+const DMA_SRC_SHIFT: u16 = 7;
+const DMA_REPEAT: u16 = 1 << 9;
+const DMA_WORD32: u16 = 1 << 10;
+const DMA_TIMING_SHIFT: u16 = 12;
+const DMA_IRQ: u16 = 1 << 14;
+const DMA_ENABLE: u16 = 1 << 15;
+/// `CNT_H` écrit par octet : enable = bit 7 de l'octet haut (bit 15).
 const DMA_ENABLE_HIGH: u8 = 0x80;
-/// `CNT_H` (octet haut) : mode de déclenchement (bits 14..13 -> bits 6..5).
-const DMA_TIMING_MASK: u8 = 0b0110_0000;
-/// `CNT_H` (octet bas) : répétition (bit 5).
-const DMA_REPEAT_LOW: u8 = 0x20;
-/// `CNT_H` (octet bas) : IRQ de fin de transfert (bit 2).
-const DMA_IRQ_LOW: u8 = 0x04;
+/// Masques d'adresse SAD/DAD (GBATEK) : mémoire **interne** = 27 bits
+/// (DMA0 SAD, DMA0-2 DAD — « max 07FFFFFFh internal memory »),
+/// « any memory » = 28 bits (DMA1-3 SAD, DMA3 DAD — « max 0FFFFFFFh »).
+const DMA_ADDR_INTERNAL: u32 = 0x07FF_FFFF;
+const DMA_ADDR_ANY: u32 = 0x0FFF_FFFF;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -147,6 +156,11 @@ pub struct MemoryMap {
     timer_reload: [u16; 4],
     /// Accumulateurs fractionnaires des préscaleurs (S2-06).
     timer_fraction: [u64; 4],
+    /// **Traces de bus DMA** (GBATEK « Unpredictable Things ») : dernière
+    /// unité de données transférée par un canal DMA — les lectures DMA des
+    /// régions BIOS/inutilisées la restituent (suite.gba : `0xFEEDFACE`,
+    /// issue du transfert de purge depuis r2). S2-10.
+    dma_bus: u32,
     /// **Open bus** (ADR-004 §2) : dernière instruction pré-fetchée, poussée
     /// par le CPU avant chaque instruction — restituée par les lectures I/O
     /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
@@ -218,6 +232,7 @@ impl MemoryMap {
             keys: 0,
             timer_reload: [0; 4],
             timer_fraction: [0; 4],
+            dma_bus: 0,
             open_bus: 0,
         }
     }
@@ -460,35 +475,57 @@ impl MemoryMap {
         value
     }
 
-    /// Exécute le transfert du canal `index` (ticket S2-05).
+    /// Exécute le transfert du canal `index` (ticket S2-05, revue GBATEK
+    /// S2-10).
     ///
-    /// Simplification assumée : les adresses sont relues dans SAD/DAD à chaque
-    /// déclenchement (le latching matériel interviendra avec les suites
-    /// `mgba-emu/suite`, S2-10) ; le mode source « prohibé » (3) est traité
-    /// en accès fixe.
+    /// - `CNT_H` : carte GBATEK (type bit 10, destination 5-6, source 7-8,
+    ///   IRQ bit 14) ;
+    /// - `CNT_L` : 14 bits pour DMA0-2 (zéro = 16384), **16 bits pour DMA3**
+    ///   (zéro = 65536) ;
+    /// - adresses : masque 27/28 bits par canal (DMA0SAD n'atteint que la
+    ///   mémoire interne) puis alignement sur l'unité (GBATEK : le
+    ///   matériel n'utilise pas les bits de poids faible) ;
+    /// - lecture des régions BIOS/inutilisées = **traces de bus**
+    ///   ([`MemoryMap::dma_read`]).
+    ///
+    /// Les registres sont relus à chaque déclenchement — équivalent au
+    /// latching matériel pour les transferts one-shot ; la continuité du
+    /// pointeur source à travers les `repeat` reste à modéliser (S2-12).
     fn run_dma(&mut self, index: usize) {
         let base = DMA_BASE + index * DMA_STRIDE;
         let control = self.dma_control16(base + 10);
-        let word_transfer = control & 0x1000 != 0; // bit 12 = transfert de 32 bits
+        let word_transfer = control & DMA_WORD32 != 0;
         let count_field = self.dma_control16(base + 8);
-        let mut count = u32::from(count_field & 0x3FFF);
+        let count_mask = if index == 3 { 0xFFFF_u16 } else { 0x3FFF };
+        let mut count = u32::from(count_field & count_mask);
         if count == 0 {
-            count = 0x4000; // 0 = 16384 transferts (GBATEK)
+            // GBATEK : zéro = longueur max (4000h, 10000h pour DMA3).
+            count = if index == 3 { 0x1_0000 } else { 0x4000 };
         }
 
-        let dest_adjust = (control >> 8) & 3;
-        let src_adjust = (control >> 6) & 3;
-        let mut source = self.dma_address32(base);
-        let mut destination = self.dma_address32(base + 4);
+        let dest_adjust = (control >> DMA_DEST_SHIFT) & 3;
+        let src_adjust = (control >> DMA_SRC_SHIFT) & 3;
         let step = if word_transfer { 4_u32 } else { 2 };
+        // Masque par canal (GBATEK SAD/DAD) + alignement sur l'unité.
+        let src_mask = if index == 0 {
+            DMA_ADDR_INTERNAL
+        } else {
+            DMA_ADDR_ANY
+        };
+        let dst_mask = if index == 3 {
+            DMA_ADDR_ANY
+        } else {
+            DMA_ADDR_INTERNAL
+        };
+        let mut source = self.dma_address32(base) & src_mask & !step.wrapping_sub(1);
+        let mut destination = self.dma_address32(base + 4) & dst_mask & !step.wrapping_sub(1);
 
         for _ in 0..count {
+            let value = self.dma_read(source, word_transfer);
             if word_transfer {
-                let value = self.read32(source);
                 self.write32(destination, value);
             } else {
-                let value = self.read16(source);
-                self.write16(destination, value);
+                self.write16(destination, u16::try_from(value & 0xFFFF).unwrap_or(0));
             }
             source = match src_adjust {
                 0 => source.wrapping_add(step),
@@ -504,10 +541,36 @@ impl MemoryMap {
             };
         }
 
-        if control & u16::from(DMA_IRQ_LOW) != 0 {
+        if control & DMA_IRQ != 0 {
             // GBA : fin de transfert DMA0..3 = IF bits 8..11.
             self.set_interrupt_flag(8 + u8::try_from(index).unwrap_or(0));
         }
+    }
+
+    /// Lecture DMA — GBATEK « Unpredictable Things » : les régions **BIOS**
+    /// (`00000000h-00003FFFh`) et **inutilisées** (`00004000h-01FFFFFFh`,
+    /// `10000000h+`) rendent les « traces » de l'opération précédente ayant
+    /// utilisé le bus de données — pour une DMA, la dernière unité
+    /// **réellement lue** ([`MemoryMap::dma_bus`] — lire les traces ne les
+    /// modifie pas, seule une lecture réelle pilote le bus). `suite.gba`
+    /// attend ainsi `0xFEEDFACE` (transfert de purge depuis `r2`) sur les
+    /// quatre canaux, en 16 comme en 32 bits.
+    fn dma_read(&mut self, source: u32, word: bool) -> u32 {
+        let unused = matches!(source >> 24, 0x00 | 0x01) || Self::locate(source).is_none();
+        if unused {
+            return if word {
+                self.dma_bus
+            } else {
+                self.dma_bus & 0xFFFF
+            };
+        }
+        let value = if word {
+            self.read32(source)
+        } else {
+            u32::from(self.read16(source))
+        };
+        self.dma_bus = value;
+        value
     }
 
     /// Déclenchement par événement (VBlank = 1, HBlank = 2) — ordre croissant
@@ -516,16 +579,15 @@ impl MemoryMap {
     fn trigger_dma_for_event(&mut self, timing: u8) {
         for index in 0..4 {
             let base = DMA_BASE + index * DMA_STRIDE;
-            let high = self.io.get(base + 11).copied().unwrap_or(0);
-            let low = self.io.get(base + 10).copied().unwrap_or(0);
-            if high & DMA_ENABLE_HIGH == 0 {
+            let control = self.dma_control16(base + 10);
+            if control & DMA_ENABLE == 0 {
                 continue;
             }
-            if (high & DMA_TIMING_MASK) >> 5 != timing {
+            if (control >> DMA_TIMING_SHIFT) & 3 != u16::from(timing) {
                 continue;
             }
             self.run_dma(index);
-            if low & DMA_REPEAT_LOW == 0 {
+            if control & DMA_REPEAT == 0 {
                 if let Some(slot) = self.io.get_mut(base + 11) {
                     *slot &= !DMA_ENABLE_HIGH;
                 }
@@ -534,18 +596,32 @@ impl MemoryMap {
     }
 
     /// Écriture du registre de contrôle DMA (par octet).
+    ///
+    /// Le déclenchement immédiat a lieu sur le **front 0→1 de l'enable**
+    /// (GBATEK : « After changing the Enable bit from 0 to 1 ») ; un
+    /// transfert one-shot (sans `repeat`) efface ensuite l'enable.
     fn write_dma_control(&mut self, offset: usize, value: u8) {
         let base = DMA_BASE + (offset - DMA_BASE) / DMA_STRIDE * DMA_STRIDE;
+        let old_high = self.io.get(base + 11).copied().unwrap_or(0);
         if let Some(slot) = self.io.get_mut(offset) {
             *slot = value;
         }
-        // Octet haut (bits 15..8) : front ou maintien de l'enable -> déclenche
-        // le mode immédiat (timing 0) à chaque écriture.
-        if offset == base + 11 && value & DMA_ENABLE_HIGH != 0 {
-            let high = value;
-            if (high & DMA_TIMING_MASK) >> 5 == 0 {
-                let index = (base - DMA_BASE) / DMA_STRIDE;
-                self.run_dma(index);
+        if offset != base + 11 {
+            return;
+        }
+        let index = (base - DMA_BASE) / DMA_STRIDE;
+        let edge = value & DMA_ENABLE_HIGH != 0 && old_high & DMA_ENABLE_HIGH == 0;
+        if !edge {
+            return;
+        }
+        let control = self.dma_control16(base + 10);
+        if (control >> DMA_TIMING_SHIFT) & 3 != 0 {
+            return; // armé pour VBlank/HBlank/Special
+        }
+        self.run_dma(index);
+        if control & DMA_REPEAT == 0 {
+            if let Some(slot) = self.io.get_mut(base + 11) {
+                *slot &= !DMA_ENABLE_HIGH;
             }
         }
     }
