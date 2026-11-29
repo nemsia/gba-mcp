@@ -13,7 +13,7 @@ vert sur chaque PR, audit `@qa-reviewer`, *squash and merge*.
 | ID | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **S2-01** | ADR-004 : `gba-mem` propriétaire du `Scheduler`, politique *open bus* et *waitstates* par région | `@architect` | `arch/*` | — | — | ✅ Livré (ADR-004 + `Bus::tick`/`take_access_cycles`/`irq_pending`) |
-| **S2-02** | Carte mémoire complète (miroirs EWRAM/IWRAM/VRAM/GamePak, fenêtres I/O, SRAM bus 8 bits) | `@dev-core` | `feat/mem-map` | `tests/mem_map.rs` | S2-01 | ✅ Livré (11 tests verts) |
+| **S2-02** | Carte mémoire complète (miroirs EWRAM/IWRAM/VRAM/GamePak, fenêtres I/O, SRAM bus 8 bits) | `@dev-core` | `feat/mem-map` | `tests/mem_map.rs` | S2-01 | ✅ Livré (11 tests verts) — **correctifs S2-10** (`fix/mem-rom` + `arch/bus-load-rom`) : GamePak ROM **non inscriptible** (GBATEK Write « - ») via `Bus::load_rom`, lecture hors bornes = bus cartouche `(adresse >> 1)` → **suite « ROM store » 42 → 0 échec** |
 | **S2-03** | Branchement du `Scheduler` : HBlank/VBlank au cycle exact, séquenceur de trame | `@dev-core` | `feat/mem-scheduler` | `tests/mem_events.rs` | S2-02 | ✅ Livré (7 tests verts) |
 | **S2-04** | Contrôleur d'interruptions `IE`/`IF`/`IME` + entrée en mode IRQ (vecteur `0x18`, `SUBS PC,LR,#4`) | `@dev-core` | `feat/mem-irq` | `tests/mem_irq.rs` | S2-03 | ✅ Livré (7 tests verts : enables DISPSTAT, IF « 1 efface », entrée 0x18, masque I, retour SUBS) |
 | **S2-05** | 4 canaux DMA (priorité DMA0 > DMA1 > DMA2 > DMA3, modes 0-3, déclencheurs) | `@dev-core` | `feat/mem-dma` | `tests/mem_dma.rs` | S2-04 | ✅ Livré (9 tests verts : 16/32 bits, count 0 = 16384, ajustements, VBlank one-shot/repeat, HBlank, IRQ IF8, désactivé) |

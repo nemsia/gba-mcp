@@ -699,6 +699,15 @@ fn rom_offset(addr: u32) -> usize {
     usize::try_from(addr.wrapping_sub(0x0800_0000) % ROM_WINDOW).unwrap_or(0)
 }
 
+/// Octet lu **hors bornes** dans une fenêtre GamePak : le bus cartouche
+/// renvoie `(adresse >> 1)` découpé en octets little-endian — soit le
+/// demi-mot `(adresse >> 1) & 0xFFFF` (comportement relevé par `suite.gba`
+/// « ROM out-of-bounds load » sur `0x092468AC` et par mGBA `LOAD_CART`),
+/// et non 0.
+fn oob_rom_byte(addr: u32) -> u8 {
+    u8::try_from((addr >> 1) >> ((addr & 1) << 3) & 0xFF).unwrap_or(0)
+}
+
 /// Masque de lecture d'un registre I/O (offset 16 bits pair depuis
 /// `0x0400_0000`).
 ///
@@ -791,7 +800,13 @@ impl Bus for MemoryMap {
             // Fenêtre I/O : classement lecture (masque / *write-only* /
             // zone inutilisée → open bus — ADR-004 §2, suite io-read).
             Some((Region::Io, offset)) => self.io_read8(offset),
-            Some((Region::Rom, offset)) => self.rom.get(offset).copied().unwrap_or(0),
+            Some((Region::Rom, offset)) => match self.rom.get(offset) {
+                Some(byte) => *byte,
+                // Hors bornes : bus cartouche — `(adresse >> 1)` par lane
+                // (GBATEK/suite « ROM out-of-bounds load », mGBA `LOAD_CART`)
+                // et non 0.
+                None => oob_rom_byte(addr),
+            },
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
         }
@@ -867,14 +882,12 @@ impl Bus for MemoryMap {
             }
         }
         match Self::locate(addr) {
-            // BIOS = ROM : les écritures sont ignorées (GBATEK).
-            Some((Region::Bios, _)) => {}
-            Some((Region::Rom, offset)) => {
-                if offset >= self.rom.len() {
-                    self.rom.resize(offset + 1, 0);
-                }
-                self.rom[offset] = value;
-            }
+            // BIOS = ROM système : écritures ignorées (GBATEK) ; GamePak
+            // ROM : Write « - » (GBATEK « Bus-Width and Access Widths ») —
+            // le chargement d'image passe par `Bus::load_rom` (contrat) et
+            // les cartouches Flash réintroduiront leur protocole d'écriture
+            // dans un ticket save dédié.
+            Some((Region::Bios | Region::Rom, _)) => {}
             Some((region, offset)) => {
                 if let Some(slot) = self.slice_of(region).get_mut(offset) {
                     *slot = value;
@@ -931,6 +944,15 @@ impl Bus for MemoryMap {
     /// lectures I/O *write-only* et la zone `04000400h-0FFFFFFFh`.
     fn set_open_bus(&mut self, value: u16) {
         self.open_bus = value;
+    }
+
+    /// Chargement d'image : remplacement **direct** de la fenêtre ROM —
+    /// les écritures `write8` applicatives vers GamePak sont ignorées
+    /// (GBATEK Write « - »), le contrat fournit donc ce chemin dédié
+    /// (`arch/bus-load-rom`).
+    fn load_rom(&mut self, image: &[u8]) {
+        self.rom.clear();
+        self.rom.extend_from_slice(image);
     }
 
     fn write32(&mut self, addr: u32, value: u32) {

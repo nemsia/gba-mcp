@@ -57,10 +57,14 @@ fn rom_inexistante_retourne_un() {
 
 #[test]
 fn execution_reelle_retourne_zero_et_un_rapport() {
-    // ROM synthétique (header de 192 octets + MOV r0, #0x42) : aucune
-    // dépendance à une ROM externe — la CI passe hors ligne.
+    // ROM synthétique (header de 192 octets + MOV r0, #0x42 + boucle
+    // infinie) : aucune dépendance à une ROM externe — la CI passe hors
+    // ligne. La boucle explicite est indispensable depuis S2-10 : une ROM
+    // qui déborde de son image lit le **bus cartouche** (formule hors
+    // bornes), plus un nop-slide de zéros.
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
-    rom[0..4].copy_from_slice(&0xE3A0_0042u32.to_le_bytes());
+    rom[0..4].copy_from_slice(&0xE3A0_0042u32.to_le_bytes()); // MOV r0, #0x42
+    rom[4..8].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes()); // b .
     let path = std::env::temp_dir().join("gba_cli_test_synthetique.gba");
     std::fs::write(&path, &rom).expect("écriture de la ROM de test");
 

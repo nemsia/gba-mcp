@@ -86,7 +86,10 @@ fn hblank_renvoie_le_bit1() {
 #[test]
 fn entree_en_mode_irq_sur_le_vecteur_0x18() {
     let mut cpu = Cpu::new(carte_pret_pour_vblank());
-    let rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    // Boucle explicite : depuis S2-10 une ROM qui déborde de son image lit
+    // le bus cartouche (formule hors bornes) — plus de nop-slide de zéros.
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    rom[0..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes()); // b .
     assert_eq!(cpu.load_rom(&rom), Ok(()));
     cpu.registers_mut().set_flag(FLAG_I, false);
     let cpsr_attendu = 0x0000_005F; // System | F (I effacé avant l'entrée)
@@ -124,7 +127,10 @@ fn entree_en_mode_irq_sur_le_vecteur_0x18() {
 #[test]
 fn le_masque_cpsr_i_empeche_l_entree() {
     let mut cpu = Cpu::new(carte_pret_pour_vblank());
-    let rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    // Boucle explicite : depuis S2-10 une ROM qui déborde de son image lit
+    // le bus cartouche (formule hors bornes) — plus de nop-slide de zéros.
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    rom[0..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes()); // b .
     assert_eq!(cpu.load_rom(&rom), Ok(()));
     // CPSR.I reste posé (état de réinitialisation) : pas d'entrée.
     for _ in 0..250_000 {
