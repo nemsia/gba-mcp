@@ -233,7 +233,7 @@ impl<B: Bus> Cpu<B> {
                     // SWP mot : lecture pivotée comme un LDR mal aligné
                     // (test ref n°452 « Misaligned swap »), écriture alignée.
                     let previous = self.read_word_unaligned(addr);
-                    self.bus.write32(addr & !3, value);
+                    self.bus.write32(addr, value);
                     self.set_reg(rd, previous);
                 }
                 CYCLES_PER_INSTRUCTION
@@ -452,7 +452,7 @@ impl<B: Bus> Cpu<B> {
             // stocke fetch + 12 (et non + 8).
             let delta = if rd == 15 { 12 } else { 8 };
             let value = self.operand_reg(rd, fetch, delta);
-            self.bus.write32(addr & !3, value);
+            self.bus.write32(addr, value);
         }
 
         // Write-back : post-indexé toujours, pré-indexé si W. Le chargement
@@ -514,7 +514,7 @@ impl<B: Bus> Cpu<B> {
             // un STRH d'adresse impaire est FORCÉ sur l'adresse paire.
             let value = self.operand_reg(rd, fetch, 8);
             self.bus
-                .write16(addr & !1, u16::try_from(value & 0xFFFF).unwrap_or(0));
+                .write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
         }
 
         if (write_back || !pre_indexed) && !(is_load && rd == rn) && rn != 15 {
@@ -566,7 +566,7 @@ impl<B: Bus> Cpu<B> {
                 let target = self.read_data32(first & !3);
                 self.set_pc(target & !3);
             } else {
-                self.bus.write32(first & !3, fetch.wrapping_add(12));
+                self.bus.write32(first, fetch.wrapping_add(12));
             }
             if write_back && rn != 15 {
                 self.set_reg(rn, final_base);
@@ -606,7 +606,7 @@ impl<B: Bus> Cpu<B> {
                 } else {
                     final_base
                 };
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
             } else {
                 let value = if index == 15 {
                     // Quirk ARM7 (test ref n°510 « Store PC + 4 ») : un STM de
@@ -615,7 +615,7 @@ impl<B: Bus> Cpu<B> {
                 } else {
                     self.operand_reg(register, fetch, 8)
                 };
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
             }
             addr = addr.wrapping_add(4);
         }
@@ -737,7 +737,9 @@ impl<B: Bus> Cpu<B> {
 
     /// Lit un mot avec la rotation de l'ARM7 pour les adresses non alignées.
     fn read_word_unaligned(&mut self, addr: u32) -> u32 {
-        let aligned = self.read_data32(addr & !3);
+        // Le bus applique lui-même l'alignement (ou l'adresse exacte pour
+        // la SRAM) — voir `MemoryMap::read32`.
+        let aligned = self.read_data32(addr);
         let rotation = (addr & 3) * 8;
         if rotation == 0 {
             aligned
@@ -904,7 +906,7 @@ impl<B: Bus> Cpu<B> {
                         .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
                 } else {
                     let value = self.operand_reg(rd, fetch, 4);
-                    self.bus.write32(addr & !3, value);
+                    self.bus.write32(addr, value);
                 }
                 CYCLES_PER_INSTRUCTION
             }
@@ -945,7 +947,7 @@ impl<B: Bus> Cpu<B> {
                         .write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
                 } else {
                     let value = self.operand_reg(rd, fetch, 4);
-                    self.bus.write32(addr & !3, value);
+                    self.bus.write32(addr, value);
                 }
                 CYCLES_PER_INSTRUCTION
             }
@@ -972,7 +974,7 @@ impl<B: Bus> Cpu<B> {
                     self.set_reg(rd, value);
                 } else {
                     let value = self.operand_reg(rd, fetch, 4);
-                    self.bus.write32(addr & !3, value);
+                    self.bus.write32(addr, value);
                 }
                 CYCLES_PER_INSTRUCTION
             }
@@ -1149,12 +1151,12 @@ impl<B: Bus> Cpu<B> {
                     .registers
                     .get(usize::from(u8::try_from(index).unwrap_or(0)))
                     .unwrap_or(0);
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
                 addr = addr.wrapping_add(4);
             }
             if extra {
                 let value = self.operand_reg(14, fetch, 4);
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
             }
             let _ = self.registers.set(13, start);
         }
@@ -1177,7 +1179,7 @@ impl<B: Bus> Cpu<B> {
                 let target = self.read_data32(base & !3);
                 self.set_pc(target & !1);
             } else {
-                self.bus.write32(base & !3, fetch.wrapping_add(6));
+                self.bus.write32(base, fetch.wrapping_add(6));
             }
             let _ = self
                 .registers
@@ -1199,10 +1201,10 @@ impl<B: Bus> Cpu<B> {
                 } else {
                     base.wrapping_add(registers.count_ones() * 4)
                 };
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
             } else {
                 let value = self.operand_reg(register, fetch, 4);
-                self.bus.write32(addr & !3, value);
+                self.bus.write32(addr, value);
             }
             addr = addr.wrapping_add(4);
         }
@@ -1238,7 +1240,7 @@ impl<B: Bus> Cpu<B> {
             // STRH impair forcé sur l'adresse paire (quirk ARM7).
             let value = self.operand_reg(rd, fetch, 4);
             self.bus
-                .write16(addr & !1, u16::try_from(value & 0xFFFF).unwrap_or(0));
+                .write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
         }
     }
 
@@ -1346,8 +1348,8 @@ impl<B: Bus> Cpu<B> {
 
         if wide {
             // 32 bits : LDMIA/STMIA — alignement forcé vers le bas.
-            let from = src & !3;
-            let to = dst & !3;
+            let from = src;
+            let to = dst;
             let first = if fill { self.bus.read32(from) } else { 0 };
             for index in 0..count {
                 let value = if fill {
@@ -1371,7 +1373,7 @@ impl<B: Bus> Cpu<B> {
                 } else {
                     self.read_copy_half(from)
                 };
-                self.bus.write16(to & !1, value);
+                self.bus.write16(to, value);
                 from = from.wrapping_add(2);
                 to = to.wrapping_add(2);
             }
@@ -1436,7 +1438,7 @@ impl<B: Bus> Cpu<B> {
     /// l'adresse est impaire (test ref Thumb n°211 « Misaligned load half
     /// (rotated) » — 0x00FF lu en impair donne 0xFF000000).
     fn read_halfword_unaligned(&mut self, addr: u32) -> u32 {
-        let half = u32::from(self.read_data16(addr & !1));
+        let half = u32::from(self.read_data16(addr));
         let rotation = (addr & 1) * 8;
         if rotation == 0 {
             half

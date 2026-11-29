@@ -146,7 +146,9 @@ fn little_endian_dans_les_ram() {
 #[test]
 fn adresses_non_mappees_lisent_zero_et_ignorent_les_ecritures() {
     let mut map = une_carte();
-    for addr in [0x0100_0000u32, 0x0F00_0000, 0x1000_0000, 0xFFFF_FFFC] {
+    // 0x0F000000h n'est PAS inutilisé : c'est le miroir SRAM (mGBA +
+    // suite.gba « SRAM mirror ») — couvert par tests/mem_sram.rs.
+    for addr in [0x0100_0000u32, 0x1000_0000, 0xFFFF_FFFC] {
         map.write32(addr, 0xFFFF_FFFF);
         assert_eq!(map.read32(addr), 0, "0x{addr:08X} non mappée");
     }

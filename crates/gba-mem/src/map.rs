@@ -698,7 +698,9 @@ impl MemoryMap {
             0x07 => Some((Region::Oam, masked(addr, 0x3FF))),
             // GamePak : miroirs des fenêtres 0x08 / 0x0A / 0x0C (32 Mo chacune).
             0x08..=0x0D => Some((Region::Rom, rom_offset(addr))),
-            0x0E => Some((Region::Sram, masked(addr, 0xFFFF))),
+            // SRAM + miroir 0F000000h (mGBA GBA_REGION_SRAM_MIRROR,
+            // suite.gba « SRAM mirror ») : 64 Ko masqués.
+            0x0E..=0x0F => Some((Region::Sram, masked(addr, 0xFFFF))),
             _ => None,
         }
     }
@@ -921,14 +923,18 @@ impl Bus for MemoryMap {
     }
 
     fn read16(&mut self, addr: u32) -> u16 {
-        // Bus 8 bits du SRAM : l'octet est DUPliqué sur les deux lanes
-        // (GBATEK) — à confirmer par les save tests (S2-10).
+        // Bus 8 bits du SRAM : l'octet de l'adresse EXACTE est DUPliqué
+        // sur les deux lanes (GBATEK + mGBA `GBALoad8(as-given)` ;
+        // suite.gba : 06100061h après LDRH à l'adresse impaire).
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
             let byte = self.read8(addr);
             return u16::from(byte) | (u16::from(byte) << 8);
         }
-        let low = u16::from(self.read8(addr));
-        let high = u16::from(self.read8(addr.wrapping_add(1)));
+        // Autres régions : les transferts demi-mot sont alignés (GBATEK
+        // « ARM CPU Memory Alignments ») — le bit 0 est ignoré.
+        let base = addr & !1;
+        let low = u16::from(self.read8(base));
+        let high = u16::from(self.read8(base.wrapping_add(1)));
         low | (high << 8)
     }
 
@@ -937,8 +943,11 @@ impl Bus for MemoryMap {
             let byte = u32::from(self.read8(addr));
             return byte | (byte << 8) | (byte << 16) | (byte << 24);
         }
-        let low = u32::from(self.read16(addr));
-        let high = u32::from(self.read16(addr.wrapping_add(2)));
+        // Autres régions : alignement forcé sur 4 (GBATEK) puis lecture
+        // des deux demi-mots alignés.
+        let base = addr & !3;
+        let low = u32::from(self.read16(base));
+        let high = u32::from(self.read16(base.wrapping_add(2)));
         low | (high << 16)
     }
 
@@ -1037,20 +1046,27 @@ impl Bus for MemoryMap {
             }
         }
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
-            // Bus 8 bits : seul l'octet de poids faible est écrit (GBATEK).
+            // Bus 8 bits : l'adresse est utilisée TELLE QUE (bit 0 non
+            // masqué sur un bus 8 bits) et seul l'octet de poids faible
+            // est écrit — suite.gba : le STRH impair retombe sur l'octet
+            // IMPAIR, laissant l'octet pair intact.
             self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
             return;
         }
-        // Bus 16 bits (palette/VRAM/OAM) : demi-mot brut — la sémantique
-        // propre aux écritures OCTET vit dans `write8` (GBATEK « Bus-Width »).
+        // Bus 16 bits (palette/VRAM/OAM) : alignement forcé (STRH) puis
+        // demi-mot brut — la sémantique propre aux écritures OCTET vit
+        // dans `write8` (GBATEK « Bus-Width »).
         if let Some((region @ (Region::Palette | Region::Vram | Region::Oam), offset)) =
             Self::locate(addr)
         {
-            self.write_half_raw(region, offset, value);
+            self.write_half_raw(region, offset & !1, value);
             return;
         }
-        self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
-        self.write8(addr.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+        // Autres régions : alignement forcé du demi-mot (GBATEK « Mis-aligned
+        // STRH (forced align) », quirk ref n°407).
+        let base = addr & !1;
+        self.write8(base, u8::try_from(value & 0xFF).unwrap_or(0));
+        self.write8(base.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
     }
 
     fn tick(&mut self, cycles: u64) {
@@ -1089,12 +1105,17 @@ impl Bus for MemoryMap {
 
     fn write32(&mut self, addr: u32, value: u32) {
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            // Bus 8 bits : adresse TELLE QUE, octet de poids faible seul
+            // (GBATEK — suite.gba : le STR impair écrit l'octet impair).
             self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
             return;
         }
-        self.write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+        // Autres régions : alignement forcé sur 4 (GBATEK « Mis-aligned
+        // STR (forced align) »).
+        let base = addr & !3;
+        self.write16(base, u16::try_from(value & 0xFFFF).unwrap_or(0));
         self.write16(
-            addr.wrapping_add(2),
+            base.wrapping_add(2),
             u16::try_from(value >> 16).unwrap_or(0),
         );
     }
