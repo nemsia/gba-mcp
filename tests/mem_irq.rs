@@ -103,7 +103,14 @@ fn entree_en_mode_irq_sur_le_vecteur_0x18() {
     let (avant, lr, cpsr) = entree.expect("aucune entrée IRQ");
 
     assert_eq!(cpu.registers().pc(), 0x18, "vecteur IRQ");
-    assert_eq!(lr, avant + 8, "LR = prochaine instruction + 4");
+    // ARM7TDMI TRM DDI 0029, Table 2-3 : IRQ -> r14 = PC+4 où PC est
+    // l'adresse de l'instruction NON exécutée (celle sur laquelle le PC
+    // pointait à l'entrée) — `subs pc,lr,#4` doit la ré-exécuter.
+    assert_eq!(
+        lr,
+        avant + 4,
+        "LR = instruction non exécutée + 4 (TRM Table 2-3)"
+    );
     assert_eq!(cpsr & 0x1F, CpuMode::Irq.bits(), "mode IRQ");
     assert_ne!(cpsr & FLAG_I, 0, "masque I posé");
     assert_eq!(cpsr & FLAG_T, 0, "retour en ARM");
@@ -132,6 +139,10 @@ fn retour_depuis_le_handler_par_subs_pc_lr_4() {
     // En tête du handler simulé : la ROM contient une boucle puis la
     // séquence de retour `SUBS PC, LR, #4` (en RAM, la ROM est en lecture
     // seule côté MemoryMap) — l'entrée est simulée en replaçant le PC.
+    //
+    // Régression S2-10 : le retour doit reprendre À L'INSTRUCTION
+    // INTERROMPUE (celle qui n'avait pas été exécutée à l'entrée), et non
+    // l'instruction suivante — un LR à +8 la sautait à chaque IRQ.
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
     rom[0..4].copy_from_slice(&0xEAFF_FFEFu32.to_le_bytes()); // b .
     rom[4..8].copy_from_slice(&0xE25E_F004u32.to_le_bytes()); // SUBS PC, LR, #4
@@ -141,27 +152,34 @@ fn retour_depuis_le_handler_par_subs_pc_lr_4() {
     cpu.registers_mut().set_flag(FLAG_I, false);
     let cpsr_sauve = 0x0000_005F;
 
-    let mut entree = false;
+    let mut entree = None;
     for _ in 0..250_000 {
+        let avant = cpu.registers().pc();
         cpu.step_instruction();
         if cpu.registers().mode() == CpuMode::Irq {
-            entree = true;
+            entree = Some((avant, cpu.registers().lr()));
             break;
         }
     }
-    assert!(entree, "aucune entrée IRQ");
+    let (avant, lr) = entree.expect("aucune entrée IRQ");
     assert_eq!(
         cpu.registers().cpsr(),
         0x0000_00D2,
         "contexte IRQ : mode + masque I posé"
     );
+    assert_eq!(lr, avant + 4, "LR = instruction non exécutée + 4");
 
     // Retour : la restauration vient de SPSR (contexte système sauvé).
     cpu.registers_mut().set(15, ROM_BASE + 4);
     cpu.step_instruction();
 
     assert_eq!(cpu.registers().mode(), CpuMode::System, "contexte restauré");
-    assert_eq!(cpu.registers().pc(), ROM_BASE + 4, "cible = LR - 4");
+    assert_eq!(cpu.registers().pc(), lr - 4, "cible = LR - 4");
+    assert_eq!(
+        cpu.registers().pc(),
+        avant,
+        "REPRISE à l'instruction interrompue (jamais sautée)"
+    );
     assert_eq!(cpu.registers().cpsr(), cpsr_sauve, "CPSR = SPSR");
     assert!(
         !cpu.registers().flag(FLAG_I),
