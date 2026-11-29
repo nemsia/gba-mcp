@@ -52,6 +52,21 @@ pub trait Bus {
     /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
     fn reset_access_cycles(&mut self) {}
 
+    /// **Open bus** I/O (ADR-004 §2, révisé sur preuve — suite
+    /// `mgba-emu/suite`, tests *I/O read*) : valeur en cours sur le bus de
+    /// données, c'est-à-dire la **dernière instruction pré-fetchée**. Le bus
+    /// la restitue lors des lectures des registres I/O *write-only* ou non
+    /// mappés (zone `04000400h-0FFFFFFFh`), conformément à GBATEK.
+    ///
+    /// Appelée par le CPU avant chaque instruction exécutée (pipeline à deux
+    /// profondeurs : Thumb = demi-mot à `fetch + 4`, ARM = mot à `fetch + 8`).
+    ///
+    /// Implémentation par défaut : `0` — les bus sans notion de pipeline
+    /// (`FlatBus`, bus de test) conservent le comportement historique.
+    fn set_open_bus(&mut self, value: u16) {
+        let _ = value;
+    }
+
     /// Ligne d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
     ///
     /// Implémentation par défaut : `false` — les bus sans contrôleur
