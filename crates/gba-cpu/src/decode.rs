@@ -532,8 +532,9 @@ pub enum ThumbKind {
     AddAdjustSp {
         /// SUB si vrai, ADD sinon.
         subtract: bool,
-        /// Offset en octets (imm7 ×4).
-        imm: u8,
+        /// Offset en octets (imm7 ×4) — va de 0 à **508** : le champ est
+        /// `u16`, pas `u8` (régression S2-10, voir le décodeur).
+        imm: u16,
     },
     /// Format 14 : PUSH/POP.
     PushPop {
@@ -1112,10 +1113,12 @@ fn decode_thumb_region_101(word: u32) -> Option<ThumbKind> {
     }
 
     match field(word, 8, 0xFF) {
-        // Format 13 : ADD/SUB SP, #imm (imm7 ×4).
+        // Format 13 : ADD/SUB SP, #imm (imm7 ×4, max 508 — tient en u16 ;
+        // l'ancien `u8::try_from(...).unwrap_or(0)` TRONQUAIT silencieusement
+        // tout imm ≥ 64 à 0 : régression S2-10 de suite.gba).
         0xB0 => Some(ThumbKind::AddAdjustSp {
             subtract: field(word, 7, 0x1) == 1,
-            imm: u8::try_from(field(word, 0, 0x7F) * 4).unwrap_or(0),
+            imm: u16::try_from(field(word, 0, 0x7F) * 4).unwrap_or(0),
         }),
         // Format 14 : PUSH/POP (bits 10:9 = 10).
         _ if field(word, 9, 0x3) == 0b10 => Some(ThumbKind::PushPop {

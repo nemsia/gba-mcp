@@ -973,7 +973,7 @@ impl<B: Bus> Cpu<B> {
                 CYCLES_PER_INSTRUCTION
             }
 
-            // Format 13 : ADD/SUB SP, #imm.
+            // Format 13 : ADD/SUB SP, #imm (imm en octets, 0..=508).
             ThumbKind::AddAdjustSp { subtract, imm } => {
                 let sp = self.registers.sp();
                 let value = if subtract {
