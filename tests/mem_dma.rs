@@ -27,14 +27,16 @@ const IE: u32 = 0x0400_0200;
 const IF: u32 = 0x0400_0202;
 const IME: u32 = 0x0400_0208;
 
+// Carte CNT_H GBATEK (revue S2-10) : enable 15, IRQ 14, timing 12-13,
+// type 32 bits 10, repeat 9, source 7-8, destination 5-6.
 const ENABLE: u16 = 0x8000;
-const WORD32: u16 = 0x1000;
-const TIMING_VBLANK: u16 = 0x2000;
-const TIMING_HBLANK: u16 = 0x4000;
-const REPEAT: u16 = 0x0020;
-const IRQ: u16 = 0x0004;
-const DEST_FIXED: u16 = 0x0200;
-const SRC_DEC: u16 = 0x0040;
+const WORD32: u16 = 0x0400;
+const TIMING_VBLANK: u16 = 0x1000;
+const TIMING_HBLANK: u16 = 0x2000;
+const REPEAT: u16 = 0x0200;
+const IRQ: u16 = 0x4000;
+const DEST_FIXED: u16 = 0x0040; // bits 5-6 = 2
+const SRC_DEC: u16 = 0x0080; // bits 7-8 = 1
 
 fn cycle_vblank() -> u64 {
     u64::from(VISIBLE_SCANLINES) * CYCLES_PER_SCANLINE
@@ -71,14 +73,16 @@ fn transfert_immediat_32_bits() {
 
 #[test]
 fn count_zero_signifie_16384_transferts() {
+    // GBATEK : DMA0-2 (CNT_L sur 14 bits) — zéro = 16384 unités. DMA3
+    // (16 bits) vaut 65536 : voir `dma3_count_zero_faite_65536_unites`.
     let mut map = MemoryMap::new();
     map.write32(0x0200_0000, 0xAABB_CCDD);
     map.write32(0x0200_7FFC, 0x0102_0304); // dernière paire de demi-mots
 
-    map.write32(DMA3_SAD, 0x0200_0000);
-    map.write32(DMA3_DAD, 0x0300_0000);
-    map.write16(DMA3_CNT_L, 0); // 0 -> 16384 demi-mots = 32 Ko
-    map.write16(DMA3_CNT_H, ENABLE);
+    map.write32(DMA1_SAD, 0x0200_0000);
+    map.write32(DMA1_DAD, 0x0300_0000);
+    map.write16(DMA1_CNT_L, 0); // 0 -> 16384 demi-mots = 32 Ko
+    map.write16(DMA1_CNT_H, ENABLE);
 
     assert_eq!(map.read32(0x0300_0000), 0xAABB_CCDD, "début copié");
     assert_eq!(map.read32(0x0300_7FFC), 0x0102_0304, "fin copiée (32 Ko)");
@@ -178,4 +182,136 @@ fn un_canal_desactive_ne_transfere_rien() {
 
     map.tick(cycle_vblank());
     assert_eq!(map.read32(0x0300_0070), 0, "CNT_H = 0 : désactivé");
+}
+
+// ============================================================================
+// Revue GBATEK (ticket S2-10) : carte CNT_H, alignement, masquage SAD/DAD,
+// traces de bus sur les sources BIOS/inutilisées.
+// ============================================================================
+
+/// Charge un motif EWRAM→IWRAM pour « amorcer » les traces de bus DMA.
+fn amorcer_les_traces(map: &mut MemoryMap) {
+    map.write32(0x0200_0000, 0xFEED_FACE);
+    map.write32(DMA1_SAD, 0x0200_0000);
+    map.write32(DMA1_DAD, 0x0300_07F0);
+    map.write16(DMA1_CNT_L, 1);
+    map.write16(DMA1_CNT_H, ENABLE | WORD32);
+}
+
+#[test]
+fn dma_aligne_source_et_destination_sur_l_unite() {
+    // GBATEK : le matériel n'utilise que les bits de poids faible restants —
+    // la DMA16 ignore le bit 0, la DMA32 les bits 0-2 (suite.gba : les
+    // entrées « (unaligned) » attendent la valeur ALIGNÉE, 0x0000FACE).
+    let mut map = MemoryMap::new();
+    map.write32(0x0200_0000, 0x1234_5678);
+
+    // DMA32 : source et destination impaires → alignées vers le bas.
+    map.write32(DMA3_SAD, 0x0200_0001);
+    map.write32(DMA3_DAD, 0x0300_0013);
+    map.write16(DMA3_CNT_L, 1);
+    map.write16(DMA3_CNT_H, ENABLE | WORD32);
+    assert_eq!(
+        map.read32(0x0300_0010),
+        0x1234_5678,
+        "DMA32 : SAD/DAD alignés sur 4"
+    );
+
+    // DMA16 : source impaire → alignée sur 2.
+    map.write32(DMA3_SAD, 0x0200_0001);
+    map.write32(DMA3_DAD, 0x0300_0021);
+    map.write16(DMA3_CNT_L, 1);
+    map.write16(DMA3_CNT_H, ENABLE);
+    assert_eq!(map.read16(0x0300_0020), 0x5678, "DMA16 : SAD aligné sur 2");
+}
+
+#[test]
+fn dma_masque_sad_dad_par_canal() {
+    // GBATEK : DMA0SAD/DAD n'adressent que la mémoire interne (27 bits,
+    // max 07FFFFFFh) ; DMA1-3 SAD et DMA3 DAD : 28 bits (0FFFFFFFh).
+    // Une source ROM (08xxxxxxh) écrite dans DMA0SAD déborde donc dans la
+    // zone BIOS inutilisée → traces de bus ; DMA1 lit la ROM.
+    let mut map = MemoryMap::new();
+    amorcer_les_traces(&mut map);
+
+    map.write32(DMA0_SAD, 0x0800_0010);
+    map.write32(DMA0_DAD, 0x0300_0100);
+    map.write16(DMA0_CNT_L, 1);
+    map.write16(DMA0_CNT_H, ENABLE);
+    assert_eq!(
+        map.read16(0x0300_0100),
+        0xFACE,
+        "DMA0 SAD masqué 27 bits → zone BIOS inutilisée → traces"
+    );
+}
+
+#[test]
+fn dma_source_bios_ou_inutilise_retourne_les_traces() {
+    // GBATEK « Unpredictable Things » : les régions BIOS/inutilisées
+    // rendent des « traces » de l'opération précédente ayant utilisé le
+    // bus — pour une DMA, la valeur du dernier transfert (suite.gba
+    // attend 0xFEEDFACE, issue du transfert de purge depuis r2).
+    let mut map = MemoryMap::new();
+    amorcer_les_traces(&mut map);
+
+    // Source BIOS (00000100h).
+    map.write32(DMA1_SAD, 0x0000_0100);
+    map.write32(DMA1_DAD, 0x0300_0200);
+    map.write16(DMA1_CNT_L, 1);
+    map.write16(DMA1_CNT_H, ENABLE);
+    assert_eq!(map.read16(0x0300_0200), 0xFACE, "source BIOS → traces");
+
+    // Source inutilisée (01000000h).
+    map.write32(DMA1_SAD, 0x0100_0000);
+    map.write32(DMA1_DAD, 0x0300_0210);
+    map.write16(DMA1_CNT_L, 1);
+    map.write16(DMA1_CNT_H, ENABLE);
+    assert_eq!(
+        map.read16(0x0300_0210),
+        0xFACE,
+        "source inutilisée → traces"
+    );
+
+    // Ré-amorce des traces par un vrai transfert 32 bits, puis lecture
+    // 32 bits des traces sur une source BIOS.
+    map.write32(DMA1_SAD, 0x0200_0000); // EWRAM réel
+    map.write32(DMA1_DAD, 0x0300_0218);
+    map.write16(DMA1_CNT_L, 1);
+    map.write16(DMA1_CNT_H, ENABLE | WORD32);
+    assert_eq!(
+        map.read32(0x0300_0218),
+        0xFEED_FACE,
+        "vrai transfert 32 bits"
+    );
+
+    map.write32(DMA1_SAD, 0x0000_0200); // source BIOS
+    map.write32(DMA1_DAD, 0x0300_0220);
+    map.write16(DMA1_CNT_L, 1);
+    map.write16(DMA1_CNT_H, ENABLE | WORD32);
+    assert_eq!(
+        map.read32(0x0300_0220),
+        0xFEED_FACE,
+        "traces 32 bits = dernier transfert DMA"
+    );
+}
+
+#[test]
+fn dma3_count_zero_faite_65536_unites() {
+    // GBATEK : DMAxCNT_L « 14 bit, 1..4000h » (DMA0-2) mais DMA3CNT_L
+    // « 16 bit, 1..10000h » — zéro = longueur max : 16384 pour DMA0-2,
+    // 65536 pour DMA3.
+    let mut map = MemoryMap::new();
+    map.write32(0x0203_FFFC, 0x1357_2468); // unité 65535 (32 bits)
+    map.write32(0x0200_FFFC, 0xAAAA_5555); // unité 16383
+
+    map.write32(DMA3_SAD, 0x0200_0000);
+    map.write32(DMA3_DAD, 0x0300_0000);
+    map.write16(DMA3_CNT_L, 0); // 0 -> 65536 mots
+    map.write16(DMA3_CNT_H, ENABLE | WORD32);
+
+    assert_eq!(
+        map.read32(0x0300_7FFC),
+        0x1357_2468,
+        "dernière unité = 65535 (65536 mots pour DMA3)"
+    );
 }
