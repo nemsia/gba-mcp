@@ -370,6 +370,27 @@ fn ajustement_du_pointeur_de_pile() {
             imm: 0x10,
         })
     );
+    // ADD sp, #476 (imm7 = 119, ×4 = 476 > 255) : l'encodage imm7 ×4 va
+    // jusqu'à 508 — la valeur ne doit PAS être tronquée dans un u8.
+    // Régression S2-10 : try_from(u8) échouait -> unwrap_or(0) rendait
+    // `add sp, #476` invisible (SP inchangé -> épilette lisait les variables
+    // locales -> bx 0xFFFFBEEF dans suite.gba).
+    assert_eq!(
+        decode_thumb(0xB077),
+        Instruction::Thumb(ThumbKind::AddAdjustSp {
+            subtract: false,
+            imm: 476,
+        }),
+        "ADD sp, #476 (max de l'encodage : 508)"
+    );
+    // Le maximum absolu de l'encodage (imm7 = 127 -> 508).
+    assert_eq!(
+        decode_thumb(0xB07F),
+        Instruction::Thumb(ThumbKind::AddAdjustSp {
+            subtract: false,
+            imm: 508,
+        })
+    );
 }
 
 #[test]

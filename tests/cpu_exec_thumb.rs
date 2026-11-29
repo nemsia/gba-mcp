@@ -283,3 +283,35 @@ fn branch_exchange_retourne_en_mode_arm() {
     assert_eq!(cpu.registers().pc(), ROM_BASE + 8);
     assert!(!cpu.registers().flag(FLAG_T));
 }
+
+#[test]
+fn add_sp_au_dela_de_255_deplace_vraiment_la_pile() {
+    // Régression S2-10 (suite.gba) : `add sp, #476` (imm7 ×4 > 255) était
+    // silencieusement tronqué à 0 -> l'épilogue poppait depuis les variables
+    // locales -> bx 0xFFFFBEEF. Le champ imm doit tenir jusqu'à 508.
+    let mut cpu = une_machine_thumb(&[0xB077]); // add sp, #476
+    cpu.registers_mut().set(13, 0x0300_7B0C);
+
+    cpu.step_instruction();
+
+    assert_eq!(
+        cpu.registers().get(13),
+        Some(0x0300_7B0C + 476),
+        "add sp, #476 doit avancer SP de 476 octets"
+    );
+}
+
+#[test]
+fn sub_sp_au_dela_de_255_recale_vraiment_la_pile() {
+    // Symétrique : SUB sp, #508 (maximum de l'encodage imm7 ×4).
+    let mut cpu = une_machine_thumb(&[0xB0FF]); // sub sp, #508
+    cpu.registers_mut().set(13, 0x0300_7F00);
+
+    cpu.step_instruction();
+
+    assert_eq!(
+        cpu.registers().get(13),
+        Some(0x0300_7F00 - 508),
+        "sub sp, #508 doit reculer SP de 508 octets"
+    );
+}
