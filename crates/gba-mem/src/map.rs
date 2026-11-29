@@ -12,6 +12,31 @@ use serde::{Deserialize, Serialize};
 
 /// Taille du BIOS (16 Ko).
 const BIOS_SIZE: usize = 0x4000;
+
+// ---------------------------------------------------------------------------
+// Touches (GBATEK « GBA Keypad Input ») — masques **actifs à haut** pour
+// l'injection ; le registre `KEYINPUT` lui est actif à bas.
+// ---------------------------------------------------------------------------
+/// Touche **A** (bit 0).
+pub const KEY_A: u16 = 1 << 0;
+/// Touche **B** (bit 1).
+pub const KEY_B: u16 = 1 << 1;
+/// Touche **Select** (bit 2).
+pub const KEY_SELECT: u16 = 1 << 2;
+/// Touche **Start** (bit 3).
+pub const KEY_START: u16 = 1 << 3;
+/// Direction **Droite** (bit 4).
+pub const KEY_RIGHT: u16 = 1 << 4;
+/// Direction **Gauche** (bit 5).
+pub const KEY_LEFT: u16 = 1 << 5;
+/// Direction **Haut** (bit 6).
+pub const KEY_UP: u16 = 1 << 6;
+/// Direction **Bas** (bit 7).
+pub const KEY_DOWN: u16 = 1 << 7;
+/// Gâchette **R** (bit 8).
+pub const KEY_R: u16 = 1 << 8;
+/// Gâchette **L** (bit 9).
+pub const KEY_L: u16 = 1 << 9;
 /// Taille de l'EWRAM (256 Ko).
 const EWRAM_SIZE: usize = 0x4_0000;
 /// Base de la RAM interne (IWRAM).
@@ -20,6 +45,13 @@ pub const IWRAM_BASE: u32 = 0x0300_0000;
 const IWRAM_SIZE: usize = 0x8000;
 /// Fenêtre d'I/O (1 Ko).
 const IO_SIZE: usize = 0x400;
+/// Offset `KEYINPUT` (0x04000130) — **lecture seule** (GBATEK « R »).
+const KEYINPUT_OFFSET: usize = 0x130;
+/// Octet haut de `KEYINPUT` (bits 8..9 ; les bits 10..15 ne sont pas
+/// utilisés et restent à 0).
+const KEYINPUT_HIGH: usize = 0x131;
+/// 10 bits utilisés de `KEYINPUT` — **actifs à 0** (0 = pressée).
+const KEYINPUT_MASK: u16 = 0x03FF;
 /// DISPSTAT (bits 0..7) : drapeaux matériels + bits d'enregistrement.
 const DISPSTAT_OFFSET: usize = 4;
 /// VCOUNT (bit 0..7) : numéro de scanline courant — lecture seule (S2-08).
@@ -107,6 +139,10 @@ pub struct MemoryMap {
     pending: Vec<Event>,
     /// Dernière scanline observée (détection du front VCount, S2-08).
     last_line: u8,
+    /// Touches pressées, **actifs à haut** (bit *i* = touche *i*) — S2-10.
+    /// `KEYINPUT` les restitue inversés sur 10 bits ; initialement 0 donc
+    /// `0x03FF` = aucune touche (GBATEK).
+    keys: u16,
     /// Valeurs de recharge (`TMxCNT_L` en écriture) des 4 Timers.
     timer_reload: [u16; 4],
     /// Accumulateurs fractionnaires des préscaleurs (S2-06).
@@ -174,6 +210,7 @@ impl MemoryMap {
             frame_base: 0,
             pending: Vec::new(),
             last_line: 0,
+            keys: 0,
             timer_reload: [0; 4],
             timer_fraction: [0; 4],
         }
@@ -323,6 +360,30 @@ impl MemoryMap {
     }
 
     /// Ordonnanceur partagé (lecture seule).
+    /// Registre `KEYINPUT` en deux octets (octet bas à l'offset 0x130).
+    fn keyinput_le(&self) -> [u8; 2] {
+        self.keyinput().to_le_bytes()
+    }
+
+    /// Injecte l'état du clavier (ticket S2-10).
+    ///
+    /// `pressed` est un masque **actif à haut** (bit *i* = touche *i*
+    /// pressée, cf. [`KEY_A`]…[`KEY_L`]), contrairement au registre
+    /// matériel `KEYINPUT` qui est actif à bas. Les bits 10..15 ne sont pas
+    /// utilisés (GBATEK) et sont masqués.
+    pub fn set_keys(&mut self, pressed: u16) {
+        self.keys = pressed & KEYINPUT_MASK;
+    }
+
+    /// Registre `KEYINPUT` (0x04000130) : état **actif à bas**, 10 bits.
+    ///
+    /// Sans injection (`set_keys(0)`) vaut `0x03FF` = aucune touche —
+    /// la fenêtre I/O restant à 0 se lirait sinon « toutes touches
+    /// pressées » et les menus de `suite.gba` s'exécuteraient seuls.
+    pub fn keyinput(&self) -> u16 {
+        (!self.keys) & KEYINPUT_MASK
+    }
+
     pub fn scheduler(&self) -> &Scheduler {
         &self.scheduler
     }
@@ -598,6 +659,9 @@ impl Bus for MemoryMap {
             Some((Region::Io, DISPSTAT_OFFSET)) => self.read_dispstat_low(),
             // VCOUNT : scanline courant, lecture seule.
             Some((Region::Io, VCOUNT_OFFSET)) => self.vcount(),
+            // KEYINPUT : état du clavier (GBATEK « R », 10 bits actifs à 0).
+            Some((Region::Io, KEYINPUT_OFFSET)) => self.keyinput_le()[0],
+            Some((Region::Io, KEYINPUT_HIGH)) => self.keyinput_le()[1],
             Some((Region::Rom, offset)) => self.rom.get(offset).copied().unwrap_or(0),
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
@@ -630,6 +694,11 @@ impl Bus for MemoryMap {
         // DMA : SAD/DAD/CNT écrits octet à octet ; CNT_H déclenche le mode
         // immédiat (S2-05).
         if let Some((Region::Io, offset)) = Self::locate(addr) {
+            // KEYINPUT : registre en **lecture seule** (GBATEK « R ») —
+            // une écriture ne doit pas altérer l'état injecté (S2-10).
+            if offset == KEYINPUT_OFFSET || offset == KEYINPUT_HIGH {
+                return;
+            }
             if (DMA_BASE..DMA_BASE + 4 * DMA_STRIDE).contains(&offset) {
                 let within = (offset - DMA_BASE) % DMA_STRIDE;
                 if within == 10 || within == 11 {

@@ -41,4 +41,7 @@
 
 mod map;
 
-pub use map::{IWRAM_BASE, MemoryMap};
+pub use map::{
+    IWRAM_BASE, KEY_A, KEY_B, KEY_DOWN, KEY_L, KEY_LEFT, KEY_R, KEY_RIGHT, KEY_SELECT, KEY_START,
+    KEY_UP, MemoryMap,
+};

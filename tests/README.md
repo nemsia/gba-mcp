@@ -28,6 +28,7 @@
 | `mem_map.rs` | Carte mémoire `gba-mem` (S2-02) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule. |
 | `mem_events.rs` | Branchement du `Scheduler` (S2-03) : HBlank/VBlank/fin de trame au cycle exact. |
 | `mem_dispstat.rs` | `DISPSTAT`/`VCOUNT` réels (S2-08). |
+| `mem_keypad.rs` | Registre `KEYINPUT` (S2-10) : `0x03FF` par défaut, lecture seule, injection `set_keys`. |
 | `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/I-O/ROM. |
 | `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
 | `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
@@ -70,7 +71,8 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 | `mem_dma.rs` | ✅ **9 verts** (S2-05 livré par `feat/mem-dma`) : transferts 16/32, `count 0 = 16384`, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`. |
 | `mem_timers.rs` | ✅ **8 verts** (S2-06 livré par `feat/mem-timers`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`. |
 | `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |
-| `ref_mgba_suite.rs` | ✅ **VERT** (S2-10) — `#[ignore = "roms"]` : exécution stable (20 M instr., 5 IRQ dispatchés) + **verdict instruit** : journal **SRAM/`savprintf`** cumulatif et `activeTestInfo` (IWRAM `0x030000AC`). |
+| `mem_keypad.rs` | ✅ **5 verts** (S2-10 livré par `feat/mem-keyinput`) : `KEYINPUT` matériel (`0x03FF`), lecture seule, injection. |
+| `ref_mgba_suite.rs` | ✅ **VERT** (S2-10) — **harnais pilote** : parcourt les suites par injection `KEY_A`/`KEY_B`/`KEY_DOWN`, verdict lu dans le journal **SRAM/`savprintf`** (cumulatif) et `activeTestInfo` (IWRAM `0x030000AC`). |
 
 ### Instruction du verdict `suite.gba` (S2-10)
 
