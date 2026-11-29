@@ -164,15 +164,51 @@ fn branche_conditionnelle_non_prenante_continue() {
 #[test]
 fn branche_avec_liaison_sur_deux_demi_mots() {
     // F000 F800 : BL. Capstone donne la cible (ROM_BASE + 4) : le préfixe
-    // arme LR, le suffixe branche et pose LR = (retour) | 1.
+    // arme LR, le suffixe branche et pose LR = (instruction suivant la paire)
+    // | 1 — soit ROM_BASE + 4 (GBATEK/ARM ARM : LR = adresse de la 2e paire
+    // + 2 | 1). Régression S2-10 : la valeur ROM_BASE + 6 sautait une
+    // instruction au retour (crt0 de suite.gba : `ldr r0` ignoré -> effacement
+    // de 16,5 Mo d'IWRAM).
     let mut cpu = une_machine_thumb(&[0xF000, 0xF800]);
 
     cpu.step_instruction();
     cpu.step_instruction();
 
     assert_eq!(cpu.registers().pc(), ROM_BASE + 4);
-    assert_eq!(cpu.registers().lr(), (ROM_BASE + 6) | 1);
+    assert_eq!(cpu.registers().lr(), (ROM_BASE + 4) | 1);
     assert!(cpu.registers().flag(FLAG_T), "le mode Thumb est conservé");
+}
+
+#[test]
+fn retour_de_sous_programme_bl_reprend_l_instruction_suivante() {
+    // Régression S2-10 (suite.gba) : BL en 2 demi-mots puis `bx lr` doit
+    // reprendre À L'INSTRUCTION SUIVANT LA PAIRE, pas une en dessous.
+    // Paire en 0x00/0x02 -> retour attendu en 0x04.
+    let mut cpu = une_machine_thumb(&[
+        0xF000, 0xF802, // 0x00/0x02 : BL -> cible 0x08 (suffixe imm11 = 2 -> +4)
+        0x4770, // 0x04 : bx lr (ne doit JAMAIS être atteint ici)
+        0x46C0, // 0x06 : nop (mov r8, r8)
+        0x2042, // 0x08 : movs r0, #0x42  (cible du BL)
+        0x4770, // 0x0A : bx lr -> retour en 0x04
+    ]);
+    cpu.registers_mut().set(14, 0);
+
+    cpu.step_instruction(); // préfixe BL
+    cpu.step_instruction(); // suffixe BL -> 0x08
+    assert_eq!(cpu.registers().pc(), ROM_BASE + 0x08, "cible du BL");
+    assert_eq!(
+        cpu.registers().lr(),
+        (ROM_BASE + 0x04) | 1,
+        "LR = fin de la paire | 1"
+    );
+
+    cpu.step_instruction(); // movs r0, #0x42
+    cpu.step_instruction(); // bx lr
+    assert_eq!(
+        cpu.registers().pc(),
+        ROM_BASE + 0x04,
+        "retour exact à l'instruction suivant la paire"
+    );
 }
 
 #[test]

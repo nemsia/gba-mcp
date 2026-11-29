@@ -1012,10 +1012,14 @@ impl<B: Bus> Cpu<B> {
             }
 
             // Format 18 : suffixe de BL — cible = LR + (imm11 << 1),
-            // LR = (instruction suivante) | 1 (bit Thumb du retour).
+            // LR = (instruction SUIVANT LA PAIRE) | 1 (bit Thumb du retour).
+            // Le suffixe occupe `fetch` : la paire va de `fetch - 2` à `fetch`,
+            // donc le retour est `fetch + 2` — et non `fetch + 4` (régression
+            // S2-10 : +2 sautait une instruction au `bx lr`, crt0 de suite.gba
+            // ignorait `ldr r0 = __bss_start__` et effaçait 16,5 Mo).
             ThumbKind::BranchLinkSuffix { offset } => {
                 let target = add_signed(self.registers.lr(), offset);
-                self.registers.set(14, fetch.wrapping_add(4) | 1);
+                self.registers.set(14, fetch.wrapping_add(2) | 1);
                 self.set_pc(target);
                 CYCLES_PER_INSTRUCTION
             }
