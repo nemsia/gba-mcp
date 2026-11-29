@@ -125,3 +125,16 @@ fn determinisme_meme_sequence_meme_lecture() {
 
     assert_eq!(first_reads, second_reads);
 }
+
+#[test]
+fn load_rom_remplit_la_fenetre_rom_via_le_chemin_par_defaut() {
+    // `Bus::load_rom` (défaut) : remplissage octet par octet à ROM_BASE —
+    // le CPU ne doit plus dépendre des écritures bus pour charger une image
+    // (les écritures ROM applicatives sont ignorées, GBATEK Write « - »).
+    let mut bus = StubBus::new();
+    bus.load_rom(&[0xAA, 0xBB, 0xCC, 0xDD]);
+
+    assert_eq!(bus.read8(0x0800_0000), 0xAA, "octet 0");
+    assert_eq!(bus.read8(0x0800_0001), 0xBB, "octet 1");
+    assert_eq!(bus.read16(0x0800_0002), 0xDDCC, "demi-mot final");
+}

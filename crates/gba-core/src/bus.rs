@@ -67,6 +67,25 @@ pub trait Bus {
         let _ = value;
     }
 
+    /// Remplit le bus avec une **image ROM** (chargement d'image).
+    ///
+    /// Les écritures *applicatives* vers la région GamePak sont ignorées
+    /// (GBATEK « Bus-Width » : ROM = Write `-` ; les cartouches Flash
+    /// réintroduiront leur protocole d'écriture dans un ticket save dédié) :
+    /// le contrat fournit donc un chemin de chargement **dédié**, distinct
+    /// des écritures mémoire.
+    ///
+    /// Implémentation par défaut : remplissage octet par octet via `write8`
+    /// à `0x0800_0000` — le comportement historique, valide pour les bus de
+    /// test qui acceptent encore les écritures ROM. `gba-mem` le surcharge
+    /// par un remplissage direct de sa fenêtre ROM.
+    fn load_rom(&mut self, image: &[u8]) {
+        for (index, byte) in image.iter().enumerate() {
+            let offset = u32::try_from(index).unwrap_or(u32::MAX);
+            self.write8(0x0800_0000u32.wrapping_add(offset), *byte);
+        }
+    }
+
     /// Ligne d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
     ///
     /// Implémentation par défaut : `false` — les bus sans contrôleur
