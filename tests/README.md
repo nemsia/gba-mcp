@@ -59,6 +59,39 @@ sur un bus à mémoire plate. Il manque l'**exécution** : `step_instruction()`
 tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 
 
+## État du Sprint 2
+
+| Test | Statut |
+| :--- | :--- |
+| `mem_map.rs` | ✅ **10 verts** (S2-02 livré par `feat/mem-map`) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule. |
+| `mem_events.rs` | ✅ **verts** (S2-03 livré par `feat/mem-scheduler`) : HBlank/VBlank/fin de trame au cycle exact. |
+| `mem_irq.rs` | ✅ **9 verts** (S2-04 + dispatch BIOS S2-10) : `IE`/`IF`/`IME`, entrée IRQ, **dispatch GBATEK** vers l'handler utilisateur `[03007FFC]`, retour `SUBS PC, LR, #4` à l'instruction interrompue. |
+| `cpu_swi.rs` | ✅ **6 verts** (S2-07) : `Div`/`DivArm`/`Sqrt` HLE. |
+| `mem_dma.rs` | ✅ **9 verts** (S2-05 livré par `feat/mem-dma`) : transferts 16/32, `count 0 = 16384`, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`. |
+| `mem_timers.rs` | ✅ **8 verts** (S2-06 livré par `feat/mem-timers`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`. |
+| `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |
+| `ref_mgba_suite.rs` | ✅ **VERT** (S2-10) — `#[ignore = "roms"]` : exécution stable (20 M instr., 5 IRQ dispatchés) + **verdict instruit** : journal **SRAM/`savprintf`** cumulatif et `activeTestInfo` (IWRAM `0x030000AC`). |
+
+### Instruction du verdict `suite.gba` (S2-10)
+
+La suite est un **menu interactif** : elle ne se « stabilise » jamais (le PC
+circule dans `updateTextGrid`), l'ancien critère « PC identique 64× » était
+donc inatteignable. Le verdict se lit sur deux canaux :
+
+1. **SRAM (`savprintf`) en `0x0E000000`** — journal **cumulatif** : en-tête
+   `Game Boy Advance Test Suite`, puis chaque échec au format
+   `<test>: Got 0x.. vs 0x..: FAIL`. C'est le canal exploitable.
+2. **`activeTestInfo` en IWRAM `0x030000AC`** (symbole de `suite.elf`) —
+   magic `Info` + `testId`/`suiteId` : prouve que le moteur de tests tourne.
+
+Les compteurs `passes`/`totalResults` sont remis à zéro à chaque exécution de
+suite : inutilisables tels quels.
+
+**Note d'exécution :** `KEYINPUT` (0x04000130) n'est pas encore implémenté et
+lit `0` = « toutes touches pressées » → le menu auto-lance les suites. Une fois
+`KEYINPUT` au comportement matériel (`0x03FF` = aucune touche), l'harnais devra
+injecter les touches pour piloter les menus.
+
 ## Harnais de ROMs
 
 Les ROMs de test communautaires se téléchargent dans `roms/` (ignoré par git).
