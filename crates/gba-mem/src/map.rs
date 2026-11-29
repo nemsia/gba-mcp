@@ -113,6 +113,33 @@ pub struct MemoryMap {
     timer_fraction: [u64; 4],
 }
 
+/// Dispatch IRQ du BIOS, **documenté par GBATEK** (« BIOS Interrupt
+/// handling ») — HLE S2-10 : sans BIOS réel dans le dépôt, la région
+/// `bios` embarque les 7 instructions officielles du vecteur `0x18` :
+///
+/// ```text
+/// 00000018  b      128h               ; vecteur -> vrai handler
+/// 00000128  stmfd  r13!,r0-r3,r12,r14 ; contexte sur SP_irq
+/// 0000012C  mov    r0,4000000h
+/// 00000130  add    r14,r15,0h         ; LR = 138h (retour du handler)
+/// 00000134  ldr    r15,[r0,-4h]       ; -> handler utilisateur [03007FFC]
+/// 00000138  ldmfd  r13!,r0-r3,r12,r14 ; restaure le contexte
+/// 0000013C  subs   r15,r14,4h         ; RETOUR : PC = LR-4, CPSR = SPSR
+/// ```
+///
+/// Le CPU exécute donc de vraies instructions (aucun cas particulier dans
+/// `gba-cpu`) ; une image de BIOS réelle, si elle est chargée plus tard,
+/// écrase ce stub — comportement correct.
+const BIOS_IRQ_DISPATCH: &[(usize, u32)] = &[
+    (0x18, 0xEA00_0042),  // b 0x128
+    (0x128, 0xE92D_500F), // stmfd sp!, {r0-r3, r12, lr}
+    (0x12C, 0xE3A0_0301), // mov r0, #0x04000000
+    (0x130, 0xE28F_E000), // add lr, pc, #0  (LR = 0x138)
+    (0x134, 0xE510_F004), // ldr pc, [r0, #-4] -> [0x03007FFC]
+    (0x138, 0xE8BD_500F), // ldmfd sp!, {r0-r3, r12, lr}
+    (0x13C, 0xE25E_F004), // subs pc, lr, #4
+];
+
 impl Default for MemoryMap {
     fn default() -> Self {
         Self::new()
@@ -123,8 +150,16 @@ impl MemoryMap {
     /// Carte vide, toutes les régions à zéro (la ROM grossit à la demande
     /// lors du chargement — aucune allocation dans les lectures).
     pub fn new() -> Self {
+        let mut bios = vec![0; BIOS_SIZE];
+        // HLE S2-10 : dispatch IRQ documenté GBATEK (voir BIOS_IRQ_DISPATCH).
+        for (offset, word) in BIOS_IRQ_DISPATCH {
+            let start = *offset;
+            if let Some(slot) = bios.get_mut(start..start + 4) {
+                slot.copy_from_slice(&word.to_le_bytes());
+            }
+        }
         Self {
-            bios: vec![0; BIOS_SIZE],
+            bios,
             ewram: vec![0; EWRAM_SIZE],
             iwram: vec![0; IWRAM_SIZE],
             io: vec![0; IO_SIZE],

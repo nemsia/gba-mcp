@@ -186,3 +186,103 @@ fn retour_depuis_le_handler_par_subs_pc_lr_4() {
         "le masque revient au contexte sauvé"
     );
 }
+
+#[test]
+fn bios_contient_le_dispatch_irq_documente_par_gbatek() {
+    // GBATEK « BIOS Interrupt handling » : le vecteur 0x18 saute au vrai
+    // handler du BIOS, qui push le contexte, appelle l'handler UTILISATEUR
+    // installé en [03007FFCh], restaure et retourne par SUBS PC, LR, #4.
+    // Sans ce dispatch, toute IRQ part en exécution de zéros (BIOS vide) —
+    // blocage S2-10 de suite.gba.
+    let mut map = MemoryMap::new();
+    assert_eq!(map.read32(0x0000_0018), 0xEA00_0042, "b 0x128");
+    assert_eq!(
+        map.read32(0x0000_0128),
+        0xE92D_500F,
+        "stmfd sp!, {{r0-r3, r12, lr}}"
+    );
+    assert_eq!(map.read32(0x0000_012C), 0xE3A0_0301, "mov r0, #0x04000000");
+    assert_eq!(map.read32(0x0000_0130), 0xE28F_E000, "add lr, pc, #0");
+    assert_eq!(
+        map.read32(0x0000_0134),
+        0xE510_F004,
+        "ldr pc, [r0, #-4] -> [03007FFC]"
+    );
+    assert_eq!(
+        map.read32(0x0000_0138),
+        0xE8BD_500F,
+        "ldmfd sp!, {{r0-r3, r12, lr}}"
+    );
+    assert_eq!(map.read32(0x0000_013C), 0xE25E_F004, "subs pc, lr, #4");
+    // Les adresses hors dispatch restent vierges (ROM BIOS lisible en 0x0/0x10).
+    assert_eq!(map.read32(0x0000_0000), 0, "vecteur Reset intact");
+    assert_eq!(map.read32(0x0000_0010), 0, "vecteur Prefetch Abort intact");
+}
+
+#[test]
+fn lirq_appelle_le_handler_utilisateur_puis_retourne_en_arriere_plan() {
+    // Bout en bout : IRQ -> dispatch BIOS (stub documenté) -> handler
+    // UTILISATEUR en [03007FFC] -> retour -> REPRISE à l'instruction
+    // interrompue. Le handler incrémente r4 (hors liste poussée par le
+    // BIOS : r0-r3/r12/lr sont restaurés) et termine par BX LR.
+    let mut map = MemoryMap::new();
+    map.write32(0x0300_0100, 0xE284_4001); // add r4, r4, #1
+    map.write32(0x0300_0104, 0xE12F_FF1E); // bx lr
+    map.write32(0x0300_7FFC, 0x0300_0100); // vecteur utilisateur (GBATEK)
+    map.write16(DISPSTAT, VBLANK_ENABLE);
+    map.write16(IE, 0x0001); // IE0 : VBlank
+    map.write32(IME, 1);
+
+    // Boucle ARM en ROM : add r1, r1, #1 / b (retour au début).
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    rom[0..4].copy_from_slice(&0xE281_1001u32.to_le_bytes());
+    rom[4..8].copy_from_slice(&0xEAFF_FFFDu32.to_le_bytes());
+
+    let mut cpu = Cpu::new(map);
+    assert_eq!(cpu.load_rom(&rom), Ok(()));
+    cpu.registers_mut().set_flag(FLAG_I, false);
+
+    // 1. Entrée en IRQ : on retient l'instruction qui n'a PAS été exécutée.
+    let mut entree = None;
+    for _ in 0..300_000 {
+        let pc = cpu.registers().pc();
+        cpu.step_instruction();
+        if cpu.registers().mode() == CpuMode::Irq {
+            entree = Some((pc, cpu.registers().get(4).unwrap_or(0)));
+            break;
+        }
+    }
+    let (pc_entree, r4_entree) = entree.expect("aucune entrée IRQ");
+
+    // 2. Le dispatch + le handler tournent en mode IRQ, puis SUBS PC, LR, #4
+    //    restaure le contexte système.
+    for _ in 0..64 {
+        cpu.step_instruction();
+        if cpu.registers().mode() == CpuMode::System {
+            break;
+        }
+    }
+    assert_eq!(
+        cpu.registers().mode(),
+        CpuMode::System,
+        "retour au contexte d'origine"
+    );
+    assert_eq!(
+        cpu.registers().pc(),
+        pc_entree,
+        "REPRISE à l'instruction interrompue (LR = interrompue + 4)"
+    );
+    assert_eq!(
+        cpu.registers().get(4),
+        Some(r4_entree + 1),
+        "le handler UTILISATEUR a bien tourné (r4 incrémenté)"
+    );
+    // Le contexte poussé par le BIOS (r0-r3, r12) doit être restauré à
+    // l'identique : r1 a été incrémenté par la boucle APRÈS le retour,
+    // r0/r2/r3 n'ont jamais bougé — on vérifie r2 (témoin intact).
+    assert_eq!(
+        cpu.registers().get(2),
+        Some(0),
+        "r2 (contexte poussé/restauré par le BIOS) intact"
+    );
+}
