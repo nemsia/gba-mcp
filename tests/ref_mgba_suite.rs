@@ -145,10 +145,12 @@ fn spin(cpu: &mut Cpu<FlatBus>, used: &mut u64, budget: u64, count: u64) {
 /// Journal SRAM lu depuis le début (l'en-tête est écrit à la position 0).
 ///
 /// `savprintf` journalise au format texte séparé par `\n` et plafonne à
-/// 32 Ko (0x8000) ; la fenêtre reste volontairement raisonnable pour ne pas
-/// rendre le sondage à chaque instruction prohibitif.
+/// 32 Ko (0x8000) : on lit la fenêtre complète — les appels sont rares
+/// (amorçage, veille, verdict), le sondage n'est pas fait à chaque
+/// instruction. Une fenêtre plus courte masquait les suites au-delà de la
+/// première (la suite Memory occupait déjà les 4 Ko initiales).
 fn journal(bus: &mut FlatBus) -> String {
-    (0..4096)
+    (0..0x8000)
         .map(|i| bus.read8(SRAM_LOG.wrapping_add(u32::try_from(i).unwrap_or(0))))
         .map(|byte| if byte == 0 { '\0' } else { char::from(byte) })
         .collect::<String>()
@@ -349,7 +351,10 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
 
     // ---- 4. Verdict : le journal a grandi sous injection.
     let final_log = journal(cpu.bus_mut());
-    eprintln!("=== verdict SRAM (journal savprintf) ===\n{final_log}");
+    eprintln!(
+        "=== verdict SRAM (journal savprintf) ===\n{}",
+        final_log.trim_end()
+    );
     assert!(
         final_log.contains("Memory test:"),
         "le journal ne contient aucune ligne de suite après le parcours — \
@@ -372,5 +377,164 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
             || (0x0300_0000..0x0300_8000).contains(&cpu.registers().pc()),
         "PC final hors de toute zone exécutable : 0x{:08X}",
         cpu.registers().pc()
+    );
+}
+
+/// Adresse IWRAM `passes` de la suite `ioRead` (index 1) ; `totalResults`
+/// suit à +4 — symboles locaux de `suite.elf` (ROM épinglée ADR-003, relevé
+/// `readelf -sW` : la sonde S2-10 y a mesuré 10/130 avant la revue open
+/// bus, ce qui valide l'adresse).
+const IO_READ_PASSES: u32 = 0x0300_2E94;
+/// Nombre de tests de la table `ioReadTests` (`nTests`, suite.elf).
+const IO_READ_N: u32 = 130;
+
+/// Lit un mot 32 bits little-endian (4 lectures octet — IWRAM incluse).
+fn read32_le(bus: &mut FlatBus, addr: u32) -> u32 {
+    (0..4u32).fold(0_u32, |value, shift| {
+        value | (u32::from(read8(bus, addr.wrapping_add(shift))) << (shift * 8))
+    })
+}
+
+/// Verdict **`ioRead` : 130/130** — garde-fou de la revue *open bus*
+/// (S2-10 : 10/130 avant, 79 attentes `0xDEAD` + 51 masques + 14 zéros).
+///
+/// Le journal `savprintf` est cumulatif et plafonné à 32 Ko : la suite
+/// Memory le remplit presque seule et rend les suites suivantes invisibles
+/// au bilan — on lit donc les **compteurs de la suite**
+/// (`passes`/`totalResults`), seul garde-fou précis par suite.
+///
+/// Exécution : `GBA_REF_ROMS=1 cargo test --release --test ref_mgba_suite
+/// io_read`. Sans la variable, retour immédiat — le test n'a pas
+/// d'`#[ignore]` (les garde-fous CI interdisent d'en ajouter dans `tests/`)
+/// et ne coûte rien au `gate`.
+#[test]
+fn io_read_cent_trente_sur_cent_trente() {
+    let enabled = std::env::var("GBA_REF_ROMS")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    if !enabled {
+        eprintln!("ignoré : posez GBA_REF_ROMS=1 (ADR-003) pour exécuter suite.gba");
+        return;
+    }
+
+    let path = Path::new("roms/suite.gba");
+    assert!(
+        path.exists(),
+        "roms/suite.gba absente — construire avec : ./scripts/fetch-roms.sh --suite"
+    );
+    let rom = std::fs::read(path).unwrap_or_default();
+    let mut cpu = Cpu::new(FlatBus::new());
+    assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
+
+    let budget = max_steps();
+    let mut used = 0_u64;
+
+    // Amorçage + veille : main() tourne, KEYINPUT sain (aucun lancement).
+    spin(&mut cpu, &mut used, budget, BOOT_MAX);
+    let boot = journal(cpu.bus_mut());
+    assert!(
+        boot.contains("Game Boy Advance Test Suite"),
+        "en-tête absent du journal SRAM après amorçage"
+    );
+    spin(&mut cpu, &mut used, budget, IDLE_STEPS);
+    assert_eq!(
+        read8(cpu.bus_mut(), ACTIVE_TEST_INFO),
+        b'I',
+        "magic activeTestInfo absent : le CRT0 n'a pas copié les données"
+    );
+
+    // Curseur : suite 0 → KEY_DOWN → suite 1 (ioRead).
+    cpu.bus_mut().set_keys(KEY_DOWN);
+    spin(&mut cpu, &mut used, budget, DOWN_PULSE);
+    cpu.bus_mut().set_keys(0);
+    spin(&mut cpu, &mut used, budget, SETTLE);
+
+    // A → run() → B jusqu'au retour menu (mêmes phases que `walk_suites`,
+    // sans avancement de sélection).
+    let outcome = (|| -> Result<(), WaitErr> {
+        cpu.bus_mut().set_keys(KEY_A);
+        let entered = wait_for(
+            &mut cpu,
+            &mut used,
+            budget,
+            ENTER_MAX,
+            "KEY_A -> suite ioRead",
+            |bus| {
+                let id = read8(bus, SUITE_ID);
+                (id != IDLE).then_some(id)
+            },
+        )?;
+        assert_eq!(entered, 1, "la sélection doit viser la suite ioRead (1)");
+        cpu.bus_mut().set_keys(0);
+
+        wait_for(
+            &mut cpu,
+            &mut used,
+            budget,
+            RUN_START_MAX,
+            "run() -> testId actif",
+            |bus| {
+                let id = read8(bus, TEST_ID);
+                (id != IDLE).then_some(id)
+            },
+        )?;
+        trace(&mut cpu, &used, "run() ioRead démarré", entered);
+
+        loop {
+            if used >= budget {
+                return Err(WaitErr::Budget);
+            }
+            spin(&mut cpu, &mut used, budget, SETTLE);
+            cpu.bus_mut().set_keys(KEY_B);
+            let outcome = wait_for(
+                &mut cpu,
+                &mut used,
+                budget,
+                SETTLE * 4,
+                "KEY_B -> retour menu",
+                |bus| {
+                    let id = read8(bus, SUITE_ID);
+                    (id == IDLE).then_some(id)
+                },
+            );
+            match outcome {
+                Ok(_) => break,
+                Err(WaitErr::Budget) => return Err(WaitErr::Budget),
+                Err(WaitErr::Timeout(_)) => {} // run() en cours : on réessaie
+            }
+        }
+        cpu.bus_mut().set_keys(0);
+        Ok(())
+    })();
+
+    let stalled: Option<&'static str> = match &outcome {
+        Ok(()) => None,
+        Err(WaitErr::Budget) => {
+            eprintln!("budget épuisé pendant le pilotage de ioRead");
+            Some("budget")
+        }
+        Err(WaitErr::Timeout(phase)) => Some(phase),
+    };
+    assert!(
+        stalled.is_none(),
+        "phase « {} » jamais atteinte (used={used})",
+        stalled.unwrap_or("inconnue")
+    );
+    trace(&mut cpu, &used, "retour menu (B accepté)", 0);
+
+    // ---- Verdict : compteurs de la suite (le journal est saturé par la
+    // suite Memory, voir la note de `journal`).
+    let passes = read32_le(cpu.bus_mut(), IO_READ_PASSES);
+    let total = read32_le(cpu.bus_mut(), IO_READ_PASSES + 4);
+    eprintln!("ioRead : {passes}/{total} test(s) réussis");
+    assert_eq!(
+        total, IO_READ_N,
+        "totalResults={total} ≠ {IO_READ_N} : la suite ioRead n'a pas tourné \
+         (ou suite.gba non épinglée par roms/checksums.txt ?)"
+    );
+    assert_eq!(
+        passes, IO_READ_N,
+        "ioRead : {passes}/{total} — échec(s) relevés : la revue open bus \
+         (ADR-004 §2) a régressé"
     );
 }
