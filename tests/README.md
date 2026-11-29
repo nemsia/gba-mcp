@@ -67,7 +67,7 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 | `mem_map.rs` | ✅ **10 verts** (S2-02 livré par `feat/mem-map`) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule. |
 | `mem_events.rs` | ✅ **verts** (S2-03 livré par `feat/mem-scheduler`) : HBlank/VBlank/fin de trame au cycle exact. |
 | `mem_irq.rs` | ✅ **9 verts** (S2-04 + dispatch BIOS S2-10) : `IE`/`IF`/`IME`, entrée IRQ, **dispatch GBATEK** vers l'handler utilisateur `[03007FFC]`, retour `SUBS PC, LR, #4` à l'instruction interrompue. |
-| `cpu_swi.rs` | ✅ **6 verts** (S2-07) : `Div`/`DivArm`/`Sqrt` HLE. |
+| `cpu_swi.rs` | ✅ **12 verts** (S2-07 + S2-10) : `Div`/`DivArm`/`Sqrt` HLE + **`CpuSet`/`CpuFastSet`** (copie/remplissage 16/32 bits, alignements ARM7 `LDRH [pair] ROR 8`, arrondi `CpuFastSet` ×8, rejet silencieux de la source BIOS). |
 | `mem_dma.rs` | ✅ **9 verts** (S2-05 livré par `feat/mem-dma`) : transferts 16/32, `count 0 = 16384`, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`. |
 | `mem_timers.rs` | ✅ **8 verts** (S2-06 livré par `feat/mem-timers`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`. |
 | `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |

@@ -1249,9 +1249,10 @@ impl<B: Bus> Cpu<B> {
         CYCLES_PER_INSTRUCTION
     }
 
-    /// HLE BIOS minimal (ticket S2-07) : `Div` (0x06), `DivArm` (0x07),
-    /// `Sqrt` (0x08). Les autres appels restent des **no-op explicites**
-    /// (CpuSet, Halt, IntrWait : IRQ/PPU requis — tickets ultérieurs).
+    /// HLE BIOS minimal (tickets S2-07/S2-10) : `Div` (0x06), `DivArm`
+    /// (0x07), `Sqrt` (0x08), `CpuSet` (0x0B), `CpuFastSet` (0x0C).
+    /// Les autres appels restent des **no-op explicites** (`Halt`,
+    /// `IntrWait` : IRQ/PPU requis — tickets ultérieurs).
     fn exec_swi(&mut self, comment: u32) -> u64 {
         // Deux conventions de numéro : bits 16:23 (GBATEK, `swi 0x060000`)
         // et commentaire direct (< 0x100, certains assembleurs).
@@ -1285,9 +1286,101 @@ impl<B: Bus> Cpu<B> {
                 let value = isqrt(self.registers.get(0).unwrap_or(0));
                 let _ = self.registers.set(0, value);
             }
+            // CpuSet (0x0B) : copie/remplissage 16 ou 32 bits — bit 24 =
+            // remplissage, bit 26 = taille (GBATEK « BIOS Memory Copy »).
+            0x0B => {
+                let src = self.registers.get(0).unwrap_or(0);
+                let dst = self.registers.get(1).unwrap_or(0);
+                let params = self.registers.get(2).unwrap_or(0);
+                let count = params & 0x001F_FFFF;
+                let fill = params & 0x0100_0000 != 0;
+                let wide = params & 0x0400_0000 != 0;
+                self.bus_copy(src, dst, count, fill, wide);
+            }
+            // CpuFastSet (0x0C) : 32 bits uniquement — le GBA arrondit la
+            // longueur AU-DESSUS au multiple de 8 mots (GBATEK).
+            0x0C => {
+                let src = self.registers.get(0).unwrap_or(0);
+                let dst = self.registers.get(1).unwrap_or(0);
+                let params = self.registers.get(2).unwrap_or(0);
+                let count = (params & 0x001F_FFFF).wrapping_add(7) & !7;
+                let fill = params & 0x0100_0000 != 0;
+                self.bus_copy(src, dst, count, fill, true);
+            }
             _ => {}
         }
         CYCLES_PER_INSTRUCTION
+    }
+
+    /// Exécute le HLE `CpuSet`/`CpuFastSet` (ticket S2-10) : `count` unités
+    /// de 4 octets (`wide`) ou de 2 octets, `fill` répète la première unité
+    /// source (bit 24). Les registres `r0..r2` sont inchangés (GBATEK : « no
+    /// return value »).
+    ///
+    /// Sémantique matérielle (GBATEK « BIOS Memory Copy » + « ARM CPU Memory
+    /// Alignments ») :
+    /// - **32 bits** : `LDMIA/STMIA` — adresses **alignées vers le bas** ;
+    /// - **16 bits** : `LDRH/STRH` — lecture impaire = `LDRH [pair] ROR 8`
+    ///   (octet de l'adresse impaire en poids faible), écriture impaire =
+    ///   alignement forcé vers le bas ;
+    /// - **source atteignant le BIOS** : rejet silencieux.
+    ///
+    /// Le coût en cycles n'est pas modélisé (waitstates : S2-12).
+    fn bus_copy(&mut self, src: u32, dst: u32, count: u32, fill: bool, wide: bool) {
+        const BIOS_END: u32 = 0x0000_4000;
+        let unit = if wide { 4_u32 } else { 2_u32 };
+        let end = src.wrapping_add(count.wrapping_mul(unit));
+        // GBATEK : « these two functions will silently reject to do anything
+        // if the source start or end addresses are reaching into the BIOS
+        // area » — le débordement (fin < début) recule jusqu'à l'adresse 0.
+        if src < BIOS_END || (end < src && end > 0) {
+            return;
+        }
+
+        if wide {
+            // 32 bits : LDMIA/STMIA — alignement forcé vers le bas.
+            let from = src & !3;
+            let to = dst & !3;
+            let first = if fill { self.bus.read32(from) } else { 0 };
+            for index in 0..count {
+                let value = if fill {
+                    first
+                } else {
+                    self.bus.read32(from.wrapping_add(index.wrapping_mul(4)))
+                };
+                self.bus
+                    .write32(to.wrapping_add(index.wrapping_mul(4)), value);
+            }
+        } else {
+            // 16 bits : LDRH/STRH — la source garde son alignement (la
+            // rotation ARM7 s'applique à la lecture), la destination est
+            // alignée à chaque STRH.
+            let first = if fill { self.read_copy_half(src) } else { 0 };
+            let mut from = src;
+            let mut to = dst;
+            for _ in 0..count {
+                let value = if fill {
+                    first
+                } else {
+                    self.read_copy_half(from)
+                };
+                self.bus.write16(to & !1, value);
+                from = from.wrapping_add(2);
+                to = to.wrapping_add(2);
+            }
+        }
+    }
+
+    /// Lecture `LDRH` du HLE `CpuSet` : adresse paire = `read16` ; adresse
+    /// impaire = `LDRH [pair] ROR 8` masqué (ARM7, GBATEK) — soit l'octet de
+    /// l'adresse impaire étendu, équivalent little-endian à `read8` (d'où
+    /// `suite.gba` attend `0x00DE00BE` pour la source `0xDEADBEEF+1`).
+    fn read_copy_half(&mut self, addr: u32) -> u16 {
+        if addr & 1 == 0 {
+            self.bus.read16(addr)
+        } else {
+            u16::from(self.bus.read8(addr))
+        }
     }
 
     /// Quantité de décalage d'un `Shift::*ByRegister` : valeur du registre Rs
