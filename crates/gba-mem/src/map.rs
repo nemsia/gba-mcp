@@ -99,6 +99,8 @@ const DMA_ENABLE_HIGH: u8 = 0x80;
 /// « any memory » = 28 bits (DMA1-3 SAD, DMA3 DAD — « max 0FFFFFFFh »).
 const DMA_ADDR_INTERNAL: u32 = 0x07FF_FFFF;
 const DMA_ADDR_ANY: u32 = 0x0FFF_FFFF;
+/// Début de la VRAM OBJ (`0x0601_0000`) : écritures octet ignorées.
+const OBJ_VRAM_START: usize = 0x10_000;
 /// Palette (1 Ko).
 const PALETTE_SIZE: usize = 0x400;
 /// VRAM : 96 Ko utiles.
@@ -752,6 +754,33 @@ impl MemoryMap {
             u8::try_from(self.open_bus >> 8).unwrap_or(0)
         }
     }
+
+    /// Écrit un **demi-mot brut** dans une région 16 bits (palette/VRAM/
+    /// OAM) — ces régions écrivent en 16/32 bits ; la sémantique propre
+    /// aux écritures octet vit dans `write8` (GBATEK « Bus-Width »).
+    fn write_half_raw(&mut self, region: Region, offset: usize, value: u16) {
+        let bytes = value.to_le_bytes();
+        let slice = self.slice_of(region);
+        for (index, byte) in bytes.iter().enumerate() {
+            if let Some(slot) = slice.get_mut(offset + index) {
+                *slot = *byte;
+            }
+        }
+    }
+
+    /// Écrit un octet **dupliqué** sur les deux lanes du demi-mot (palette
+    /// et VRAM BG : bus 16 bits, l'octet est écrit deux fois — GBATEK,
+    /// suite.gba « VRAM store » attend `0xD8D8` après `strb 0xD8`).
+    fn write_byte_duplicated(&mut self, region: Region, offset: usize, value: u8) {
+        let base = offset & !1;
+        let slice = self.slice_of(region);
+        if let Some(slot) = slice.get_mut(base) {
+            *slot = value;
+        }
+        if let Some(slot) = slice.get_mut(base + 1) {
+            *slot = value;
+        }
+    }
 }
 
 /// Masque d'adresse (miroirs matériels), conversion sans panic.
@@ -759,12 +788,15 @@ fn masked(addr: u32, mask: u32) -> usize {
     usize::try_from(addr & mask).unwrap_or(0)
 }
 
-/// Offset dans la fenêtre VRAM (fenêtre matérielle de 128 Ko) : les 32 Ko
-/// supérieures (0x0601_8000+) miroitent les 32 Ko initiales — règle à
-/// confirmer sur les démos TONC (Sprint 3).
+/// Offset dans la fenêtre VRAM (fenêtre matérielle de 128 Ko) : au-delà
+/// de `18000h`, l'offset est **masqué par `17FFFh`** — les 32 Ko
+/// supérieures de la fenêtre miroïtent **l'OBJ VRAM** (`06018000h` →
+/// `06010000h`, `0601FFE0h` → `06017FE0h`). Règle verrouillée par
+/// `suite.gba` (« VRAM OBJ mirror ») et mGBA ; le retranchement ancien
+/// (`- 18000h`) donnait `06007FE0h` (faux).
 fn vram_offset(raw: usize) -> usize {
     if raw >= VRAM_SIZE {
-        raw - VRAM_SIZE
+        raw & 0x1_7FFF
     } else {
         raw
     }
@@ -964,6 +996,22 @@ impl Bus for MemoryMap {
             // les cartouches Flash réintroduiront leur protocole d'écriture
             // dans un ticket save dédié.
             Some((Region::Bios | Region::Rom, _)) => {}
+            // GBATEK « Bus-Width » : palette et VRAM BG dupliquent l'octet
+            // sur le demi-mot ; OBJ VRAM et OAM ignorent l'octet (écritures
+            // 16/32 bits uniquement) — attentes suite.gba « VRAM store »
+            // (0xD8D8) et « VRAM OBJ store »/« OAM store » (valeur ancienne).
+            Some((Region::Palette, offset)) => {
+                self.write_byte_duplicated(Region::Palette, offset, value);
+            }
+            Some((Region::Vram, offset)) => {
+                if offset < OBJ_VRAM_START {
+                    self.write_byte_duplicated(Region::Vram, offset, value);
+                }
+                // OBJ VRAM : l'octet est ignoré.
+            }
+            Some((Region::Oam, _)) => {
+                // OAM : l'octet est ignoré.
+            }
             Some((region, offset)) => {
                 if let Some(slot) = self.slice_of(region).get_mut(offset) {
                     *slot = value;
@@ -991,6 +1039,14 @@ impl Bus for MemoryMap {
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
             // Bus 8 bits : seul l'octet de poids faible est écrit (GBATEK).
             self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
+        // Bus 16 bits (palette/VRAM/OAM) : demi-mot brut — la sémantique
+        // propre aux écritures OCTET vit dans `write8` (GBATEK « Bus-Width »).
+        if let Some((region @ (Region::Palette | Region::Vram | Region::Oam), offset)) =
+            Self::locate(addr)
+        {
+            self.write_half_raw(region, offset, value);
             return;
         }
         self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));

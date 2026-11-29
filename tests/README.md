@@ -64,7 +64,7 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 
 | Test | Statut |
 | :--- | :--- |
-| `mem_map.rs` | ✅ **10 verts** (S2-02 livré par `feat/mem-map`) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule. |
+| `mem_map.rs` | ✅ **13 verts** (S2-02 + correctifs S2-10 `fix/mem-byte-writes`) : régions, miroirs, bus 8 bits SRAM, BIOS lecture seule, **écritures octet** (palette/VRAM BG dupliquées, OBJ VRAM/OAM ignorées — GBATEK Write 16/32), **miroir VRAM** par masque `17FFFh` (32 Ko haute → OBJ VRAM, verrouillé par suite.gba). |
 | `mem_events.rs` | ✅ **verts** (S2-03 livré par `feat/mem-scheduler`) : HBlank/VBlank/fin de trame au cycle exact. |
 | `mem_irq.rs` | ✅ **9 verts** (S2-04 + dispatch BIOS S2-10) : `IE`/`IF`/`IME`, entrée IRQ, **dispatch GBATEK** vers l'handler utilisateur `[03007FFC]`, retour `SUBS PC, LR, #4` à l'instruction interrompue. |
 | `cpu_swi.rs` | ✅ **12 verts** (S2-07 + S2-10) : `Div`/`DivArm`/`Sqrt` HLE + **`CpuSet`/`CpuFastSet`** (copie/remplissage 16/32 bits, alignements ARM7 `LDRH [pair] ROR 8`, arrondi `CpuFastSet` ×8, rejet silencieux de la source BIOS). |

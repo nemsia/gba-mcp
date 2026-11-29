@@ -81,19 +81,22 @@ fn bios_en_rom_les_ecritures_sont_ignorees() {
 fn vram_96k_avec_miroir_des_32k_superieures() {
     let mut map = une_carte();
     map.write32(0x0600_0000, 0x1111_2222);
-    // 0x0601_8000 miroite 0x0600_0000 : MÊME cellule (règle S2-02,
-    // confirmée sur les démos TONC au Sprint 3).
+    // 32 Ko supérieures de la fenêtre (0x0601_8000+) : miroir de
+    // l'OBJ VRAM via masque 17FFFh (0x0601_8000 → 0x0601_0000) — règle
+    // verrouillée par suite.gba « VRAM OBJ mirror » + mGBA.
+    map.write32(0x0601_0000, 0x3333_4444);
     assert_eq!(
         map.read32(0x0601_8000),
-        0x1111_2222,
-        "lecture via le miroir"
+        0x3333_4444,
+        "0x0601_8000 miroite 0x0601_0000 (OBJ VRAM)"
     );
     map.write32(0x0601_8000, 0x3333_4444);
     assert_eq!(
-        map.read32(0x0600_0000),
+        map.read32(0x0601_0000),
         0x3333_4444,
-        "écriture via le miroir"
+        "écriture via le miroir (OBJ VRAM)"
     );
+    assert_eq!(map.read32(0x0600_0000), 0x1111_2222, "cellule BG intacte");
     // Dernière adresse utile : hors miroir, cellule indépendante.
     map.write32(0x0601_7FFC, 0x5555_6666);
     assert_eq!(map.read32(0x0601_7FFC), 0x5555_6666, "0x0601_7FFC utile");
@@ -147,4 +150,54 @@ fn adresses_non_mappees_lisent_zero_et_ignorent_les_ecritures() {
         map.write32(addr, 0xFFFF_FFFF);
         assert_eq!(map.read32(addr), 0, "0x{addr:08X} non mappée");
     }
+}
+
+#[test]
+fn ecriture_octet_palette_et_vram_bg_duplique_le_demimot() {
+    // GBATEK : palette et VRAM n'acceptent que les écritures 16/32 bits —
+    // un octet est DUPliquÉ sur les deux lanes du demi-mot (suite.gba :
+    // « VRAM store » attend 0xD8D8 après strb de 0xD8).
+    let mut map = une_carte();
+    map.write16(0x0500_0000, 0x1234);
+    map.write8(0x0500_0000, 0xAB);
+    assert_eq!(map.read16(0x0500_0000), 0xABAB, "palette : octet dupliqué");
+
+    map.write16(0x0600_0000, 0x1234);
+    map.write8(0x0600_0000, 0xAB);
+    assert_eq!(map.read16(0x0600_0000), 0xABAB, "VRAM BG : octet dupliqué");
+}
+
+#[test]
+fn ecriture_octet_obj_vram_et_oam_est_ignoree() {
+    // GBATEK : OBJ VRAM (06010000h+) et OAM n'acceptent que 16/32 bits —
+    // l'octet est IGNORÉ (suite.gba : « VRAM OBJ store »/« OAM store »
+    // attendent l'ancienne valeur 0x66 après strb de 0xD8).
+    let mut map = une_carte();
+    map.write16(0x0601_0000, 0x1234);
+    map.write8(0x0601_0000, 0xAB);
+    assert_eq!(map.read16(0x0601_0000), 0x1234, "OBJ VRAM : octet ignoré");
+
+    map.write16(0x0700_0000, 0x1234);
+    map.write8(0x0700_0000, 0xAB);
+    assert_eq!(map.read16(0x0700_0000), 0x1234, "OAM : octet ignoré");
+}
+
+#[test]
+fn vram_miroir_par_masque_17fff() {
+    // Miroir VRAM (mGBA/suite.gba) : au-delà de 18000h, l'offset est MASQUÉ
+    // par 17FFFh (0601FFE0h → 06017FE0h OBJ) — et non retranché de 18000h
+    // (qui donnerait 06007FE0h). Les deux cas de la suite :
+    let mut map = une_carte();
+    map.write16(0x0601_7FE0, 0x5A5A);
+    assert_eq!(
+        map.read16(0x0601_FFE0),
+        0x5A5A,
+        "0601FFE0h → miroir de 06017FE0h (OBJ)"
+    );
+    map.write16(0x0601_0010, 0x3C3C);
+    assert_eq!(
+        map.read16(0x0601_8010),
+        0x3C3C,
+        "06018010h → miroir de 06010010h (OBJ VRAM)"
+    );
 }
