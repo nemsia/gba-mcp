@@ -40,7 +40,9 @@ impl<B: Bus> Cpu<B> {
 
         // Entrée IRQ (ticket S2-04) : ligne du bus + masque CPSR.I.
         // L'entrée CONSOMME l'instruction : le handler (vecteur 0x18)
-        // s'exécute à l'appel suivant, LR = prochaine instruction + 4.
+        // s'exécute à l'appel suivant, LR = adresse de l'instruction NON
+        // exécutée (`fetch`) + 4 — `SUBS PC, LR, #4` la ré-exécute au retour
+        // (ARM7TDMI TRM DDI 0029, Table 2-3).
         if !self.registers.flag(FLAG_I) && self.bus.irq_pending() {
             self.enter_irq(fetch);
             self.bus.tick(CYCLES_PER_INSTRUCTION);
@@ -616,15 +618,22 @@ impl<B: Bus> Cpu<B> {
     // --------------------------------------------------------------------
 
     /// Bascule en mode IRQ (ticket S2-04) : `SPSR <- CPSR`, masque I posé,
-    /// drapeau T effacé (le handler est ARM), `LR = fetch + 8` (retour par
-    /// `SUBS PC, LR, #4`) et `PC = 0x18` (vecteur IRQ).
+    /// drapeau T effacé (le handler est ARM), `LR = fetch + 4` et
+    /// `PC = 0x18` (vecteur IRQ).
+    ///
+    /// `fetch` est l'adresse de l'instruction **non exécutée** (l'entrée a
+    /// consommé le pas avant de l'exécuter) : ARM7TDMI TRM DDI 0029,
+    /// Table 2-3 — IRQ r14 = PC+4 *« où PC est l'adresse de l'instruction
+    /// qui n'a pas été exécutée »*. Le retour `SUBS PC, LR, #4` doit donc
+    /// ré-exécuter cette instruction : `LR = fetch + 4` (et non `+ 8`, qui
+    /// la sautait à chaque interruption — régression S2-10).
     fn enter_irq(&mut self, fetch: u32) {
         let previous = self.registers.cpsr();
         self.registers.switch_mode(CpuMode::Irq);
         let _ = self.registers.set_spsr(previous);
         self.registers.set_flag(FLAG_I, true);
         self.registers.set_flag(FLAG_T, false);
-        let _ = self.registers.set(14, fetch.wrapping_add(8));
+        let _ = self.registers.set(14, fetch.wrapping_add(4));
         self.set_pc(0x18);
     }
 
