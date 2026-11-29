@@ -103,15 +103,15 @@ fn vram_96k_avec_miroir_des_32k_superieures() {
 #[test]
 fn rom_miroit_sur_les_fenetres_gamepak() {
     let mut map = une_carte();
-    // Chargement octet par octet (comme Cpu::load_rom).
-    for (index, byte) in [0x42u8, 0x00, 0xA0, 0xE3].iter().enumerate() {
-        let offset = u32::try_from(index).unwrap_or(0);
-        map.write8(0x0800_0000 + offset, *byte);
-    }
+    // Chargement par le chemin dédié du contrat (les écritures applicatives
+    // vers GamePak sont ignorées — GBATEK Write « - », S2-10).
+    map.load_rom(&[0x42, 0x00, 0xA0, 0xE3]);
     assert_eq!(map.read32(0x0800_0000), 0xE3A0_0042);
     assert_eq!(map.read32(0x0A00_0000), 0xE3A0_0042, "fenêtre 0x0A");
     assert_eq!(map.read32(0x0C00_0000), 0xE3A0_0042, "fenêtre 0x0C");
-    assert_eq!(map.read8(0x0800_0004), 0, "ROM au-delà de l'image = 0");
+    // Au-delà de l'image : bus cartouche — `(adresse >> 1)` par lane
+    // (suite.gba « ROM out-of-bounds load »), et non 0.
+    assert_eq!(map.read8(0x0800_0004), 0x02, "ROM hors bornes = formule");
 }
 
 #[test]

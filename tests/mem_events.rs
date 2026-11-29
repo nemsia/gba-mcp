@@ -102,7 +102,10 @@ fn les_evenements_ne_sortent_qu_une_fois() {
 fn l_executeur_pilote_le_temps_du_bus() {
     // Cpu::step_instruction appelle Bus::tick : une trame complète avance
     // l'horloge du bus de 280 896 cycles et émet la fin de trame.
-    let rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    // Boucle explicite : depuis S2-10 une ROM qui déborde de son image lit
+    // le bus cartouche (formule hors bornes) — plus de nop-slide de zéros.
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
+    rom[0..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes()); // b .
     let mut cpu = Cpu::new(MemoryMap::new());
     assert_eq!(cpu.load_rom(&rom), Ok(()));
 

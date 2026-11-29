@@ -129,12 +129,10 @@ where
             return Err(RomError::TooSmall { len: rom.len() });
         }
 
-        // Écriture par octets : simple et suffisante pour les images de test.
-        // À optimiser en écritures 16/32 bits dès `gba-mem` (Sprint 2).
-        for (index, byte) in rom.iter().enumerate() {
-            let offset = u32::try_from(index).unwrap_or(u32::MAX);
-            self.bus.write8(ROM_BASE.wrapping_add(offset), *byte);
-        }
+        // Chargement par le chemin dédié du contrat : les écritures bus
+        // vers la ROM sont ignorées (GBATEK Write « - »), le remplissage
+        // est donc porté par `Bus::load_rom` (S2-10).
+        self.bus.load_rom(rom);
 
         // Amorçage : le BIOS bascule en mode System, IRQ/FIQ masqués, pile
         // utilisateur initialisée, puis saute en `0x0800_0000`.
