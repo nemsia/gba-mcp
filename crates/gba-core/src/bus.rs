@@ -86,6 +86,49 @@ pub trait Bus {
         }
     }
 
+    /// Remplit la région **BIOS** (16 Ko) avec une image système.
+    ///
+    /// Protection BIOS (GBATEK « BIOS Readonly Memory ») : sans image, la
+    /// région `bios` de `gba-mem` contient uniquement le stub de dispatch
+    /// IRQ documenté ; avec image, les lectures de **données** restituent
+    /// le *dernier opcode fetché* ([`Bus::note_swi`],
+    /// [`Bus::set_bios_exec`]) pendant que l'exécution lit l'image brute.
+    ///
+    /// Implémentation par défaut : no-op — les bus sans région BIOS
+    /// (`FlatBus`, bus de test) sont inchangés.
+    fn load_bios(&mut self, image: &[u8]) {
+        let _ = image;
+    }
+
+    /// Région d'exécution du CPU (GBATEK « BIOS Readonly Memory », mGBA
+    /// `GBASetActiveRegion`) : `in_bios` vrai tant que le PC exécute dans
+    /// `00000000h-00003FFFh`, `prefetch` = mot pré-fetché à `PC+8` de
+    /// l'instruction précédente.
+    ///
+    /// À la **sortie** de la région BIOS, `prefetch` devient le *dernier
+    /// opcode fetché* : c'est lui que les lectures de données vers le BIOS
+    /// restituent ensuite (protection BIOS). Pendant l'exécution, le bus
+    /// sert l'image brute (fetch et accès relatifs du dispatch IRQ).
+    ///
+    /// Implémentation par défaut : no-op — les bus sans notion de région
+    /// d'exécution sont inchangés.
+    fn set_bios_exec(&mut self, in_bios: bool, prefetch: u32) {
+        let _ = (in_bios, prefetch);
+    }
+
+    /// Fin d'un `SWI` pris en charge en HLE (GBATEK « BIOS Interrupt
+    /// Functions ») : le BIOS matériel serait entré par le vecteur `08h`,
+    /// exécuté le handler puis serait revenu par `movs pc, lr` (`188h`) —
+    /// le pipeline pré-fetche alors `[18Ch, 190h]`, si bien que le *dernier
+    /// opcode fetché* devient le mot à `190h` (`mov r2, #4` = `E3A02004`) —
+    /// valeur identique sur l'image officielle et sur le HLE-BIOS de mGBA,
+    /// tous deux identiques à cet endroit — suite `mgba-emu/suite`, section
+    /// « BIOS load »).
+    ///
+    /// Implémentation par défaut : no-op — les bus sans région BIOS sont
+    /// inchangés.
+    fn note_swi(&mut self) {}
+
     /// Ligne d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
     ///
     /// Implémentation par défaut : `false` — les bus sans contrôleur
