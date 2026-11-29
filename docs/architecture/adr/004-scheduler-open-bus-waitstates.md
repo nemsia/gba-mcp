@@ -1,7 +1,7 @@
 # ADR-004 : Propriété du `Scheduler`, *open bus* et *waitstates* (Sprint 2)
 
 - **Date :** 2026-11-28
-- **Statut :** Accepté
+- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10)**
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-mem`, `gba-core` (trait `Bus`), `gba-cpu` (comptage des cycles)
 
@@ -31,13 +31,26 @@ structurantes avant les tickets S2-02 à S2-08 :
 - **Aucun `Arc<Mutex<...>>`** (règle inchangée) : le CPU possède le bus, le
   bus possède le `Scheduler`.
 
-### 2. Open bus : `0` au Sprint 2, décision revue sur preuve
+### 2. Open bus : décision revue sur preuve (S2-10)
 
-- Les lectures hors région mappées retournent **0** (continuité exacte des
-  `FlatBus` d'ADR-003 : les 2 suites de référence restent à 100 %).
-- L'*open bus* ARM7 (valeur fantôme du bus précédent) est **reporté** : il sera
-  tranché à S2-10 à la lumière des *I/O read tests* (123) de `mgba-emu/suite`,
-  avec une mise à jour de cette ADR si nécessaire.
+- **Preuve reçue** (S2-10, suite `mgba-emu/suite`, tests *I/O read*, 130
+  attentes) : les registres I/O *write-only* et la zone inutilisée
+  (`04000400h-0FFFFFFFh`) doivent renvoyer la **dernière instruction
+  pré-fetchée** — le test place `.word 0xDEADDEAD` juste après le `ldrh`
+  pour rendre cette valeur déterministe (79 attentes `0xDEAD` ; les 14
+  adresses inutilisées documentées lisent `0`, les 51 autres appliquent un
+  masque de lecture GBATEK).
+- **Décision :** le trait `Bus` gagne `set_open_bus(value)` (défaut `0`,
+  même mécanisme que `tick`/`irq_pending`) ; `Cpu::step_instruction` pousse
+  la valeur avant chaque instruction (pipeline à deux profondeurs : Thumb =
+  demi-mot à `fetch + 4`, ARM = mot à `fetch + 8`).
+- **Portée :** la révision ne concerne que la **région I/O** (la preuve) ;
+  les lectures hors régions mappées restent à `0` au Sprint 2 (écart
+  documenté — l'*open bus* DMA/autres régions sera tranché sur preuve
+  distincte, cf. backlog S2-10/S2-12).
+- La continuité des `FlatBus` d'ADR-003 est préservée : `open_bus` vaut `0`
+  tant que le CPU ne l'a pas poussé — les 2 suites de référence restent à
+  100 %.
 
 ### 3. Waitstates : compteur d'accès avec défauts dans le trait `Bus`
 
@@ -76,4 +89,5 @@ le nombre d'instructions par trame diminue, le temps total reste identique.
   sans concurrence).
 - **Contraintes :** `MemoryMap` doit appeler `tick` après chaque instruction
   (S2-03) avant que les suites *Timing* (1560 tests, `mgba-emu/suite`) soient
-  envisageables ; l'*open bus* reste un écart connu documenté jusqu'à S2-10.
+  envisageables ; l'*open bus* hors région I/O reste un écart connu
+  documenté (révision §2 livrée en S2-10 pour la région I/O).
