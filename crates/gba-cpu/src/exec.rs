@@ -42,6 +42,10 @@ impl<B: Bus> Cpu<B> {
     pub fn step_instruction(&mut self) -> u64 {
         let fetch = self.registers.pc();
 
+        // Waitstates (ADR-004 §3) : compteur d'accès propre à chaque
+        // instruction — consommé juste avant le tick ci-dessous.
+        self.bus.reset_access_cycles();
+
         // Entrée IRQ (ticket S2-04) : ligne du bus + masque CPSR.I.
         // L'entrée CONSOMME l'instruction : le handler (vecteur 0x18)
         // s'exécute à l'appel suivant, LR = adresse de l'instruction NON
@@ -49,9 +53,15 @@ impl<B: Bus> Cpu<B> {
         // (ARM7TDMI TRM DDI 0029, Table 2-3).
         if !self.registers.flag(FLAG_I) && self.bus.irq_pending() {
             self.enter_irq(fetch);
-            self.bus.tick(CYCLES_PER_INSTRUCTION);
-            self.cycles = self.cycles.saturating_add(CYCLES_PER_INSTRUCTION);
-            return CYCLES_PER_INSTRUCTION;
+            // Entrée d'exception = rechargement de pipeline vers le
+            // vecteur `0x18` (mGBA : `ARMWritePC`) : `2 + N + S` de la
+            // région cible (BIOS interne = 2) — la latence d'IRQ mesurée
+            // par la suite « Timer IRQ » dépend de ce coût.
+            let refill = self.bus.branch_refill_cycles(0x0000_0018, false);
+            let cycles = CYCLES_PER_INSTRUCTION.saturating_add(refill);
+            self.bus.tick(cycles);
+            self.cycles = self.cycles.saturating_add(cycles);
+            return cycles;
         }
 
         // Protection BIOS (ADR-004 §2) : le bus suit la région d'exécution
@@ -73,6 +83,11 @@ impl<B: Bus> Cpu<B> {
         // mot à fetch+8 complet ; Thumb = demi-mot à fetch+4 dupliqué
         // (LSW = MSW) — ce dernier est restitué par les lectures de
         // données vers les mémoires inutilisées.
+        //
+        // Fenêtre **spéculative** (ADR-004 §3) : le pré-fetch et le fetch
+        // réel ne comptabilisent pas d'accès de données — leur coût est
+        // porté par `fetch_cycles` (mGBA `ARM/THUMB_PREFETCH_CYCLES`).
+        self.bus.set_speculative(true);
         let prefetch = if thumb {
             let half = u32::from(self.bus.read16(fetch.wrapping_add(4)));
             half | (half << 16)
@@ -82,9 +97,15 @@ impl<B: Bus> Cpu<B> {
         self.prefetch = prefetch;
         self.bus
             .set_open_bus(u16::try_from(prefetch & 0xFFFF).unwrap_or(0));
+        let raw = if thumb {
+            u32::from(self.bus.read16(fetch))
+        } else {
+            self.bus.read32(fetch)
+        };
+        self.bus.set_speculative(false);
 
-        let cycles = if thumb {
-            let raw = self.bus.read16(fetch);
+        let body = if thumb {
+            let raw = u16::try_from(raw).unwrap_or(0);
             match decode_thumb(raw) {
                 Instruction::Thumb(kind) => self.execute_thumb(kind, fetch),
                 Instruction::Undecoded(_) => {
@@ -111,6 +132,31 @@ impl<B: Bus> Cpu<B> {
                 }
                 _ => 0,
             }
+        };
+
+        // Waitstates (ADR-004 §3, modèle mGBA) :
+        //   cycles = 1 (interne, porté par `body`) + S de fetch
+        //          + accès de données (N + 2 charge / N + 1 écriture)
+        //          + pénalité N − S si l'instruction a accédé à la mémoire
+        //          + refill 2 + N + S si elle a écrit le PC.
+        let cycles = if body == 0 {
+            // Stub inexécuté : invariant `run_frame` (aucune boucle
+            // infinie — voir la doc de `run_frame`).
+            0
+        } else {
+            let access = self.bus.take_access_cycles();
+            let mut total = body
+                .saturating_add(self.bus.fetch_cycles(fetch, thumb))
+                .saturating_add(access);
+            if access > 0 {
+                total = total.saturating_add(self.bus.access_penalty_cycles(fetch, thumb));
+            }
+            let next = self.registers.pc();
+            let sequential = fetch.wrapping_add(if thumb { 2 } else { 4 });
+            if next != sequential {
+                total = total.saturating_add(self.bus.branch_refill_cycles(next, thumb));
+            }
+            total
         };
 
         // Le bus fait avancer son temps matériel (Scheduler, ADR-004 §1) —
@@ -1336,7 +1382,9 @@ impl<B: Bus> Cpu<B> {
             }
             _ => {}
         }
-        CYCLES_PER_INSTRUCTION
+        // Entrée SWI = rechargement de pipeline vers le vecteur `08h`
+        // (mGBA `ARMRaiseSWI` : `ARMWritePC` = 2 + N + S du BIOS).
+        CYCLES_PER_INSTRUCTION.saturating_add(self.bus.branch_refill_cycles(0x0000_0008, false))
     }
 
     /// Exécute le HLE `CpuSet`/`CpuFastSet` (ticket S2-10) : `count` unités

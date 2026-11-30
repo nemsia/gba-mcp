@@ -110,10 +110,20 @@ fn l_executeur_pilote_le_temps_du_bus() {
     assert_eq!(cpu.load_rom(&rom), Ok(()));
 
     let cycles = cpu.run_frame();
-    assert_eq!(cycles, CYCLES_PER_FRAME);
+    // Waitstates réels (S2-12) : frontière franchie avec un dépassement
+    // borné par le coût de l'instruction (ici `b .` = fetch + refill).
+    assert!(
+        (CYCLES_PER_FRAME..CYCLES_PER_FRAME + 64).contains(&cycles),
+        "trame en {cycles} cycles"
+    );
 
     let bus = cpu.bus_mut();
-    assert_eq!(bus.scheduler().now(), CYCLES_PER_FRAME, "horloge du bus");
+    assert!(
+        bus.scheduler().now() >= CYCLES_PER_FRAME,
+        "horloge du bus : {} < {}",
+        bus.scheduler().now(),
+        CYCLES_PER_FRAME
+    );
     let evenements = bus.drain_events();
     assert_eq!(compte(&evenements, Event::FrameComplete), 1);
     assert_eq!(compte(&evenements, Event::VBlankStart), 1);

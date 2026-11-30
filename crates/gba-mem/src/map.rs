@@ -72,6 +72,8 @@ const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
 /// `TMxCNT_L` à `+0`, `TMxCNT_H` à `+2` (GBATEK « Timers », carte
 /// corrigée par `fix/mem-timer-map`).
 const TIMER_BASE: usize = 0x100;
+/// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
+const WAITCNT_OFFSET: usize = 0x204;
 /// `TMxCNT_H` : enable (bit 7).
 const TIMER_ENABLE: u8 = 0x80;
 /// `TMxCNT_H` : IRQ de débordement (bit 6).
@@ -147,6 +149,15 @@ pub struct MemoryMap {
     /// Le CPU exécute-t-il actuellement dans la région BIOS ? (Fetch et
     /// accès PC-relatifs du dispatch IRQ lisent alors l'image brute.)
     bios_exec: bool,
+    /// Waitstates : cycles d'accès accumulés pour l'instruction en cours
+    /// (ADR-004 §3 — consommés par `take_access_cycles`).
+    access_cycles: u64,
+    /// Profondeur d'imbrication des lectures/écritures (un accès 32 bits
+    /// s'assemble via 16 puis 8 : seul le plus externe est compté).
+    access_depth: u32,
+    /// Pré-fetch spéculatif du pipeline (open bus, ADR-004 §2) : accès
+    /// non comptabilisés — leur coût porte sur `fetch_cycles`.
+    speculative: bool,
     /// Ordonnanceur partagé (ADR-004 §1 : le bus en est propriétaire).
     scheduler: Scheduler,
     /// Prochaine scanline dont le HBlank sera émis (0..228).
@@ -249,6 +260,9 @@ impl MemoryMap {
             // sortie de région exécutée au démarrage → 0 (iso mGBA).
             bios_prefetch: 0,
             bios_exec: false,
+            access_cycles: 0,
+            access_depth: 0,
+            speculative: false,
         }
     }
 
@@ -313,6 +327,254 @@ impl MemoryMap {
                 }
             }
         }
+    }
+
+    /// **Waitstates** de la région de `addr` — table GBATEK dans la forme
+    /// mGBA (`waitstates*` : temps d'accès **− 1**) : `(N16, S16, N32,
+    /// S32)`. WAITCNT pilote SRAM (bits 0-1) et les trois fenêtres
+    /// GamePak (N bits 2-3/5-6/8-9, S bits 4/7/10) ; EWRAM = 2/2/5/5
+    /// (mGBA `GBAAdjustEWRAMWaitstates`, défaut GBATEK 3/6) ; interne et
+    /// inutilisé = 0.
+    fn region_waits(&self, addr: u32) -> (u64, u64, u64, u64) {
+        const N: [u64; 4] = [4, 3, 2, 8]; // GBATEK WAITCNT « 4,3,2,8 »
+        let waitcnt = u16::from(self.io.get(WAITCNT_OFFSET).copied().unwrap_or(0))
+            | (u16::from(self.io.get(WAITCNT_OFFSET + 1).copied().unwrap_or(0)) << 8);
+        match addr >> 24 {
+            0x02 => (2, 2, 5, 5), // EWRAM : 16 = 3 clks, 32 = 6 clks
+            0x08 | 0x09 => {
+                let n = N[usize::from((waitcnt >> 2) & 3)];
+                let s16 = if waitcnt & 0x0010 != 0 { 1 } else { 2 };
+                (n, s16, n + 1 + s16, 2 * s16 + 1)
+            }
+            0x0A | 0x0B => {
+                let n = N[usize::from((waitcnt >> 5) & 3)];
+                let s16 = if waitcnt & 0x0080 != 0 { 1 } else { 4 };
+                (n, s16, n + 1 + s16, 2 * s16 + 1)
+            }
+            0x0C | 0x0D => {
+                let n = N[usize::from((waitcnt >> 8) & 3)];
+                let s16 = if waitcnt & 0x0400 != 0 { 1 } else { 8 };
+                (n, s16, n + 1 + s16, 2 * s16 + 1)
+            }
+            0x0E | 0x0F => {
+                let w = N[usize::from(waitcnt & 3)];
+                (w, w, 2 * w + 1, 2 * w + 1) // SRAM : bus 8 bits
+            }
+            _ => (0, 0, 0, 0), // BIOS/IWRAM/IO/palette/VRAM/OAM/inutilisé
+        }
+    }
+
+    /// Comptabilise un accès **de données** au compteur de l'instruction
+    /// (mGBA : charge `N + 2`, écriture `N + 1`) — seul le plus externe
+    /// des appels imbriqués compte (`access_depth`).
+    fn note_access(&mut self, addr: u32, bytes: u32, write: bool) {
+        let (n16, _, n32, _) = self.region_waits(addr);
+        let n = if bytes == 4 { n32 } else { n16 };
+        let extra = if write { 1 } else { 2 };
+        self.access_cycles = self.access_cycles.saturating_add(n + extra);
+    }
+
+    // ---- Corps des accès (appelés par les enveloppes du trait) ----
+
+    fn read8_body(&mut self, addr: u32) -> u8 {
+        match Self::locate(addr) {
+            // DISPSTAT réel (S2-08) : drapeaux VBlank/HBlank/VCount calculés
+            // depuis l'horloge — remplace le hack temporaire de l'ADR-003.
+            Some((Region::Io, DISPSTAT_OFFSET)) => self.read_dispstat_low(),
+            // VCOUNT : scanline courant, lecture seule.
+            Some((Region::Io, VCOUNT_OFFSET)) => self.vcount(),
+            // KEYINPUT : état du clavier (GBATEK « R », 10 bits actifs à 0).
+            Some((Region::Io, KEYINPUT_OFFSET)) => self.keyinput_le()[0],
+            Some((Region::Io, KEYINPUT_HIGH)) => self.keyinput_le()[1],
+            // Fenêtre I/O : classement lecture (masque / *write-only* /
+            // zone inutilisée → open bus — ADR-004 §2, suite io-read).
+            Some((Region::Io, offset)) => self.io_read8(offset),
+            Some((Region::Rom, offset)) => match self.rom.get(offset) {
+                Some(byte) => *byte,
+                // Hors bornes : bus cartouche — `(adresse >> 1)` par lane
+                // (GBATEK/suite « ROM out-of-bounds load », mGBA `LOAD_CART`)
+                // et non 0.
+                None => oob_rom_byte(addr),
+            },
+            // Protection BIOS (GBATEK « BIOS Readonly Memory », ADR-004
+            // §2) : hors exécution, la région BIOS restitue le **dernier
+            // opcode fetché** isolé par lane selon l'adresse (mGBA
+            // `GBALoad8` : `biosPrefetch >> ((addr & 3) * 8)`) — les
+            // lectures 16/32 bits s'assemblent par ce chemin. Dans la
+            // région `>= 4000h` (slot BIOS hors image), comportement
+            // inchangé : `is_unused` du CPU intercepte les accès données.
+            Some((Region::Bios, _))
+                if !self.bios_exec && addr < u32::try_from(BIOS_SIZE).unwrap_or(u32::MAX) =>
+            {
+                u8::try_from((self.bios_prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
+            }
+            Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
+            None => 0,
+        }
+    }
+
+    fn read16_body(&mut self, addr: u32) -> u16 {
+        // Bus 8 bits du SRAM : l'octet de l'adresse EXACTE est DUPliqué
+        // sur les deux lanes (GBATEK + mGBA `GBALoad8(as-given)` ;
+        // suite.gba : 06100061h après LDRH à l'adresse impaire).
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            let byte = self.read8(addr);
+            return u16::from(byte) | (u16::from(byte) << 8);
+        }
+        // Autres régions : les transferts demi-mot sont alignés (GBATEK
+        // « ARM CPU Memory Alignments ») — le bit 0 est ignoré.
+        let base = addr & !1;
+        let low = u16::from(self.read8(base));
+        let high = u16::from(self.read8(base.wrapping_add(1)));
+        low | (high << 8)
+    }
+
+    fn read32_body(&mut self, addr: u32) -> u32 {
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            let byte = u32::from(self.read8(addr));
+            return byte | (byte << 8) | (byte << 16) | (byte << 24);
+        }
+        // Autres régions : alignement forcé sur 4 (GBATEK) puis lecture
+        // des deux demi-mots alignés.
+        let base = addr & !3;
+        let low = u32::from(self.read16(base));
+        let high = u32::from(self.read16(base.wrapping_add(2)));
+        low | (high << 16)
+    }
+
+    fn write8_body(&mut self, addr: u32, value: u8) {
+        // DMA : SAD/DAD/CNT écrits octet à octet ; CNT_H déclenche le mode
+        // immédiat (S2-05).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            // KEYINPUT : registre en **lecture seule** (GBATEK « R ») —
+            // une écriture ne doit pas altérer l'état injecté (S2-10).
+            if offset == KEYINPUT_OFFSET || offset == KEYINPUT_HIGH {
+                return;
+            }
+            if (DMA_BASE..DMA_BASE + 4 * DMA_STRIDE).contains(&offset) {
+                let within = (offset - DMA_BASE) % DMA_STRIDE;
+                if within == 10 || within == 11 {
+                    self.write_dma_control(offset, value);
+                } else if let Some(slot) = self.io.get_mut(offset) {
+                    *slot = value;
+                }
+                return;
+            }
+        }
+        // Timers : recharge (TMxCNT_L) et contrôle (TMxCNT_H) par octet.
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if (TIMER_BASE..TIMER_BASE + 0x20).contains(&offset) {
+                self.write_timer(offset, value);
+                return;
+            }
+        }
+        // DISPSTAT : bits 0..2 en lecture seule ; VCOUNT : lecture seule (S2-08).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == DISPSTAT_OFFSET {
+                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
+                    *slot = value & !DISPSTAT_HARDWARE_BITS;
+                }
+                return;
+            }
+            if offset == VCOUNT_OFFSET {
+                return;
+            }
+        }
+        // IF : écriture « 1 pour effacer » (GBATEK).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
+                if let Some(slot) = self.io.get_mut(offset) {
+                    *slot &= !value;
+                }
+                return;
+            }
+        }
+        match Self::locate(addr) {
+            // BIOS = ROM système : écritures ignorées (GBATEK) ; GamePak
+            // ROM : Write « - » (GBATEK « Bus-Width and Access Widths ») —
+            // le chargement d'image passe par `Bus::load_rom` (contrat) et
+            // les cartouches Flash réintroduiront leur protocole d'écriture
+            // dans un ticket save dédié.
+            Some((Region::Bios | Region::Rom, _)) => {}
+            // GBATEK « Bus-Width » : palette et VRAM BG dupliquent l'octet
+            // sur le demi-mot ; OBJ VRAM et OAM ignorent l'octet (écritures
+            // 16/32 bits uniquement) — attentes suite.gba « VRAM store »
+            // (0xD8D8) et « VRAM OBJ store »/« OAM store » (valeur ancienne).
+            Some((Region::Palette, offset)) => {
+                self.write_byte_duplicated(Region::Palette, offset, value);
+            }
+            Some((Region::Vram, offset)) => {
+                if offset < OBJ_VRAM_START {
+                    self.write_byte_duplicated(Region::Vram, offset, value);
+                }
+                // OBJ VRAM : l'octet est ignoré.
+            }
+            Some((Region::Oam, _)) => {
+                // OAM : l'octet est ignoré.
+            }
+            Some((region, offset)) => {
+                if let Some(slot) = self.slice_of(region).get_mut(offset) {
+                    *slot = value;
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn write16_body(&mut self, addr: u32, value: u16) {
+        // IF : écriture « 1 pour effacer » (GBATEK).
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
+                let shift = (offset - IF_OFFSET) * 8;
+                let mask = value << shift;
+                if let Some(low) = self.io.get_mut(IF_OFFSET) {
+                    *low &= !u8::try_from(mask & 0xFF).unwrap_or(0);
+                }
+                if let Some(high) = self.io.get_mut(IF_OFFSET + 1) {
+                    *high &= !u8::try_from(mask >> 8).unwrap_or(0);
+                }
+                return;
+            }
+        }
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            // Bus 8 bits : l'adresse est utilisée TELLE QUE (bit 0 non
+            // masqué sur un bus 8 bits) et seul l'octet de poids faible
+            // est écrit — suite.gba : le STRH impair retombe sur l'octet
+            // IMPAIR, laissant l'octet pair intact.
+            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
+        // Bus 16 bits (palette/VRAM/OAM) : alignement forcé (STRH) puis
+        // demi-mot brut — la sémantique propre aux écritures OCTET vit
+        // dans `write8` (GBATEK « Bus-Width »).
+        if let Some((region @ (Region::Palette | Region::Vram | Region::Oam), offset)) =
+            Self::locate(addr)
+        {
+            self.write_half_raw(region, offset & !1, value);
+            return;
+        }
+        // Autres régions : alignement forcé du demi-mot (GBATEK « Mis-aligned
+        // STRH (forced align) », quirk ref n°407).
+        let base = addr & !1;
+        self.write8(base, u8::try_from(value & 0xFF).unwrap_or(0));
+        self.write8(base.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+    }
+
+    fn write32_body(&mut self, addr: u32, value: u32) {
+        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
+            // Bus 8 bits : adresse TELLE QUE, octet de poids faible seul
+            // (GBATEK — suite.gba : le STR impair écrit l'octet impair).
+            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
+            return;
+        }
+        // Autres régions : alignement forcé sur 4 (GBATEK « Mis-aligned
+        // STR (forced align) »).
+        let base = addr & !3;
+        self.write16(base, u16::try_from(value & 0xFFFF).unwrap_or(0));
+        self.write16(
+            base.wrapping_add(2),
+            u16::try_from(value >> 16).unwrap_or(0),
+        );
     }
 
     /// Avance les 4 Timers de `cycles` et gère les débordements (S2-06).
@@ -914,187 +1176,66 @@ const fn io_is_write_only(offset: u16) -> bool {
 
 impl Bus for MemoryMap {
     fn read8(&mut self, addr: u32) -> u8 {
-        match Self::locate(addr) {
-            // DISPSTAT réel (S2-08) : drapeaux VBlank/HBlank/VCount calculés
-            // depuis l'horloge — remplace le hack temporaire de l'ADR-003.
-            Some((Region::Io, DISPSTAT_OFFSET)) => self.read_dispstat_low(),
-            // VCOUNT : scanline courant, lecture seule.
-            Some((Region::Io, VCOUNT_OFFSET)) => self.vcount(),
-            // KEYINPUT : état du clavier (GBATEK « R », 10 bits actifs à 0).
-            Some((Region::Io, KEYINPUT_OFFSET)) => self.keyinput_le()[0],
-            Some((Region::Io, KEYINPUT_HIGH)) => self.keyinput_le()[1],
-            // Fenêtre I/O : classement lecture (masque / *write-only* /
-            // zone inutilisée → open bus — ADR-004 §2, suite io-read).
-            Some((Region::Io, offset)) => self.io_read8(offset),
-            Some((Region::Rom, offset)) => match self.rom.get(offset) {
-                Some(byte) => *byte,
-                // Hors bornes : bus cartouche — `(adresse >> 1)` par lane
-                // (GBATEK/suite « ROM out-of-bounds load », mGBA `LOAD_CART`)
-                // et non 0.
-                None => oob_rom_byte(addr),
-            },
-            // Protection BIOS (GBATEK « BIOS Readonly Memory », ADR-004
-            // §2) : hors exécution, la région BIOS restitue le **dernier
-            // opcode fetché** isolé par lane selon l'adresse (mGBA
-            // `GBALoad8` : `biosPrefetch >> ((addr & 3) * 8)`) — les
-            // lectures 16/32 bits s'assemblent par ce chemin. Dans la
-            // région `>= 4000h` (slot BIOS hors image), comportement
-            // inchangé : `is_unused` du CPU intercepte les accès données.
-            Some((Region::Bios, _))
-                if !self.bios_exec && addr < u32::try_from(BIOS_SIZE).unwrap_or(u32::MAX) =>
-            {
-                u8::try_from((self.bios_prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
-            }
-            Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
-            None => 0,
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 1, false);
         }
+        let value = self.read8_body(addr);
+        self.access_depth = self.access_depth.saturating_sub(1);
+        value
     }
 
     fn read16(&mut self, addr: u32) -> u16 {
-        // Bus 8 bits du SRAM : l'octet de l'adresse EXACTE est DUPliqué
-        // sur les deux lanes (GBATEK + mGBA `GBALoad8(as-given)` ;
-        // suite.gba : 06100061h après LDRH à l'adresse impaire).
-        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
-            let byte = self.read8(addr);
-            return u16::from(byte) | (u16::from(byte) << 8);
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 2, false);
         }
-        // Autres régions : les transferts demi-mot sont alignés (GBATEK
-        // « ARM CPU Memory Alignments ») — le bit 0 est ignoré.
-        let base = addr & !1;
-        let low = u16::from(self.read8(base));
-        let high = u16::from(self.read8(base.wrapping_add(1)));
-        low | (high << 8)
+        let value = self.read16_body(addr);
+        self.access_depth = self.access_depth.saturating_sub(1);
+        value
     }
 
     fn read32(&mut self, addr: u32) -> u32 {
-        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
-            let byte = u32::from(self.read8(addr));
-            return byte | (byte << 8) | (byte << 16) | (byte << 24);
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 4, false);
         }
-        // Autres régions : alignement forcé sur 4 (GBATEK) puis lecture
-        // des deux demi-mots alignés.
-        let base = addr & !3;
-        let low = u32::from(self.read16(base));
-        let high = u32::from(self.read16(base.wrapping_add(2)));
-        low | (high << 16)
+        let value = self.read32_body(addr);
+        self.access_depth = self.access_depth.saturating_sub(1);
+        value
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
-        // DMA : SAD/DAD/CNT écrits octet à octet ; CNT_H déclenche le mode
-        // immédiat (S2-05).
-        if let Some((Region::Io, offset)) = Self::locate(addr) {
-            // KEYINPUT : registre en **lecture seule** (GBATEK « R ») —
-            // une écriture ne doit pas altérer l'état injecté (S2-10).
-            if offset == KEYINPUT_OFFSET || offset == KEYINPUT_HIGH {
-                return;
-            }
-            if (DMA_BASE..DMA_BASE + 4 * DMA_STRIDE).contains(&offset) {
-                let within = (offset - DMA_BASE) % DMA_STRIDE;
-                if within == 10 || within == 11 {
-                    self.write_dma_control(offset, value);
-                } else if let Some(slot) = self.io.get_mut(offset) {
-                    *slot = value;
-                }
-                return;
-            }
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 1, true);
         }
-        // Timers : recharge (TMxCNT_L) et contrôle (TMxCNT_H) par octet.
-        if let Some((Region::Io, offset)) = Self::locate(addr) {
-            if (TIMER_BASE..TIMER_BASE + 0x20).contains(&offset) {
-                self.write_timer(offset, value);
-                return;
-            }
-        }
-        // DISPSTAT : bits 0..2 en lecture seule ; VCOUNT : lecture seule (S2-08).
-        if let Some((Region::Io, offset)) = Self::locate(addr) {
-            if offset == DISPSTAT_OFFSET {
-                if let Some(slot) = self.io.get_mut(DISPSTAT_OFFSET) {
-                    *slot = value & !DISPSTAT_HARDWARE_BITS;
-                }
-                return;
-            }
-            if offset == VCOUNT_OFFSET {
-                return;
-            }
-        }
-        // IF : écriture « 1 pour effacer » (GBATEK).
-        if let Some((Region::Io, offset)) = Self::locate(addr) {
-            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
-                if let Some(slot) = self.io.get_mut(offset) {
-                    *slot &= !value;
-                }
-                return;
-            }
-        }
-        match Self::locate(addr) {
-            // BIOS = ROM système : écritures ignorées (GBATEK) ; GamePak
-            // ROM : Write « - » (GBATEK « Bus-Width and Access Widths ») —
-            // le chargement d'image passe par `Bus::load_rom` (contrat) et
-            // les cartouches Flash réintroduiront leur protocole d'écriture
-            // dans un ticket save dédié.
-            Some((Region::Bios | Region::Rom, _)) => {}
-            // GBATEK « Bus-Width » : palette et VRAM BG dupliquent l'octet
-            // sur le demi-mot ; OBJ VRAM et OAM ignorent l'octet (écritures
-            // 16/32 bits uniquement) — attentes suite.gba « VRAM store »
-            // (0xD8D8) et « VRAM OBJ store »/« OAM store » (valeur ancienne).
-            Some((Region::Palette, offset)) => {
-                self.write_byte_duplicated(Region::Palette, offset, value);
-            }
-            Some((Region::Vram, offset)) => {
-                if offset < OBJ_VRAM_START {
-                    self.write_byte_duplicated(Region::Vram, offset, value);
-                }
-                // OBJ VRAM : l'octet est ignoré.
-            }
-            Some((Region::Oam, _)) => {
-                // OAM : l'octet est ignoré.
-            }
-            Some((region, offset)) => {
-                if let Some(slot) = self.slice_of(region).get_mut(offset) {
-                    *slot = value;
-                }
-            }
-            None => {}
-        }
+        self.write8_body(addr, value);
+        self.access_depth = self.access_depth.saturating_sub(1);
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
-        // IF : écriture « 1 pour effacer » (GBATEK).
-        if let Some((Region::Io, offset)) = Self::locate(addr) {
-            if offset == IF_OFFSET || offset == IF_OFFSET + 1 {
-                let shift = (offset - IF_OFFSET) * 8;
-                let mask = value << shift;
-                if let Some(low) = self.io.get_mut(IF_OFFSET) {
-                    *low &= !u8::try_from(mask & 0xFF).unwrap_or(0);
-                }
-                if let Some(high) = self.io.get_mut(IF_OFFSET + 1) {
-                    *high &= !u8::try_from(mask >> 8).unwrap_or(0);
-                }
-                return;
-            }
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 2, true);
         }
-        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
-            // Bus 8 bits : l'adresse est utilisée TELLE QUE (bit 0 non
-            // masqué sur un bus 8 bits) et seul l'octet de poids faible
-            // est écrit — suite.gba : le STRH impair retombe sur l'octet
-            // IMPAIR, laissant l'octet pair intact.
-            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
-            return;
-        }
-        // Bus 16 bits (palette/VRAM/OAM) : alignement forcé (STRH) puis
-        // demi-mot brut — la sémantique propre aux écritures OCTET vit
-        // dans `write8` (GBATEK « Bus-Width »).
-        if let Some((region @ (Region::Palette | Region::Vram | Region::Oam), offset)) =
-            Self::locate(addr)
-        {
-            self.write_half_raw(region, offset & !1, value);
-            return;
-        }
-        // Autres régions : alignement forcé du demi-mot (GBATEK « Mis-aligned
-        // STRH (forced align) », quirk ref n°407).
-        let base = addr & !1;
-        self.write8(base, u8::try_from(value & 0xFF).unwrap_or(0));
-        self.write8(base.wrapping_add(1), u8::try_from(value >> 8).unwrap_or(0));
+        self.write16_body(addr, value);
+        self.access_depth = self.access_depth.saturating_sub(1);
     }
 
     fn tick(&mut self, cycles: u64) {
@@ -1143,6 +1284,51 @@ impl Bus for MemoryMap {
         }
     }
 
+    /// **Waitstates** (ADR-004 §3) : remise à zéro du compteur d'accès
+    /// avant chaque instruction (`Cpu::step_instruction`).
+    fn reset_access_cycles(&mut self) {
+        self.access_cycles = 0;
+    }
+
+    /// Consomme et retourne les cycles d'accès de l'instruction en cours.
+    fn take_access_cycles(&mut self) -> u64 {
+        let cycles = self.access_cycles;
+        self.access_cycles = 0;
+        cycles
+    }
+
+    /// Coût de pré-fetch (mGBA `ARM/THUMB_PREFETCH_CYCLES` hors le `1`) :
+    /// **S** de la région pour le mode courant.
+    fn fetch_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let (_, s16, _, s32) = self.region_waits(addr);
+        if thumb { s16 } else { s32 }
+    }
+
+    /// Rechargement de pipeline après branchement (mGBA
+    /// `ARM/ThumbWritePC`) : `2 + N + S` de la région cible.
+    fn branch_refill_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let (n16, s16, n32, s32) = self.region_waits(addr);
+        let inner = if thumb { n16 + s16 } else { n32 + s32 };
+        2 + inner
+    }
+
+    /// Pénalité load/store (mGBA `*_LOAD/STORE_POST_BODY`) : `N − S` de
+    /// la région d'exécution (le fetch reste séquentiel).
+    fn access_penalty_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let (n16, s16, n32, s32) = self.region_waits(addr);
+        if thumb {
+            n16.saturating_sub(s16)
+        } else {
+            n32.saturating_sub(s32)
+        }
+    }
+
+    /// Pré-fetch spéculatif (open bus ADR-004 §2) : les accès pendant la
+    /// fenêtre ne sont pas comptabilisés.
+    fn set_speculative(&mut self, speculative: bool) {
+        self.speculative = speculative;
+    }
+
     /// Région d'exécution du CPU (mGBA `GBASetActiveRegion`) : à la
     /// **sortie** de la région BIOS, `prefetch` (mot à `PC+8` de la
     /// dernière instruction exécutée en BIOS) devient le *dernier opcode
@@ -1165,19 +1351,14 @@ impl Bus for MemoryMap {
     }
 
     fn write32(&mut self, addr: u32, value: u32) {
-        if matches!(Self::locate(addr), Some((Region::Sram, _))) {
-            // Bus 8 bits : adresse TELLE QUE, octet de poids faible seul
-            // (GBATEK — suite.gba : le STR impair écrit l'octet impair).
-            self.write8(addr, u8::try_from(value & 0xFF).unwrap_or(0));
-            return;
+        // Accès de données comptabilisés au niveau le plus externe :
+        // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
+        // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        self.access_depth = self.access_depth.saturating_add(1);
+        if self.access_depth == 1 && !self.speculative {
+            self.note_access(addr, 4, true);
         }
-        // Autres régions : alignement forcé sur 4 (GBATEK « Mis-aligned
-        // STR (forced align) »).
-        let base = addr & !3;
-        self.write16(base, u16::try_from(value & 0xFFFF).unwrap_or(0));
-        self.write16(
-            base.wrapping_add(2),
-            u16::try_from(value >> 16).unwrap_or(0),
-        );
+        self.write32_body(addr, value);
+        self.access_depth = self.access_depth.saturating_sub(1);
     }
 }

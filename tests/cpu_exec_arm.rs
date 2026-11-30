@@ -497,8 +497,14 @@ fn run_frame_consomme_une_trame_complete() {
 
     let cycles = cpu.run_frame();
 
-    assert_eq!(cycles, CYCLES_PER_FRAME);
-    assert_eq!(cpu.cycle(), CYCLES_PER_FRAME);
+    // Waitstates réels (S2-12) : l'instruction qui franchit la frontière
+    // de trame la dépasse de son coût — la borne garantit l'absence de
+    // dérive.
+    assert!(
+        (CYCLES_PER_FRAME..CYCLES_PER_FRAME + 64).contains(&cycles),
+        "trame consommée en {cycles} cycles (attendu {CYCLES_PER_FRAME}±64)"
+    );
+    assert_eq!(cpu.cycle(), cycles, "le compteur suit les cycles rendus");
 }
 
 #[test]
