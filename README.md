@@ -46,7 +46,9 @@ cargo bench --workspace
 | :--- | :--- | :--- |
 | [`docs/`](./docs/) | **Source de vérité** : règles globales, architecture, fiches de rôles, workflow, roadmap. | ✅ |
 | [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
-| `Cargo.toml`, `src/` | Package racine `gba-emu` : lints, dépendances partagées, conteneur de `tests/` et `benches/` (aucune logique d'émulation) — `@architect`, ADR-002. | ✅ |
+| [`.opencode/agents/`](./.opencode/agents/) | Agents OpenCode des 5 rôles (`@architect`, `@dev-core`, `@dev-media`, `@dev-mcp`, `@qa-reviewer`) : prompt système + périmètre appliqué par l'outil — `@architect`. | ✅ |
+| `Cargo.toml` | Racine du workspace : lints, dépendances partagées, membres — `@architect`. | ✅ |
+| `src/` | Crate racine `gba-emu` : conteneur de `tests/` et `benches/`, aucune logique d'émulation — `@qa-reviewer`, ADR-002. | ✅ |
 | `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)). | ✅ |
 | `crates/gba-core/` | Contrats partagés : traits `Bus`, `Machine`, `Scheduler`, `Savestate`, constantes GBATEK. | ✅ |
 | `crates/gba-cpu/` | Cœur `ARM7TDMI` : décodage/exécution ARM & Thumb, pipeline, HLE BIOS, comptage des cycles. | ✅ Sprint 1-2 |

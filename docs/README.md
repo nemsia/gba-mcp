@@ -14,6 +14,7 @@
 | Document | Contenu | Public cible |
 | :--- | :--- | :--- |
 | [`AGENTS.md`](./AGENTS.md) | Règles globales, invariants matériels et protocole d'escalade | Tous les agents |
+| [`.opencode/agents/`](../.opencode/agents/) | Fichiers d'agents OpenCode : `description`, `mode`, `permissions` et **prompt système des 5 rôles** (source unique du prompt) | Tous les agents |
 | [`architecture/workspace-and-rules.md`](./architecture/workspace-and-rules.md) | Découpage du Cargo Workspace, règles d'architecture et outils MCP | `@architect`, Devs |
 | [`architecture/adr/000-template.md`](./architecture/adr/000-template.md) | Gabarit des décisions d'architecture (ADR) | `@architect` |
 | [`architecture/adr/001-contrat-machine.md`](./architecture/adr/001-contrat-machine.md) | ADR-001 : contrat d'entrée `Machine` et supertrait `Savestate` | `@architect`, Tous les agents |
@@ -21,11 +22,11 @@
 | [`architecture/adr/003-roms-et-bus.md`](./architecture/adr/003-roms-et-bus.md) | ADR-003 : ROMs de référence (jamais versionnées) et bus mémoire du Sprint 1 | `@architect`, `@qa-reviewer`, `@dev-core` |
 | [`architecture/adr/004-scheduler-open-bus-waitstates.md`](./architecture/adr/004-scheduler-open-bus-waitstates.md) | ADR-004 : `Scheduler` par `gba-mem`, open bus = 0, waitstates par compteur d'accès | `@architect`, `@dev-core` |
 | [`agents/README.md`](./agents/README.md) | Matrice des rôles, périmètres exclusifs et responsabilités | Chef de projet, Agents |
-| [`agents/architect.md`](./agents/architect.md) | Fiche de rôle et prompt système de `@architect` | `@architect` |
-| [`agents/dev-core.md`](./agents/dev-core.md) | Fiche de rôle et prompt système de `@dev-core` | `@dev-core` |
-| [`agents/dev-media.md`](./agents/dev-media.md) | Fiche de rôle et prompt système de `@dev-media` | `@dev-media` |
-| [`agents/dev-mcp.md`](./agents/dev-mcp.md) | Fiche de rôle et prompt système de `@dev-mcp` | `@dev-mcp` |
-| [`agents/qa-reviewer.md`](./agents/qa-reviewer.md) | Fiche de rôle et prompt système de `@qa-reviewer` | `@qa-reviewer` |
+| [`agents/architect.md`](./agents/architect.md) | Fiche de rôle de `@architect` — prompt système : [`.opencode/agents/architect.md`](../.opencode/agents/architect.md) | `architect` |
+| [`agents/dev-core.md`](./agents/dev-core.md) | Fiche de rôle de `@dev-core` — prompt système : [`.opencode/agents/dev-core.md`](../.opencode/agents/dev-core.md) | `dev-core` |
+| [`agents/dev-media.md`](./agents/dev-media.md) | Fiche de rôle de `@dev-media` — prompt système : [`.opencode/agents/dev-media.md`](../.opencode/agents/dev-media.md) | `dev-media` |
+| [`agents/dev-mcp.md`](./agents/dev-mcp.md) | Fiche de rôle de `@dev-mcp` — prompt système : [`.opencode/agents/dev-mcp.md`](../.opencode/agents/dev-mcp.md) | `dev-mcp` |
+| [`agents/qa-reviewer.md`](./agents/qa-reviewer.md) | Fiche de rôle de `@qa-reviewer` — prompt système : [`.opencode/agents/qa-reviewer.md`](../.opencode/agents/qa-reviewer.md) | `qa-reviewer` |
 | [`workflow/git-workflow.md`](./workflow/git-workflow.md) | Conventions de branches, commits et cycle de vie des PR | Tous les agents |
 | [`workflow/quality-gates.md`](./workflow/quality-gates.md) | Lints Cargo, script `gate.sh` et garde-fous CI | Tous les agents, CI |
 | [`roadmap/sprints.md`](./roadmap/sprints.md) | Plan de livraison en 4 sprints et critères d'acceptation | Chef de projet, `@qa-reviewer` |

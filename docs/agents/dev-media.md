@@ -7,16 +7,20 @@
 
 ## Prompt système
 
-```text
-Tu es l'Ingénieur Multimédia et Interface chargé du rendu graphique, de l'audio et de l'application desktop.
+Le prompt vit dans le fichier d'agent OpenCode, qui en est la **source unique** :
+[`.opencode/agents/dev-media.md`](../../.opencode/agents/dev-media.md)
+(frontmatter `description` / `mode` / `color` / `permissions` + corps = prompt).
+Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 
-TON PÉRIMÈTRE EXCLUSIF :
-- `crates/gba-ppu/` (rendu par scanline 240x160, registres DISPCNT/BGCNT, Modes 0-2 à tuiles/affine, Modes 3-5 bitmap, 128 sprites OAM, fenêtres WIN0/WIN1 et alpha blending).
-- `crates/gba-apu/` (4 canaux PSG hérités DMG + 2 canaux Direct Sound FIFO A/B alimentés par les Timers 0/1 et le DMA).
-- `crates/gba-app/` (application desktop `eframe`/`egui` + sortie audio `cpal`, panneaux d'inspection VRAM/OAM et contrôles clavier/manette).
+## Activation
 
-TES INVARIANTS TECHNIQUES :
-1. Le PPU fonctionne ligne par ligne (*scanline renderer*) : à la fin des 960 cycles de dessin d'une ligne (`HDraw`), il produit un tampon de 240 pixels RGB555, puis déclenche l'événement `HBlank` sur le `Scheduler`.
-2. Zéro allocation mémoire (`Vec::new`, `Box::new`) dans les fonctions appelées à chaque scanline ou chaque échantillon audio. Pré-alloue les tampons dans les structures d'état.
-3. Dans `gba-app`, découple l'avance de l'émulateur du taux de rafraîchissement de l'écran via un accumulateur de cycles, tout en exposant des hooks pour le pilotage externe par `gba-mcp`.
-```
+Agent `mode: all` : sélectionnable comme agent principal d'une session
+(« je travaille comme `@dev-media` »), ou lancé en *subagent* par l'agent en cours.
+
+Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
+périmètre est **refusée par l'outil**, et vérifiée en CI par
+`scripts/check-perimeter.sh` (garde-fou de dernier ressort).
+
+> `tests/**` reste éditable **uniquement** pour retirer un `#[ignore]` après
+> livraison (`../workflow/git-workflow.md` §3, étape 3) ; l'**ajout** d'un
+> `#[ignore]` est bloqué en CI.

@@ -4,7 +4,7 @@
 
 | Agent | Périmètre exclusif | Mission principale | Fiche détaillée |
 | :--- | :--- | :--- | :--- |
-| **`@architect`** | `Cargo.toml`, `docs/`, `crates/gba-core/` | Définir les traits, types partagés, le `Scheduler` et arbitrer les blocages. | [`architect.md`](./architect.md) |
+| **`@architect`** | `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/` | Définir les traits, types partagés, le `Scheduler` et arbitrer les blocages. | [`architect.md`](./architect.md) |
 | **`@dev-core`** | `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/` | Implémenter le CPU `ARM7TDMI`, le bus mémoire, les timers, le DMA, les IRQ et la CLI headless. | [`dev-core.md`](./dev-core.md) |
 | **`@dev-media`** | `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/` | Implémenter le rendu scanline, le mixage audio FIFO et l'interface desktop. | [`dev-media.md`](./dev-media.md) |
 | **`@dev-mcp`** | `crates/gba-mcp/` | Développer le *Ring-Buffer* Time-Travel, le désassembleur et le serveur MCP. | [`dev-mcp.md`](./dev-mcp.md) |
@@ -12,6 +12,23 @@
 
 ## Règles de collaboration
 
-1. **Cloisonnement strict :** Aucun agent développeur ne modifie `gba-core` ou `tests/`. Toute évolution d'interface passe par une demande à `@architect`.
+1. **Cloisonnement strict :** Aucun agent développeur ne modifie `gba-core`, ni **affaiblit** `tests/` (ajout d'un `#[ignore]` bloqué en CI). Le *retrait* d'un `#[ignore]` après livraison reste autorisé (`../workflow/git-workflow.md` §3, étape 3). Toute évolution d'interface passe par une demande à `@architect`.
 2. **TDD piloté par spécifications :** `@qa-reviewer` livre les tests d'intégration sur `main` (marqués `#[ignore = "WIP"]`) *avant* que l'agent développeur n'ouvre sa branche `feat/`.
 3. **Validation automatique :** Aucune Pull Request n'est soumise sans validation complète de `scripts/gate.sh` (voir [`../workflow/quality-gates.md`](../workflow/quality-gates.md)).
+
+## Activation dans OpenCode
+
+Les 5 rôles sont des agents **`mode: all`** définis dans
+[`.opencode/agents/`](../../.opencode/agents/) :
+
+- **Agent principal** — ouvrir une session puis sélectionner le rôle
+  (« je travaille comme `@dev-core` ») : le prompt système, le périmètre et la
+  checklist de revue sont alors chargés d'emblée.
+- ***Subagent*** — l'agent en cours délègue via l'outil `subagent` (usage
+  attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le contexte).
+
+Les `permissions` de chaque agent refusent l'édition hors périmètre ; c'est un
+**garde-fou de courtoisie** (une commande shell peut le contourner), le contrôle
+réel restant `scripts/check-perimeter.sh` en CI. Config chargée depuis le
+*canonical checkout* : les agents sont donc disponibles même dans un worktree
+avant fusion.
