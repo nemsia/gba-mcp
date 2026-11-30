@@ -29,6 +29,10 @@ use crate::registers::{CpuMode, FLAG_C, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
 /// Cycles par instruction en mémoire plate (placeholder Sprint 1).
 const CYCLES_PER_INSTRUCTION: u64 = 1;
 
+/// Limite haute de la région BIOS (16 Ko) pour le suivi de la région
+/// d'exécution (protection BIOS — ADR-004 §2).
+const BIOS_EXEC_LIMIT: u32 = 0x4000;
+
 impl<B: Bus> Cpu<B> {
     /// Exécute la prochaine instruction et retourne les cycles consommés
     /// (ajoutés au compteur de [`Cpu::cycle`]).
@@ -49,6 +53,14 @@ impl<B: Bus> Cpu<B> {
             self.cycles = self.cycles.saturating_add(CYCLES_PER_INSTRUCTION);
             return CYCLES_PER_INSTRUCTION;
         }
+
+        // Protection BIOS (ADR-004 §2) : le bus suit la région d'exécution
+        // du PC — à la sortie de la région BIOS, `self.prefetch` (mot à
+        // `PC+8` de la dernière instruction exécutée en BIOS) devient le
+        // *dernier opcode fetché* que les lectures de données restituent
+        // (GBATEK « BIOS Readonly Memory » ; mGBA `GBASetActiveRegion`).
+        self.bus
+            .set_bios_exec(fetch < BIOS_EXEC_LIMIT, self.prefetch);
 
         let thumb = self.registers.flag(FLAG_T);
 
@@ -1263,6 +1275,12 @@ impl<B: Bus> Cpu<B> {
     /// Les autres appels restent des **no-op explicites** (`Halt`,
     /// `IntrWait` : IRQ/PPU requis — tickets ultérieurs).
     fn exec_swi(&mut self, comment: u32) -> u64 {
+        // Protection BIOS : tout SWI ferait entrer le matériel dans la
+        // région BIOS (vecteur `08h`) puis en ressortir par `movs pc, lr`
+        // (`188h`) — le dernier opcode fetché devient le mot pré-fetché à
+        // `190h` (contrat `Bus::note_swi`), même pris en charge en HLE.
+        self.bus.note_swi();
+
         // Deux conventions de numéro : bits 16:23 (GBATEK, `swi 0x060000`)
         // et commentaire direct (< 0x100, certains assembleurs).
         let number = if comment < 0x100 {
@@ -1332,17 +1350,23 @@ impl<B: Bus> Cpu<B> {
     /// - **16 bits** : `LDRH/STRH` — lecture impaire = `LDRH [pair] ROR 8`
     ///   (octet de l'adresse impaire en poids faible), écriture impaire =
     ///   alignement forcé vers le bas ;
-    /// - **source atteignant le BIOS** : rejet silencieux.
+    /// - **source atteignant le BIOS area** (`00000000h-01FFFFFFh`) :
+    ///   rejet silencieux (GBATEK « BIOS Memory Copy », cf. `bus_copy`).
     ///
     /// Le coût en cycles n'est pas modélisé (waitstates : S2-12).
     fn bus_copy(&mut self, src: u32, dst: u32, count: u32, fill: bool, wide: bool) {
-        const BIOS_END: u32 = 0x0000_4000;
+        // GBATEK « BIOS Memory Copy » : « silently reject to do anything if
+        // the source start or end addresses are reaching into the BIOS
+        // area » — la *BIOS area* couvre le slot complet
+        // `00000000h-01FFFFFFh` (BIOS + inutilisé, carte GBATEK) : la suite
+        // « BIOS out-of-bounds load » (source `10000h`) attend une copie
+        // REJETÉE (attentes `{ 0 }`) — une copie lirait le bus ouvert
+        // (`GBALoadBad` ≠ 0 chez mGBA). Le débordement (fin < début)
+        // recule jusqu'à l'adresse 0 : rejet aussi.
+        const BIOS_AREA_END: u32 = 0x0200_0000;
         let unit = if wide { 4_u32 } else { 2_u32 };
         let end = src.wrapping_add(count.wrapping_mul(unit));
-        // GBATEK : « these two functions will silently reject to do anything
-        // if the source start or end addresses are reaching into the BIOS
-        // area » — le débordement (fin < début) recule jusqu'à l'adresse 0.
-        if src < BIOS_END || (end < src && end > 0) {
+        if src < BIOS_AREA_END || (end < src && end > 0) {
             return;
         }
 

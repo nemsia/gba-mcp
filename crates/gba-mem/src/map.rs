@@ -138,6 +138,13 @@ pub struct MemoryMap {
     oam: Vec<u8>,
     rom: Vec<u8>,
     sram: Vec<u8>,
+    /// **Protection BIOS** (GBATEK « BIOS Readonly Memory ») : le *dernier
+    /// opcode fetché* — les lectures de données vers la région BIOS hors
+    /// exécution le restituent (lanes par adresse, mGBA `biosPrefetch`).
+    bios_prefetch: u32,
+    /// Le CPU exécute-t-il actuellement dans la région BIOS ? (Fetch et
+    /// accès PC-relatifs du dispatch IRQ lisent alors l'image brute.)
+    bios_exec: bool,
     /// Ordonnanceur partagé (ADR-004 §1 : le bus en est propriétaire).
     scheduler: Scheduler,
     /// Prochaine scanline dont le HBlank sera émis (0..228).
@@ -236,6 +243,10 @@ impl MemoryMap {
             timer_fraction: [0; 4],
             dma_bus: 0,
             open_bus: 0,
+            // Protection BIOS (GBATEK, ADR-004 §2) : pas de SWI ni de
+            // sortie de région exécutée au démarrage → 0 (iso mGBA).
+            bios_prefetch: 0,
+            bios_exec: false,
         }
     }
 
@@ -917,6 +928,18 @@ impl Bus for MemoryMap {
                 // et non 0.
                 None => oob_rom_byte(addr),
             },
+            // Protection BIOS (GBATEK « BIOS Readonly Memory », ADR-004
+            // §2) : hors exécution, la région BIOS restitue le **dernier
+            // opcode fetché** isolé par lane selon l'adresse (mGBA
+            // `GBALoad8` : `biosPrefetch >> ((addr & 3) * 8)`) — les
+            // lectures 16/32 bits s'assemblent par ce chemin. Dans la
+            // région `>= 4000h` (slot BIOS hors image), comportement
+            // inchangé : `is_unused` du CPU intercepte les accès données.
+            Some((Region::Bios, _))
+                if !self.bios_exec && addr < u32::try_from(BIOS_SIZE).unwrap_or(u32::MAX) =>
+            {
+                u8::try_from((self.bios_prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
+            }
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
         }
@@ -1101,6 +1124,39 @@ impl Bus for MemoryMap {
     fn load_rom(&mut self, image: &[u8]) {
         self.rom.clear();
         self.rom.extend_from_slice(image);
+    }
+
+    /// Chargement d'image BIOS (16 Ko, placement manuel — ADR-003) :
+    /// remplacement **direct** de la région `bios` (le stub de dispatch
+    /// IRQ S2-10 est octet-identique au vrai BIOS à `18h`/`128h-13Ch`, le
+    /// reste de l'image apporte notamment la séquence de retour SWI
+    /// `188h-190h`). Au-delà de 16 Ko, l'image est tronquée.
+    fn load_bios(&mut self, image: &[u8]) {
+        let len = image.len().min(BIOS_SIZE);
+        if let (Some(slot), Some(bytes)) = (self.bios.get_mut(0..len), image.get(0..len)) {
+            slot.copy_from_slice(bytes);
+        }
+    }
+
+    /// Région d'exécution du CPU (mGBA `GBASetActiveRegion`) : à la
+    /// **sortie** de la région BIOS, `prefetch` (mot à `PC+8` de la
+    /// dernière instruction exécutée en BIOS) devient le *dernier opcode
+    /// fetché* — valeur restituée ensuite par les lectures de données.
+    fn set_bios_exec(&mut self, in_bios: bool, prefetch: u32) {
+        if self.bios_exec && !in_bios {
+            self.bios_prefetch = prefetch;
+        }
+        self.bios_exec = in_bios;
+    }
+
+    /// Fin d'un SWI HLE : le BIOS matériel serait revenu par `movs pc, lr`
+    /// (`188h`) — le pipeline pré-fetche `[18Ch, 190h]`, donc le *dernier
+    /// opcode fetché* est le mot à `190h` de l'image (`E3A02004`, identique
+    /// image officielle / HLE-BIOS mGBA — suite « BIOS load »).
+    fn note_swi(&mut self) {
+        if let Some(word) = self.bios.get(0x190..0x194) {
+            self.bios_prefetch = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+        }
     }
 
     fn write32(&mut self, addr: u32, value: u32) {

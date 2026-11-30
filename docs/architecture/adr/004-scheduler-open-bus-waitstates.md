@@ -44,18 +44,25 @@ structurantes avant les tickets S2-02 à S2-08 :
   même mécanisme que `tick`/`irq_pending`) ; `Cpu::step_instruction` pousse
   la valeur avant chaque instruction (pipeline à deux profondeurs : Thumb =
   demi-mot à `fetch + 4`, ARM = mot à `fetch + 8`).
-- **Portée (2ᵉ révision, S2-10) :** les preuves sont désormais reçues pour
-  **trois canaux** :
+- **Portée (3ᵉ révision, S2-10) :** les preuves sont désormais reçues pour
+  **quatre canaux** :
   1. **I/O** : open bus = pré-fetch (PR `feat/mem-io-read`) ;
   2. **DMA** sur BIOS/mémoires inutilisées : **traces** du bus — dernière
      unité réellement transférée (PR `fix/mem-dma-gbatek`) ;
   3. **CPU** sur mémoires inutilisées (`00004000h-01FFFFFFh`,
      `10000000h+`) : **pré-fetch assemblé** — ARM `[$+8]`, Thumb `[$+4]`
-     dupliqué + rotation/isolement d'adresse (PR `feat/cpu-open-bus-unused`).
-  Il **reste** : la **protection BIOS** (lecture avec PC hors BIOS =
-  dernier opcode BIOS fetché — nécessite une image BIOS réelle, ticket
-  dédié) et l'ouverture éventuelle du pré-fetch aux autres régions déjà
-  couvertes par des preuves spécifiques.
+     dupliqué + rotation/isolement d'adresse (PR `feat/cpu-open-bus-unused`) ;
+  4. **Protection BIOS** (lecture avec PC hors BIOS = *dernier opcode
+     fetché*) : **prouvée** par `suite.gba` avec l'image officielle
+     (`roms/gba_bios.bin`, MD5 `a860e8c0b6d573d191e4ec7db1b1e4f6`,
+     placement manuel ADR-003) — les 10 attentes de la section
+     « BIOS load » (`04 20 A0 E3` décalé par les rotations ARM7) valident
+     le modèle mGBA `biosPrefetch` : capture à la sortie de la région
+     exécutée (mot à `PC+8`) + `movs pc, lr` (`188h`) après SWI → pré-fetch
+     `[18Ch, 190h]` = `E3A02004` (PR `arch/bios-protection` +
+     `feat/mem-bios-protection`) — **suite Memory : 10 → 0 échec**.
+  Il **reste** éventuellement l'ouverture du pré-fetch aux autres régions
+  déjà couvertes par des preuves spécifiques (aucune attente en attente).
 - La continuité des `FlatBus` d'ADR-003 est préservée : `open_bus` vaut `0`
   tant que le CPU ne l'a pas poussé — les 2 suites de référence restent à
   100 %.
