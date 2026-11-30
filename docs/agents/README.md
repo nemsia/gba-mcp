@@ -31,7 +31,11 @@ Les 5 rôles sont des agents **`mode: all`** définis dans
   attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le contexte).
 
 Les `permissions` de chaque agent refusent l'édition hors périmètre ; c'est un
-**garde-fou de courtoisie** (une commande shell peut le contourner), le contrôle
-réel restant `scripts/check-perimeter.sh` en CI. Config chargée depuis le
-*canonical checkout* : les agents sont donc disponibles même dans un worktree
-avant fusion.
+**garde-fou de courtoisie** (une commande shell le contourne), le complément
+documentaire étant `scripts/check-perimeter.sh`.
+
+> **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
+> vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
+> **avant** l'ajout de `.opencode/agents/` ne les contient donc pas tant que la
+> branche n'est pas fusionnée — création de worktree à faire *après*, ou merge
+> préalable.

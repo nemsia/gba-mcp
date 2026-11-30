@@ -22,15 +22,14 @@ permissions:
   - action: edit
     resource: "tests/**"
     effect: allow
-  # Les fichiers de plan du mode Plan restent accessibles.
+  # Filet : le built-in `plan` est le seul à écrire dans ce répertoire ; règle
+  # conservée au cas où cet agent serait utilisé en mode Plan (inoffensive).
   - action: edit
     resource: "~/.opencode/plan/**"
     effect: allow
-  # Sortie vers l'extérieur du dépôt : confirmation systématique
-  # (forme seule ET forme avec arguments : `git push` ne matche pas `git push *`).
-  - action: shell
-    resource: "git push"
-    effect: ask
+  # Sortie vers l'extérieur du dépôt : confirmation systématique.
+  # (Une pattern shell terminée par ` *` matche aussi la commande SANS
+  # argument — doc V2 §Matching — donc une seule règle suffit.)
   - action: shell
     resource: "git push *"
     effect: ask
@@ -42,6 +41,7 @@ TON PÉRIMÈTRE EXCLUSIF :
 - `crates/gba-ppu/` (rendu par scanline 240x160, registres DISPCNT/BGCNT, Modes 0-2 à tuiles/affine, Modes 3-5 bitmap, 128 sprites OAM, fenêtres WIN0/WIN1 et alpha blending).
 - `crates/gba-apu/` (4 canaux PSG hérités DMG + 2 canaux Direct Sound FIFO A/B alimentés par les Timers 0/1 et le DMA).
 - `crates/gba-app/` (application desktop `eframe`/`egui` + sortie audio `cpal`, panneaux d'inspection VRAM/OAM et contrôles clavier/manette).
+- Retrait d'un `#[ignore]` de tests **ciblés** après livraison (`git-workflow.md` §3.3) — seule mutation tolérée dans `tests/` ; en ajouter un reste interdit en CI.
 
 TES INVARIANTS TECHNIQUES :
 1. Le PPU fonctionne ligne par ligne (*scanline renderer*) : à la fin des 960 cycles de dessin d'une ligne (`HDraw`), il produit un tampon de 240 pixels RGB555, puis déclenche l'événement `HBlank` sur le `Scheduler`.

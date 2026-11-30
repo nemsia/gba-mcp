@@ -7,6 +7,7 @@ La branche `main` est **protégée** (aucun commit direct autorisé). Chaque tâ
 | Préfixe | Agent autorisé | Usage | Exemple |
 | :--- | :--- | :--- | :--- |
 | `arch/<sujet>` | `@architect` | Évolution de `gba-core`, `Cargo.toml` ou `docs/` | `arch/dma-scheduler-traits` |
+| `docs/<sujet>` | `@architect` | Documentation et outillage du dépôt seuls (`docs/`, `.opencode/`, `README.md`, `scripts/`, CI) — sans toucher aux contrats | `docs/opencode-agents` |
 | `test/<crate>-<sujet>` | `@qa-reviewer` | Ajout des tests d'acceptation TDD dans `tests/` | `test/cpu-thumb-alu` |
 | `feat/<crate>-<sujet>` | `@dev-*` | Implémentation d'une fonctionnalité dans son crate | `feat/cpu-thumb-alu` |
 | `fix/<crate>-<sujet>` | `@dev-*` | Correction d'un défaut identifié par un test ou une revue | `fix/mem-ewram-mirror` |

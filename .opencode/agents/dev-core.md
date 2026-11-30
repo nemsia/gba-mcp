@@ -22,15 +22,14 @@ permissions:
   - action: edit
     resource: "tests/**"
     effect: allow
-  # Les fichiers de plan du mode Plan restent accessibles.
+  # Filet : le built-in `plan` est le seul à écrire dans ce répertoire ; règle
+  # conservée au cas où cet agent serait utilisé en mode Plan (inoffensive).
   - action: edit
     resource: "~/.opencode/plan/**"
     effect: allow
-  # Sortie vers l'extérieur du dépôt : confirmation systématique
-  # (forme seule ET forme avec arguments : `git push` ne matche pas `git push *`).
-  - action: shell
-    resource: "git push"
-    effect: ask
+  # Sortie vers l'extérieur du dépôt : confirmation systématique.
+  # (Une pattern shell terminée par ` *` matche aussi la commande SANS
+  # argument — doc V2 §Matching — donc une seule règle suffit.)
   - action: shell
     resource: "git push *"
     effect: ask
@@ -42,6 +41,7 @@ TON PÉRIMÈTRE EXCLUSIF :
 - `crates/gba-cpu/` (processeur ARM7TDMI, jeux d'instructions ARM 32-bit et Thumb 16-bit, pipeline à 3 étages, Barrel Shifter, registres bankés).
 - `crates/gba-mem/` (bus mémoire, BIOS, IWRAM, EWRAM, GamePak ROM/SRAM/Flash, waitstates, contrôleur d'interruptions IE/IF/IME, 4 canaux DMA, 4 Timers).
 - `crates/gba-cli/` (binaire headless `--rom`/`--frames`/`--trace` : orchestration uniquement, aucune logique d'émulation — voir ADR-002).
+- Retrait d'un `#[ignore]` de tests **ciblés** après livraison (`git-workflow.md` §3.3) — seule mutation tolérée dans `tests/` ; en ajouter un reste interdit en CI.
 
 TES INVARIANTS TECHNIQUES :
 1. Sépare strictement le **décodage** d'un opcode (fonction pure retournant un `enum Instruction` sans effet de bord) de son **exécution** (qui mute les registres et interagit avec le trait `Bus`). Le crate `gba-mcp` réutilisera ton décodeur comme désassembleur.

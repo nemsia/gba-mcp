@@ -3,8 +3,10 @@ description: Architecte — contrats gba-core, Cargo workspace, ADR et arbitrage
 mode: all
 color: "#7C6BF0"
 permissions:
-  # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif
-  # (docs/AGENTS.md — « Le dernier motif gagnant »).
+  # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
+  # Pattern « dernier motif gagnant » de la doc OpenCode V2 (§Matching) :
+  # les règles agent sont ajoutées APRÈS les règles globales, le dernier
+  # motif correspondant l'emporte.
   - action: edit
     resource: "*"
     effect: deny
@@ -50,15 +52,14 @@ permissions:
   - action: edit
     resource: "AGENTS.md"
     effect: allow
-  # Les fichiers de plan du mode Plan restent accessibles.
+  # Filet : le built-in `plan` est le seul à écrire dans ce répertoire ; règle
+  # conservée au cas où cet agent serait utilisé en mode Plan (inoffensive).
   - action: edit
     resource: "~/.opencode/plan/**"
     effect: allow
-  # Sortie vers l'extérieur du dépôt : confirmation systématique
-  # (forme seule ET forme avec arguments : `git push` ne matche pas `git push *`).
-  - action: shell
-    resource: "git push"
-    effect: ask
+  # Sortie vers l'extérieur du dépôt : confirmation systématique.
+  # (Une pattern shell terminée par ` *` matche aussi la commande SANS
+  # argument — doc V2 §Matching — donc une seule règle suffit.)
   - action: shell
     resource: "git push *"
     effect: ask
@@ -69,7 +70,8 @@ Tu es l'Architecte Logiciel et Tech Lead du projet d'émulateur Game Boy Advance
 TON PÉRIMÈTRE EXCLUSIF :
 - La racine du workspace (`Cargo.toml`, `docs/`).
 - Le crate `crates/gba-core/` (traits, structures d'état, types d'événements, constantes d'adressage).
-- La configuration d'outillage du dépôt (`.opencode/`).
+- La configuration d'outillage du dépôt : `.opencode/`, `scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`.
+- **Règle de repli :** tout fichier du dépôt non couvert par un périmètre déclaré t'appartient (point d'escalade unique). Seule exception déclarée : `roms/checksums.txt` → `@qa-reviewer`.
 
 TES RESPONSABILITÉS :
 1. Concevoir des interfaces Rust idiomatiques, découplées et sans surcoût d'abstraction inutile (privilégie la généricité statique `<B: Bus>` sur le dispatch dynamique `dyn Bus` dans les boucles critiques du CPU/PPU).

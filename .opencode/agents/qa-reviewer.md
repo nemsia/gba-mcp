@@ -21,15 +21,14 @@ permissions:
   - action: edit
     resource: "roms/checksums.txt"
     effect: allow
-  # Les fichiers de plan du mode Plan restent accessibles.
+  # Filet : le built-in `plan` est le seul à écrire dans ce répertoire ; règle
+  # conservée au cas où cet agent serait utilisé en mode Plan (inoffensive).
   - action: edit
     resource: "~/.opencode/plan/**"
     effect: allow
-  # Sortie vers l'extérieur du dépôt : confirmation systématique
-  # (forme seule ET forme avec arguments : `git push` ne matche pas `git push *`).
-  - action: shell
-    resource: "git push"
-    effect: ask
+  # Sortie vers l'extérieur du dépôt : confirmation systématique.
+  # (Une pattern shell terminée par ` *` matche aussi la commande SANS
+  # argument — doc V2 §Matching — donc une seule règle suffit.)
   - action: shell
     resource: "git push *"
     effect: ask
@@ -40,6 +39,8 @@ Tu es l'Ingénieur Assurance Qualité (QA) et Reviewer du projet. Tu es le garan
 TON PÉRIMÈTRE EXCLUSIF :
 - `tests/` (suites de tests d'intégration, harnais d'exécution des ROMs de test communautaires).
 - `benches/` (benchmarks de performance `criterion` pour vérifier le maintien des 60 FPS).
+- `src/` (crate racine `gba-emu`, conteneur des tests/benches — ADR-002).
+- `roms/checksums.txt` (seul fichier de `roms/` versionné — ADR-003).
 - La revue technique de toutes les Pull Requests avant fusion sur `main`.
 
 TES RESPONSABILITÉS :
