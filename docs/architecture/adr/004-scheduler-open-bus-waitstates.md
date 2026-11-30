@@ -109,10 +109,29 @@ pub trait Bus {
     en TDD (`tests/cpu_exec_arm.rs`, RED 17 → GREEN 6) ; le chemin Thumb
     était épargné car il réutilise le `raw` déjà lu.
     **verdict : Timing 304 → 758/2020, total 3726 → 4246**.
-  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14 — colonnes `P`
-    encore fausses), cycles MUL (`ARM_WAIT_SMUL`, 498 échecs), granularité
-    *intra-instruction* des Timers (Calibration +2 cycles constants, qui
-    s'annulent dans `value − calibration`), LDM/STM exact, DMA (286).
+  - **cycles MUL (S2-13, livré)** : GBATEK « 1S+mI » — `m` = 1..4 selon
+    les bits de poids fort de **Rs** (signé : 0 *ou* 1, non signé : 0
+    seul), `+1I` MLA/UMULL/SMULL, `+2I` UMLAL/SMLAL — **plus** l'attente
+    `N − S` que mGBA ajoute même sans accès de données
+    (`DEFINE_MULTIPLY_INSTRUCTION_*`). `multiply_wait()` + la règle
+    Thumb (comptée sur **Rd original**, mGBA `ARM_WAIT_SMUL(rd, 0)`).
+    **verdict : Timing 758 → 976/2020.**
+    - **preuve de justesse** : 498 − 218 = **280** = exactement le nombre
+      de colonnes **prefetch** des tests MUL (50×4 + 10×8). Toutes les
+      colonnes non-`P` passent : il ne reste que le bit 14.
+    - la suite `Multiply long tests` (52/72) est **inchangée** → ses 20
+      échecs ne sont **pas** des cycles (valeur/opcode), à traiter hors
+      S2-12.
+  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14) — désormais le
+    seul reste des colonnes `P`, **280 échecs MUL** + l'essentiel des
+    autres familles ; granularité *intra-instruction* des Timers
+    (Calibration +2 cycles constants, qui s'annulent dans
+    `value − calibration`), LDM/STM exact, cycles SWI, DMA (286).
+  - **note DMA** : les tests `dma.c` lisent la **SRAM comme source**, où
+    `savprintf` journalise — leur verdict dépend du contenu du journal
+    (mesuré : 952 → 937 au parcours complet, mais **941 → 941** quand la
+    suite tourne seule avec une SRAM vierge). C'est un artefact du harnais
+    de `suite.gba`, pas une régression d'émulation.
 
 ### 4. Cible de trame
 

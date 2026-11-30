@@ -33,6 +33,31 @@ const CYCLES_PER_INSTRUCTION: u64 = 1;
 /// d'exécution (protection BIOS — ADR-004 §2).
 const BIOS_EXEC_LIMIT: u32 = 0x4000;
 
+/// Attente interne d'une multiplication — GBATEK « Execution Time: 1S+mI »
+/// (§ Multiply) : `m` dépend des bits de poids fort de **Rs** — 1 si les
+/// bits 31:8 sont tous à 0 (ou tous à 1 pour une opération **signée**),
+/// 2 pour 31:16, 3 pour 31:24, 4 sinon.
+///
+/// `base` porte les cycles propres à l'instruction : MUL `0`, MLA `+1I`,
+/// UMULL/SMULL `+1I`, UMLAL/SMLAL `+2I` — exactement les `WAIT` que mGBA
+/// passe à `ARM_WAIT_SMUL` / `ARM_WAIT_UMUL` (dont la règle `m` est
+/// signée pour les premiers, non signée pour les seconds).
+fn multiply_wait(rs: u32, signed: bool, base: u64) -> u64 {
+    const MASKS: [(u32, u32); 3] = [
+        (0xFFFF_FF00, 0xFFFF_FF00),
+        (0xFFFF_0000, 0xFFFF_0000),
+        (0xFF00_0000, 0xFF00_0000),
+    ];
+    let m = MASKS
+        .iter()
+        .position(|&(mask, ones)| {
+            let high = rs & mask;
+            high == 0 || (signed && high == ones)
+        })
+        .map_or(4, |index| index + 1);
+    base + m as u64
+}
+
 impl<B: Bus> Cpu<B> {
     /// Exécute la prochaine instruction et retourne les cycles consommés
     /// (ajoutés au compteur de [`Cpu::cycle`]).
@@ -424,7 +449,10 @@ impl<B: Bus> Cpu<B> {
             self.registers.set_flag(FLAG_Z, value == 0);
             // ARM7 : C et V sont imprévisibles sur MUL -> inchangés.
         }
+        // GBATEK « 1S+mI » : `m` sur Rs, MLA ajoute `+1I` (base 1).
         CYCLES_PER_INSTRUCTION
+            + multiply_wait(multiplier, true, u64::from(accumulate))
+            + self.region_penalty(fetch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -465,7 +493,10 @@ impl<B: Bus> Cpu<B> {
             self.registers.set_flag(FLAG_N, value >> 63 == 1);
             self.registers.set_flag(FLAG_Z, value == 0);
         }
-        CYCLES_PER_INSTRUCTION
+        // GBATEK « 1S+mI+1I » (UMULL/SMULL) ou « +2I » (UMLAL/SMLAL) ;
+        // la règle `m` suit le signe de l'opération.
+        let base = u64::from(accumulate) + 1;
+        CYCLES_PER_INSTRUCTION + multiply_wait(right, signed, base) + self.region_penalty(fetch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -735,6 +766,18 @@ impl<B: Bus> Cpu<B> {
         } else {
             self.registers.get(usize::from(index)).unwrap_or(0)
         }
+    }
+
+    /// Attente `N − S` de la région d'exécution (mGBA
+    /// `activeNonseqCycles* − activeSeqCycles*`).
+    ///
+    /// Servie par les load/store **et** — contrairement à ce que le nom
+    /// suggère — par les multiplications, qui n'ont pourtant aucun accès
+    /// de données : mGBA termine chaque macro
+    /// `DEFINE_MULTIPLY_INSTRUCTION_*` par ce terme.
+    fn region_penalty(&mut self, fetch: u32) -> u64 {
+        let thumb = self.registers.flag(FLAG_T);
+        self.bus.access_penalty_cycles(fetch, thumb)
     }
 
     /// Résout un opérande décodé et retourne `(valeur, retenue sortante du
@@ -1125,6 +1168,7 @@ impl<B: Bus> Cpu<B> {
         let left = self.operand_reg(rd, fetch, 4);
         let right = self.operand_reg(rs, fetch, 4);
         let carry_in = self.registers.flag(FLAG_C);
+        let mut cycles = CYCLES_PER_INSTRUCTION;
 
         match op {
             // Décalages par registre : quantité masquée sur 8 bits.
@@ -1145,6 +1189,11 @@ impl<B: Bus> Cpu<B> {
                 let result = left.wrapping_mul(right);
                 self.set_reg(rd, result);
                 self.set_flags_result(result, None, None);
+                // GBATEK « 1S+mI » : `m` dépend de **Rd original** (mGBA
+                // `ARM_WAIT_SMUL(cpu->gprs[rd], 0)`) — pas de Rs.
+                cycles = CYCLES_PER_INSTRUCTION
+                    + multiply_wait(left, true, 0)
+                    + self.region_penalty(fetch);
             }
             // Soustraction par zéro.
             ThumbAluOp::Neg => {
@@ -1175,7 +1224,7 @@ impl<B: Bus> Cpu<B> {
                 self.set_flags_result(result, carry, overflow);
             }
         }
-        CYCLES_PER_INSTRUCTION
+        cycles
     }
 
     /// PUSH (STMDB) / POP (LDMIA) au format 14.

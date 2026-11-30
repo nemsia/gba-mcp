@@ -541,3 +541,85 @@ fn la_ram_n_est_pas_touchee_par_le_chargement_de_rom() {
     assert_eq!(cpu.bus_mut().read32(0x0200_0000), 0);
     assert_eq!(cpu.bus_mut().read8(ROM_BASE), 0x00); // MOV r0, r0 -> 0x00 little-endian
 }
+
+/// Coûts **MUL / MLA / MULL** — GBATEK « Execution Time: 1S+mI ».
+///
+/// `m` dépend des bits de poids fort de **Rs** : 1 si les bits 31:8 sont
+/// tous à 0 — ou tous à 1 en **signé** —, 2 pour 31:16, 3 pour 31:24,
+/// 4 sinon. GBATEK p.12491. Les cas particuliers s'ajoutent en `+I` :
+/// MLA `+1I`, UMULL/SMULL `+1I`, UMLAL/SMLAL `+2I`.
+///
+/// mGBA ajoute en outre l'attente **`N − S`** de la région d'exécution
+/// (`DEFINE_MULTIPLY_INSTRUCTION_*` se termine par
+/// `activeNonseqCycles32 - activeSeqCycles32`) **même sans accès de
+/// données** — c'est ce terme que notre modèle ne comptait pas.
+///
+/// WAITCNT = 0 → ROM : `S32 = 5`, `N32 = 7`, donc `N − S = 2`.
+/// Le total vaut donc `1 + 5 + wait + 2`.
+#[test]
+fn mul_arm_coute_1_plus_s_plus_m_plus_penalite() {
+    // MUL r3, r2 (encodage 2 opérandes : Rs = Rd = r3).
+    let mut cpu = une_machine(&[0xE003_0392]);
+    cpu.registers_mut().set(3, 0x1200_0000); // 31:8 ni nuls ni tous à 1
+    assert_eq!(
+        cpu.step_instruction(),
+        12,
+        "MUL Rs=0x12000000 -> m=4 : 1 + 5 + 4 + 2"
+    );
+
+    let mut cpu = une_machine(&[0xE003_0392]);
+    cpu.registers_mut().set(3, 0xFFFF_FFFF); // signé : 31:8 tous à 1
+    assert_eq!(
+        cpu.step_instruction(),
+        9,
+        "MUL Rs=0xFFFFFFFF -> m=1 (signé) : 1 + 5 + 1 + 2"
+    );
+}
+
+/// MLA ajoute `+1I` au m de MUL (GBATEK : `1S+(m+1)I`).
+#[test]
+fn mla_ajoute_un_cycle_d_accumulation() {
+    let mut cpu = une_machine(&[0xE020_2391]); // MLA r0, r1, r3, r2
+    cpu.registers_mut().set(3, 0xFFFF_FFFF);
+
+    assert_eq!(
+        cpu.step_instruction(),
+        10,
+        "MLA : base 1 + m=1 -> 1 + 5 + 2 + 2"
+    );
+}
+
+/// La règle `m` diffère entre **signé** et **non signé** : pour
+/// `0xFFFFFFFF`, SMULL voit des bits 31:8 tous à 1 (`m = 1`) alors que
+/// UMULL exige des zéros (`m = 4`).
+#[test]
+fn mull_distingue_les_regles_signee_et_non_signee() {
+    let mut cpu = une_machine(&[0xE0C5_4392]); // SMULL r4, r5, r2, r3
+    cpu.registers_mut().set(3, 0xFFFF_FFFF);
+    assert_eq!(
+        cpu.step_instruction(),
+        10,
+        "SMULL signé : base 1 + m=1 -> 1 + 5 + 2 + 2"
+    );
+
+    let mut cpu = une_machine(&[0xE085_4392]); // UMULL r4, r5, r2, r3
+    cpu.registers_mut().set(3, 0xFFFF_FFFF);
+    assert_eq!(
+        cpu.step_instruction(),
+        13,
+        "UMULL non signé : base 1 + m=4 -> 1 + 5 + 5 + 2"
+    );
+}
+
+/// UMLAL/SMLAL accumulent sur 64 bits : `+2I` (GBATEK `1S+mI+2I`).
+#[test]
+fn umlal_ajoute_deux_cycles_d_accumulation_64_bits() {
+    let mut cpu = une_machine(&[0xE0A5_4392]); // UMLAL r4, r5, r2, r3
+    cpu.registers_mut().set(3, 0xFFFF_FFFF);
+
+    assert_eq!(
+        cpu.step_instruction(),
+        14,
+        "UMLAL non signé : base 2 + m=4 -> 1 + 5 + 6 + 2"
+    );
+}
