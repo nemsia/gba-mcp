@@ -14,10 +14,13 @@ Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 ## Activation
 
 Agent `mode: all` : sélectionnable comme agent principal d'une session
-(« je travaille comme `@architect` »), ou lancé en *subagent* par l'agent en cours.
+(« je travaille comme `@architect` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
 
-Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
-périmètre est **refusée par l'outil**.
+Les permissions OpenCode matérialisent le périmètre ci-dessus : `@architect` est le
+**seul** rôle dont l'édition n'est **jamais** refusée — c'est la règle de repli
+(voir ci-dessous). Sortir du dépôt exige en revanche une confirmation
+(`external_directory → ask`).
 
 > **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
 > commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
@@ -31,7 +34,7 @@ périmètre est **refusée par l'outil**.
 > [`../AGENTS.md`](../AGENTS.md). Seule exception déclarée :
 > `roms/checksums.txt` → `@qa-reviewer`.
 >
-> Elle est **matérialisée** par la règle `edit * → allow` placée en **dernière
-> position** : `@architect` est ainsi le seul rôle capable d'intervenir hors de
+> Elle est **matérialisée** par la règle `edit * → allow` posée en **dernière règle
+> d'édition** : `@architect` est ainsi le seul rôle capable d'intervenir hors de
 > son périmètre — voulu, puisqu'il est le point d'escalade. Les quatre autres
 > rôles restent bloqués hors périmètre par leur propre configuration.

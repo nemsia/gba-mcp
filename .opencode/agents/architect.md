@@ -4,6 +4,10 @@ mode: all
 color: "#7C6BF0"
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
+  # ⚠️ Pour @architect, ces motifs sont purement INDICATIFS : la règle
+  # `edit * → allow` en fin de liste les subsume tous (voir le repli plus bas).
+  # Ils documentent l'intention, ils ne restreignent rien — les 4 autres rôles,
+  # eux, n'ont pas cette règle finale et restent réellement bloqués.
   # Pattern « dernier motif gagnant » de la doc OpenCode V2 (§Matching) :
   # les règles agent sont ajoutées APRÈS les règles globales, le dernier
   # motif correspondant l'emporte.
@@ -79,6 +83,17 @@ permissions:
     effect: deny
   - action: subagent
     resource: "explore"
+    effect: allow
+  # Borner le repli au dépôt : `edit * → allow` ci-dessus matche aussi les
+  # chemins ABSOLUS, et `external_directory` est vérifié AVANT les règles
+  # d'édition (politique par défaut = allow). Sans cette règle, l'architecte
+  # écrirait n'importe où sur la machine sans invite. `ask` = confirmation,
+  # pas verrouillage.
+  - action: external_directory
+    resource: "*"
+    effect: ask
+  - action: external_directory
+    resource: "~/.opencode/plan/*"
     effect: allow
 ---
 

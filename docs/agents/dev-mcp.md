@@ -15,7 +15,8 @@ Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 ## Activation
 
 Agent `mode: all` : sélectionnable comme agent principal d'une session
-(« je travaille comme `@dev-mcp` »), ou lancé en *subagent* par l'agent en cours.
+(« je travaille comme `@dev-mcp` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
 périmètre est **refusée par l'outil**.

@@ -27,10 +27,13 @@ Les 5 rôles sont des agents **`mode: all`** définis dans
 - **Agent principal** — ouvrir une session puis sélectionner le rôle
   (« je travaille comme `@dev-core` ») : le prompt système, le périmètre et la
   checklist de revue sont alors chargés d'emblée.
-- ***Subagent*** — l'agent en cours délègue via l'outil `subagent` (usage
-  attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le contexte).
+- ***Subagent*** — l'agent principal **`build`** délègue via l'outil `subagent`
+  (usage attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le
+  contexte). Les 5 rôles portent `subagent * → deny` : sélectionné comme agent
+  principal, un rôle fait le travail lui-même — il ne délègue pas.
 
-Les `permissions` de chaque agent refusent l'édition hors périmètre ; c'est un
+Les `permissions` des **quatre rôles `@dev-*` et `@qa-reviewer`** refusent
+l'édition hors périmètre (`@architect` fait exception par sa règle de repli) ; c'est un
 **garde-fou de courtoisie** (une commande shell le contourne). Et
 `scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** —
 `crates/gba-core/` et l'ajout de `#[ignore]` sur `feat/*`/`fix/*`. Le reste du

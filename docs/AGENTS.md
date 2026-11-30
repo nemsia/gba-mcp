@@ -25,7 +25,7 @@ du dépôt qui ne tomberait dans aucun périmètre déclaré ci-dessus — il es
 d'escalade unique, ce qui évite tout fichier « orphelin ». Seule exception
 déclarée : `roms/checksums.txt` → `@qa-reviewer` (ADR-003).
 
-Sa configuration porte en **dernière position** une règle `edit * → allow` : c'est
+Sa configuration porte, en **dernière règle d'édition**, une règle `edit * → allow` : c'est
 la matérialisation de ce repli, et elle fait de `@architect` le **seul** rôle
 capable d'intervenir hors de son propre périmètre. C'est voulu (point
 d'escalade) ; les quatre autres rôles, eux, restent bloqués hors périmètre par
@@ -33,7 +33,10 @@ leur propre configuration.
 
 **Matérialisation :** ces périmètres sont appliqués par les `permissions` des
 agents OpenCode (`.opencode/agents/`) : toute édition hors périmètre est refusée
-par l'outil. **Ce que ça ne garantit pas :** permissions = garde-fou de
+par l'outil **pour les quatre rôles `@dev-*` et `@qa-reviewer`**. `@architect`
+fait exception par sa règle de repli (ci-dessus), et une règle
+`external_directory → ask` lui demande confirmation dès qu'il sort du dépôt.
+**Ce que ça ne garantit pas :** permissions = garde-fou de
 **courtoisie** — une commande shell (`sed -i`) les contourne, et
 `scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** (interdiction
 de toucher `crates/gba-core/` et d'**ajouter** un `#[ignore]` sur
