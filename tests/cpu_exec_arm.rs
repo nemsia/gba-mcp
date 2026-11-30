@@ -489,6 +489,32 @@ fn push_ecrit_sur_la_pile_utilisateur() {
     assert_eq!(cpu.bus_mut().read32(USER_STACK - 4), 0x1234_5678);
 }
 
+/// Coût d'une instruction ARM en ROM (WAITCNT = 0 → S32 = 5).
+///
+/// **Régression S2-12** : `step_instruction` relisait l'opcode avec
+/// `read32(fetch)` **après** `set_speculative(false)`, alors que le mot
+/// avait déjà été lu dans la fenêtre spéculative. Ce second fetch était
+/// alors comptabilisé comme un accès de données (`N + 2` = 9) plus la
+/// pénalité `N − S` (= 2) : la instruction coûtait **17 cycles au lieu
+/// de 6**, soit `2×N16 + 3` de trop par instruction ARM — mesuré sur la
+/// suite Timing (`nop` ARM : Got 17 vs 6), 1716 → 1262 échecs après
+/// correctif.
+///
+/// Le chemin Thumb était épargné : il réutilise le `raw` déjà lu.
+#[test]
+fn une_instruction_arm_en_rom_coute_1_plus_s32() {
+    // MOV r0, r0 (nop) en tête de ROM — ADR-004 §3.
+    let mut cpu = une_machine(&[0xE1A0_0000]);
+
+    let cycles = cpu.step_instruction();
+
+    assert_eq!(
+        cycles, 6,
+        "1 (interne) + S32 ROM (WAITCNT=0 → 5) : le fetch spéculatif \
+         ne doit PAS être recompté comme accès de données"
+    );
+}
+
 #[test]
 fn run_frame_consomme_une_trame_complete() {
     // Le programme est du MOV inoffensif : la trame doit se terminer au bout
