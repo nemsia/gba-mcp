@@ -6,8 +6,13 @@
    sur `main` *avant* l'ouverture de la branche `feat/*` correspondante.
 2. Tant que l'implémentation n'existe pas, un test est annoté
    `#[ignore = "WIP"]` : il doit compiler et documenter le comportement attendu.
-3. Aucune branche `feat/*` ni `fix/*` ne peut modifier ce dossier (contrôle CI :
-   `scripts/check-perimeter.sh`).
+3. Aucune branche `feat/*` ni `fix/*` ne peut **affaiblir** ce dossier : ajouter un
+   `#[ignore]` est bloqué en CI (`scripts/check-perimeter.sh`). Le **retrait**
+   d'un `#[ignore]` après livraison de l'implémentation reste autorisé
+   (`../docs/workflow/git-workflow.md` §3, étape 3).
+4. **Aucune sonde de debug ne survit à la merge** : les fichiers de sonde
+   temporaires (`zz_probe.rs` et consorts) sont supprimés sur la branche de la
+   merge, jamais documentés ici.
 
 ## Conventions de nommage
 
@@ -29,13 +34,16 @@
 | `mem_events.rs` | Branchement du `Scheduler` (S2-03) : HBlank/VBlank/fin de trame au cycle exact. |
 | `mem_dispstat.rs` | `DISPSTAT`/`VCOUNT` réels (S2-08). |
 | `mem_keypad.rs` | Registre `KEYINPUT` (S2-10) : `0x03FF` par défaut, lecture seule, injection `set_keys`. |
-| `common/mod.rs` | Bus à mémoire plate des tests (ADR-003) : BIOS/EWRAM/IWRAM/I-O/ROM. |
-| `cpu-<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`). |
-| `mem-<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
-| `ppu-<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
-| `mcp-<sujet>.rs` | Outils MCP, snapshots et rembobinage. |
+| `ref_mgba_suite.rs` | Harnais pilote des 14 suites `mgba-emu/suite` (verdict SRAM/`activeTestInfo`). |
+| `common/mod.rs` | Alias vers `gba_mem::MemoryMap`, l'unique bus du dépôt (S2-09, ADR-003 « évolution »). |
+| `cpu_<sujet>.rs` | Validation des instructions ARM/Thumb (`armwrestler-gba`, suites de référence). |
+| `mem_<sujet>.rs` | DMA, Timers, interruptions, miroirs mémoire (`gba-tests`). |
+| `ppu_<sujet>.rs` | Modes de rendu, sprites, fenêtres, blending (demos TONC). |
+| `mcp_<sujet>.rs` | Outils MCP, snapshots et rembobinage. |
 
-## État du Sprint 1 (branche `test/core-fondation`)
+La convention est au **souligné** : `cpu_armwrestler.rs`, `mem_dma.rs`, etc.
+
+## État du Sprint 1 (livré sur `main`)
 
 | Test | Statut |
 | :--- | :--- |
@@ -45,20 +53,7 @@
 | `cpu_exec_thumb.rs` | ✅ **verts** (S1-06 livré par `feat/cpu-exec-thumb`) : **18 tests** d'exécution Thumb, dont **`mul_thumb_coute_1_plus_s_plus_m_plus_penalite`** (S2-13) : le comptage MUL Thumb dépend de **Rd original** (mGBA `ARM_WAIT_SMUL(rd, 0)`). |
 | `cli_headless.rs` | ✅ **verts** (S1-08 livré par `feat/cli-headless`) : 6 tests de la CLI. |
 | `cpu_ref_roms.rs` | ✅ **2 SUITES À 100 %** : `arm.gba` (verdict r12 = 0) et `thumb.gba` (verdict r7 = 0) passent intégralement ; armwrestler reste manuel (licence). |
-
-### Blocage Sprint 1 — harnais `armwrestler-gba`
-
-La *Definition of Done* du Sprint 1 exige l'exécution headless de la suite
-`armwrestler-gba`. Le contrat d'entrée unique est livré (**ADR-001**, trait
-`gba_core::Machine`) et le type concret `gba_cpu::Cpu<B: Bus>` sait s'instancier
-sur un bus à mémoire plate. Il manque l'**exécution** : `step_instruction()`
-(pipeline à 3 étages + exécuteur, tickets S1-05 / S1-06) et l'implémentation de
-`Machine` pour `Cpu`.
-
-**Action attendue :** `@dev-core` livre `step_instruction` sur
-`feat/cpu-exec-arm` ; `@qa-reviewer` ouvre alors `test/cpu-armwrestler` avec les
-tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
-
+| `cpu_armwrestler.rs` | 🟡 **1 test, `#[ignore = "roms"]`** : la ROM (homebrew sans licence) se place manuellement en `roms/armwrestler.gba`, et l'exécution headless verrouille pour l'instant les invariants de boucle. Le **critère de verdict** (affichage VRAM) exige le PPU du Sprint 3. |
 
 ## État du Sprint 2
 
@@ -78,7 +73,17 @@ tests annotés `#[ignore = "WIP"]` que `@dev-core` fera passer.
 | `mem_waitstates.rs` | ✅ **5 verts** (S2-12 livré par `arch/waitstates` + `feat/mem-waitstates`) : coûts **GBATEK/mGBA** par région (tables WAITCNT N/S, EWRAM 3/6, interne 1), fetch/refill/pénalité, fenêtre spéculative exclue du compteur. **Suite Timing : 6 → 306/2020**, puis **758** après le correctif S2-12c, puis **976/2020** après les cycles MUL (S2-13). |
 | `cpu_open_bus.rs` | ✅ **3 verts** (S2-10 livré par `feat/cpu-open-bus-unused`) : lectures CPU des mémoires **inutilisées** = pré-fetch assemblé (ARM `[$+8]`, Thumb `[$+4]` dupliqué, isolement d'adresse — GBATEK « Unpredictable Things ») ; garde-fou `CpuSet` = 0 (attendus `{0}` de la suite). **BIOS-OOB + OOB : 10 → 0 échec.** |
 | `mem_rom.rs` | ✅ **3 verts** (S2-10 livré par `arch/bus-load-rom` + `fix/mem-rom`) : GamePak ROM **non inscriptible** (GBATEK Write « - »), chargement via `Bus::load_rom` (contrat), lecture **hors bornes** = bus cartouche `(adresse >> 1)` (attentes `suite.gba` + mGBA). **Suite « ROM store » : 42 → 0 échec.** |
-| `ref_mgba_suite.rs` | ✅ **VERT** (S2-10, **parcours 14 suites**) — **harnais pilote** : parcourt les suites par injection `KEY_A`/`KEY_B`/`KEY_DOWN`, verdict lu dans le journal **SRAM/`savprintf`** (cumulatif, tronqué à 32 Ko) et `activeTestInfo` (IWRAM `0x030000AC`). **S2-12c** : tolère les suites **sans `run()`** (Video, verdict visuel — `testId` ne s'active jamais) et publie le **verdict par suite** via les compteurs `passes`/`totalResults`. **TOTAL 4246/7002.** Requiert **`roms/gba_bios.bin`** (BIOS officiel 16 Ko, MD5 `a860e8c0b6d573d191e4ec7db1b1e4f6` — placement **manuel**, ADR-003 : chargé par `Bus::load_bios` pour la protection BIOS). |
+| `ref_mgba_suite.rs` | ✅ **VERT** (S2-10, **parcours 14 suites**) — **harnais pilote** : parcourt les suites par injection `KEY_A`/`KEY_B`/`KEY_DOWN`, verdict lu dans le journal **SRAM/`savprintf`** (cumulatif, tronqué à 32 Ko) et `activeTestInfo` (IWRAM `0x030000AC`). **S2-12c** : tolère les suites **sans `run()`** (Video, verdict visuel — `testId` ne s'active jamais) et publie le **verdict par suite** via les compteurs `passes`/`totalResults`. **TOTAL 4771/7002** (après **S2-13** cycles MUL : 4449, puis **S2-14** ArcTan : 4771). Requiert **`roms/gba_bios.bin`** (BIOS officiel 16 Ko, MD5 `a860e8c0b6d573d191e4ec7db1b1e4f6` — placement **manuel**, ADR-003 : chargé par `Bus::load_bios` pour la protection BIOS). |
+
+### Reste à livrer au Sprint 2
+
+| Ticket | Statut |
+| :--- | :--- |
+| **S2-11** — benchmarks coût d'appel mémoire / 60 FPS (`benches/`) | ⬜ À faire — voir [`../benches/README.md`](../benches/README.md) |
+
+> **Sprints 3 et 4** : aucune suite `ppu_*` ni `mcp_*` n'existe encore — les
+> lignes correspondantes des conventions ci-dessus sont des **gabarits** à venir.
+
 
 ### Instruction du verdict `suite.gba` (S2-10)
 
