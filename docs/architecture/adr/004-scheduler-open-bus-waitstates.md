@@ -87,8 +87,22 @@ pub trait Bus {
   `take_access_cycles()` après → `cycles = 1 + accès` (le *1* = coût de
   décodage/exécution de base, placeholder conservé).
 - **S2-02** livre la carte **sans timing** (compteur toujours 0).
-- **S2-03** branche le `Scheduler` ; **S2-12** (nouveau ticket) ajoute les
-  *waitstates* GamePak et le *prefetch buffer* derrière `take_access_cycles`.
+- **S2-03** branche le `Scheduler` ; **S2-12** ajoute les *waitstates*
+  GamePak derrière `take_access_cycles` — **livré** (`arch/waitstates` +
+  `feat/mem-waitstates`, modèle mGBA validé par `suite.gba`) :
+  - tables `region_waits` = `(N16, S16, N32, S32)` (WAITCNT bits 0-10,
+    EWRAM 2/2/5/5, interne 0) ; accès de données comptés au niveau le
+    plus externe (`charge = N + 2`, `écriture = N + 1`) ;
+  - par instruction : `1 + S(fetch)` + accès + pénalité `N − S` si
+    load/store + refill `2 + N + S` si écriture du PC (B/BL/BX/LDR-PC/
+    LDM-PC/SUBS-PC) + entrées IRQ/SWI = `ARMWritePC` ;
+  - fenêtre *spéculative* (`set_speculative`) : pré-fetch open bus et
+    fetch réel non comptés (leur coût = `fetch_cycles`) ;
+  - **verdict** : suite Timing **6 → 306/2020**, total 14 suites
+    **3438 → 3720**.
+  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14), cycles MUL
+    (`ARM_WAIT_SMUL`), granularité *intra-instruction* des Timers
+    (calibration + « Timer IRQ » décalés de 1-4 cycles), LDM/STM exact.
 
 ### 4. Cible de trame
 
