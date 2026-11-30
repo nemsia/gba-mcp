@@ -286,6 +286,14 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
     let rom = std::fs::read(path).unwrap_or_default();
     let mut cpu = Cpu::new(FlatBus::new());
     assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
+    // BIOS officiel (téléchargement MANUEL, ADR-003 — non redistributable) :
+    // requis pour la protection BIOS (sections « BIOS load » / SWI HLE de
+    // suite.gba — GBATEK « BIOS Readonly Memory », ADR-004 §2).
+    let bios = std::fs::read("roms/gba_bios.bin").expect(
+        "roms/gba_bios.bin absente — déposer le BIOS GBA 16 Ko \
+         (MD5 a860e8c0b6d573d191e4ec7db1b1e4f6)",
+    );
+    cpu.bus_mut().load_bios(&bios);
 
     let budget = max_steps();
     let mut used = 0_u64;
@@ -425,6 +433,14 @@ fn io_read_cent_trente_sur_cent_trente() {
     let rom = std::fs::read(path).unwrap_or_default();
     let mut cpu = Cpu::new(FlatBus::new());
     assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
+    // BIOS officiel (téléchargement MANUEL, ADR-003 — non redistributable) :
+    // requis pour la protection BIOS (sections « BIOS load » / SWI HLE de
+    // suite.gba — GBATEK « BIOS Readonly Memory », ADR-004 §2).
+    let bios = std::fs::read("roms/gba_bios.bin").expect(
+        "roms/gba_bios.bin absente — déposer le BIOS GBA 16 Ko \
+         (MD5 a860e8c0b6d573d191e4ec7db1b1e4f6)",
+    );
+    cpu.bus_mut().load_bios(&bios);
 
     let budget = max_steps();
     let mut used = 0_u64;

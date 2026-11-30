@@ -200,7 +200,13 @@ fn bios_contient_le_dispatch_irq_documente_par_gbatek() {
     // installé en [03007FFCh], restaure et retourne par SUBS PC, LR, #4.
     // Sans ce dispatch, toute IRQ part en exécution de zéros (BIOS vide) —
     // blocage S2-10 de suite.gba.
+    //
+    // Lectures en mode **exécution** : hors exécution, la protection BIOS
+    // (GBATEK « BIOS Readonly Memory », S2-10) ne restitue que le dernier
+    // opcode fetché — le contenu de l'image n'est lisible que par le CPU
+    // qui y exécute (couvert par tests/mem_bios.rs).
     let mut map = MemoryMap::new();
+    map.set_bios_exec(true, 0);
     assert_eq!(map.read32(0x0000_0018), 0xEA00_0042, "b 0x128");
     assert_eq!(
         map.read32(0x0000_0128),
@@ -220,7 +226,8 @@ fn bios_contient_le_dispatch_irq_documente_par_gbatek() {
         "ldmfd sp!, {{r0-r3, r12, lr}}"
     );
     assert_eq!(map.read32(0x0000_013C), 0xE25E_F004, "subs pc, lr, #4");
-    // Les adresses hors dispatch restent vierges (ROM BIOS lisible en 0x0/0x10).
+    // Les adresses hors dispatch restent vierges dans le stub (vecteurs
+    // Reset / Prefetch Abort non installés).
     assert_eq!(map.read32(0x0000_0000), 0, "vecteur Reset intact");
     assert_eq!(map.read32(0x0000_0010), 0, "vecteur Prefetch Abort intact");
 }
