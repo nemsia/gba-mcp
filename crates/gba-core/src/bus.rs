@@ -85,6 +85,44 @@ pub trait Bus {
         0
     }
 
+    /// **Contexte d'exécution** courant (S2-15, buffer de prefetch Game
+    /// Pak) : appelé par le CPU au début de chaque instruction avec
+    /// l'adresse du fetch et le mode.
+    ///
+    /// Le bus en déduit deux informations nécessaires à la règle mGBA
+    /// `GBAMemoryStall` :
+    /// - la **région d'exécution** — GBATEK : « The prefetch feature works
+    ///   only with opcodes fetched from Game Pak ROM » (le réglage ne
+    ///   s'applique donc que si le CPU exécute en ROM) ;
+    /// - le PC du fil d'eau `lastPrefetchedPc`, réinitialisé à toute
+    ///   discontinuité du PC (mGBA `GBASetActiveRegion`, appelé par
+    ///   `ARMWritePC`/`ThumbWritePC`).
+    ///
+    /// Implémentation par défaut : no-op (les bus sans timing ignorent le
+    /// contexte).
+    fn set_exec_context(&mut self, pc: u32, thumb: bool) {
+        let _ = (pc, thumb);
+    }
+
+    /// **Buffer de prefetch Game Pak** — mGBA `GBAMemoryStall` (S2-15) :
+    /// ajuste une attente `wait` lorsque le CPU exécute en ROM avec le
+    /// bit 14 de WAITCNT posé, en tenant compte des demis-mots déjà
+    /// remplis dans le buffer (8 × 16 bits, GBATEK « Game Pak Prefetch
+    /// Buffer »).
+    ///
+    /// Le résultat peut être **inférieur à `wait`, y compris négatif** :
+    /// le buffer est rempli pendant les temps morts, ce qui compense
+    /// l'accès courant. Retourne `wait` inchangé hors de ce cas (prefetch
+    /// désactivé, ou exécution hors ROM).
+    ///
+    /// Appelé par le bus pour les accès de données et par le CPU pour les
+    /// attentes internes (multiplications — mGBA `ARM_WAIT_*MUL`).
+    ///
+    /// Implémentation par défaut : identité (bus sans timing).
+    fn prefetch_stall(&mut self, wait: i64) -> i64 {
+        wait
+    }
+
     /// Exclut les accès suivants du compteur d'accès : le CPU l'entoure
     /// autour des lectures du **pré-fetch spéculatif** (open bus, ADR-004
     /// §2) et du fetch réel — leur coût est porté par [`Bus::fetch_cycles`],
