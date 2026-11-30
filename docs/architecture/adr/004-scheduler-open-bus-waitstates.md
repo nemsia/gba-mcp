@@ -122,6 +122,30 @@ pub trait Bus {
     - la suite `Multiply long tests` (52/72) est **inchangée** → ses 20
       échecs ne sont **pas** des cycles (valeur/opcode), à traiter hors
       S2-12.
+  - **SWI `ArcTan`/`ArcTan2` (S2-14, livré)** : `0x09`/`0x0A` tombaient
+    dans le `_ => {}` de `exec_swi` (**r0 inchangé**) — la suite
+    `bios-math.c` leur impute 5 champs par cas. Fidélité à **l'HLE BIOS de
+    mGBA** (`src/gba/bios.c`, `_ArcTan`/`_ArcTan2`), oracle des valeurs
+    attendues : polynôme de Horner Q14 (`t = -(x*x >> 14)`, 7
+    coefficients depuis `0xA9`, troncature `int16_t` de `r0`), secteurs
+    d'`ArcTan2` (rapport `y/x` ou `x/y`, `+0x8000` / `+0x10000` /
+    `0x4000-` / `0xC000-`), `r1` = rapport (**inchange sur les axes**) et
+    **`r3 = 0x170`** (constante mGBA `cpu->gprs[3] = 0x170`), `r2` et
+    `NZCV` intacts (`outPsr = 0x1F` sur les 123 tests).
+    **119 vecteurs** extraits de `bios-math.c` verrouillés en TDD
+    (`tests/cpu_swi.rs`, RED `r3 = 0` → GREEN) + **correctif** : signe du
+    quotient Div par zéro (GBATEK « endless loop » ; oracle mGBA `+1` si
+    dividende ≥ 0, `-1` sinon — notre code était inversé).
+    **verdict : suite BIOS math 292 → 615/615 (100 %), total 4449 → 4771.**
+    - **cycles non traités (S2-18)** : le test `BIOS ArcTan` de `timing.c`
+      attend 150 cycles ; GBATEK ne documente la durée d'aucun SWI, la
+      dérivation reste empirique.
+    - **note DMA (artefact)** : le correctif Div fait basculer DMA
+      937 → 936. Les 3 seuls appels Div-par-zéro du run sont ceux de la
+      suite BIOS math, exécutée **avant** DMA : `r0` change → lignes
+      `savprintf` différentes en SRAM → `dma.c` (source = SRAM) lit d'autres
+      octets. Même couplage journal/SRAM que ci-dessous, pas une
+      régression d'émulation.
   - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14) — désormais le
     seul reste des colonnes `P`, **280 échecs MUL** + l'essentiel des
     autres familles ; granularité *intra-instruction* des Timers

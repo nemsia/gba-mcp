@@ -1368,8 +1368,9 @@ impl<B: Bus> Cpu<B> {
         CYCLES_PER_INSTRUCTION
     }
 
-    /// HLE BIOS minimal (tickets S2-07/S2-10) : `Div` (0x06), `DivArm`
-    /// (0x07), `Sqrt` (0x08), `CpuSet` (0x0B), `CpuFastSet` (0x0C).
+    /// HLE BIOS minimal (tickets S2-07/S2-10/S2-14) : `Div` (0x06),
+    /// `DivArm` (0x07), `Sqrt` (0x08), `ArcTan` (0x09), `ArcTan2` (0x0A),
+    /// `CpuSet` (0x0B), `CpuFastSet` (0x0C).
     /// Les autres appels restent des **no-op explicites** (`Halt`,
     /// `IntrWait` : IRQ/PPU requis — tickets ultérieurs).
     fn exec_swi(&mut self, comment: u32) -> u64 {
@@ -1410,6 +1411,29 @@ impl<B: Bus> Cpu<B> {
             0x08 => {
                 let value = isqrt(self.registers.get(0).unwrap_or(0));
                 let _ = self.registers.set(0, value);
+            }
+            // ArcTan (0x09) : r0 = tangente Q2.14 -> angle signé Q16,
+            // r1 = rapport `t`, r3 = accumulateur du polynôme (mGBA
+            // `_ArcTan` — GBATEK « BIOS Functions »).
+            0x09 => {
+                let tangent = self.registers.get(0).unwrap_or(0) as i32;
+                let (angle, ratio, accumulator) = arctan_polynomial(tangent);
+                let _ = self.registers.set(0, bits_of(angle));
+                let _ = self.registers.set(1, bits_of(ratio));
+                let _ = self.registers.set(3, bits_of(accumulator));
+            }
+            // ArcTan2 (0x0A) : r0 = angle non signé sur 16 bits, r1 =
+            // rapport du secteur (inchangé sur les axes), r3 = 0x170
+            // (mGBA `_ArcTan2` — la suite `bios-math` vérifie `r3`).
+            0x0A => {
+                let x = self.registers.get(0).unwrap_or(0) as i32;
+                let y = self.registers.get(1).unwrap_or(0) as i32;
+                let (angle, ratio) = arctan2_bios(x, y);
+                let _ = self.registers.set(0, angle);
+                if let Some(ratio) = ratio {
+                    let _ = self.registers.set(1, bits_of(ratio));
+                }
+                let _ = self.registers.set(3, 0x170);
             }
             // CpuSet (0x0B) : copie/remplissage 16 ou 32 bits — bit 24 =
             // remplissage, bit 26 = taille (GBATEK « BIOS Memory Copy »).
@@ -1597,12 +1621,13 @@ fn absolute_of(value: u32) -> u32 {
     }
 }
 
-/// Division/reste signés façon BIOS (GBATEK Div) : division par zéro ->
-/// quotient = ±1 selon le signe du dividende, reste = dividende.
-/// (Comportement à confirmer sur les BIOS math tests, S2-10.)
+/// Division/reste signés façon BIOS (GBATEK Div). Division par zéro :
+/// GBATEK ne donne aucune valeur (« endless loop » matérielle), l'oracle
+/// mGBA (`bios.c`, `_Div`) rend **`+1` pour un dividende ≥ 0 et `-1`
+/// sinon**, le reste restant le dividende (suite `bios-math`).
 fn signed_div_mod(dividend: u32, divisor: u32) -> (u32, u32) {
     if divisor == 0 {
-        let quotient = if dividend >> 31 == 1 { 1 } else { u32::MAX };
+        let quotient = if dividend >> 31 == 1 { u32::MAX } else { 1 };
         return (quotient, dividend);
     }
     let left = dividend as i32;
@@ -1627,6 +1652,104 @@ fn isqrt(value: u32) -> u32 {
         next = (current + value / current) / 2;
     }
     current
+}
+
+/// Coefficients du polynôme de Horner Q14 de la routine BIOS `ArcTan`
+/// (mGBA `_ArcTan`, `src/gba/bios.c`) : les 7 ajouts successifs après le
+/// terme de départ `0xA9`.
+const ARCTAN_COEFFICIENTS: [i32; 7] = [0x390, 0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9];
+
+/// Réinterprétation bit à bit `i32 -> u32` (complément à deux -> entier
+/// non signé). Le détour par les octets — le même que `signed_div_mod` —
+/// conserve exactement le motif de bits tout en restant propre sous
+/// `clippy::cast_sign_loss` (deny, `Cargo.toml`).
+fn bits_of(value: i32) -> u32 {
+    u32::from_ne_bytes(value.to_ne_bytes())
+}
+
+/// Évalue le polynôme de la routine BIOS `ArcTan` (SWI 0x09) sur une
+/// tangente Q2.14 et renvoie les **trois** registres que le HLE de mGBA
+/// produit : `(r0, r1, r3)`.
+///
+/// Algorithme (mGBA `_ArcTan`, identique au désassemblage `GBABios.s`) :
+/// - `r1` = rapport `t = -(x*x >> 14)` (arithmétique modulaire 32 bits) ;
+/// - `r3` = accumulateur `acc = 0xA9`, puis 7 fois `acc = (acc*t >> 14) + c` ;
+/// - `r0` = `(x*acc) >> 16`, **tronqué en `int16_t`** puis ré-étendu au
+///   signe (mGBA renvoie un `int16_t` affecté à `gprs[0]`).
+///
+/// Toutes les opérations sont modulaires (`wrapping_*`) avec décalage
+/// arithmétique (`>>`), exactement comme le code C compilé par mGBA :
+/// aucun débordement ne peut paniquer.
+fn arctan_polynomial(tangent: i32) -> (i32, i32, i32) {
+    let ratio = (tangent.wrapping_mul(tangent) >> 14).wrapping_neg();
+    let mut accumulator: i32 = 0xA9;
+    for coefficient in ARCTAN_COEFFICIENTS {
+        accumulator = (accumulator.wrapping_mul(ratio) >> 14).wrapping_add(coefficient);
+    }
+    let angle = (tangent.wrapping_mul(accumulator) >> 16) as i16;
+    (i32::from(angle), ratio, accumulator)
+}
+
+/// Division C99 (troncature vers zéro) du rapport Q2.14 d'`ArcTan2`.
+/// Le dénominateur est non nul (les axes sont traités avant l'appel) ;
+/// `wrapping_div` conserve le comportement matériel de `-2^31 / -1`.
+fn arctan_ratio(numerator: i32, denominator: i32) -> i32 {
+    if denominator == 0 {
+        return 0;
+    }
+    numerator.wrapping_div(denominator)
+}
+
+/// Évalue la routine BIOS `ArcTan2` (SWI 0x0A) et renvoie
+/// `(r0, Some(r1))` — l'angle **non signé sur 16 bits** (mGBA tronque le
+/// retour `int16_t` puis étend vers le haut : `0x0000AD1C` et non
+/// `0xFFFFAD1C`) et le rapport `r1`, qui n'est **jamais modifié sur les
+/// axes** (mGBA ne passe à `_ArcTan` que les secteurs à rapport).
+///
+/// Secteurs (mGBA `_ArcTan2`) : le rapport se fait sur `y/x` quand `|x|` est
+/// le plus grand, sinon sur `x/y` ; `offset`/`subtract` portent la
+/// correction de quadrant (`+0x8000`, `+0x10000`, `0x4000-`, `0xC000-`).
+fn arctan2_bios(x: i32, y: i32) -> (u32, Option<i32>) {
+    if y == 0 {
+        return (if x >= 0 { 0 } else { 0x8000 }, None);
+    }
+    if x == 0 {
+        return (if y >= 0 { 0x4000 } else { 0xC000 }, None);
+    }
+
+    let (numerator, denominator, offset, subtract): (i32, i32, i32, bool) = if y >= 0 {
+        if x >= 0 {
+            if x >= y {
+                (y << 14, x, 0, false)
+            } else {
+                (x << 14, y, 0x4000, true)
+            }
+        } else if x.wrapping_neg() >= y {
+            (y << 14, x, 0x8000, false)
+        } else {
+            (x << 14, y, 0x4000, true)
+        }
+    } else if x <= 0 {
+        if x.wrapping_neg() > y.wrapping_neg() {
+            (y << 14, x, 0x8000, false)
+        } else {
+            (x << 14, y, 0xC000, true)
+        }
+    } else if x >= y.wrapping_neg() {
+        (y << 14, x, 0x10000, false)
+    } else {
+        (x << 14, y, 0xC000, true)
+    };
+
+    let (angle, ratio, _) = arctan_polynomial(arctan_ratio(numerator, denominator));
+    let value = if subtract {
+        offset.wrapping_sub(angle)
+    } else {
+        offset.wrapping_add(angle)
+    };
+    // mGBA renvoie un `int16_t` (troncature) étendu vers le haut : masque
+    // sur les 16 bits de poids faible, sans conversion de signe.
+    (bits_of(value) & 0xFFFF, Some(ratio))
 }
 
 /// Additionne un offset signé à une base sans conversion de signe.

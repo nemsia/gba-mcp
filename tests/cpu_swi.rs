@@ -67,15 +67,25 @@ fn swi_div_arm_inverse_les_operandes() {
 
 #[test]
 fn swi_div_avec_diviseur_nul() {
-    // Division par zéro : quotient = ±1, reste = dividende (GBATEK,
-    // à confirmer sur les BIOS math tests — S2-10).
-    let mut cpu = machine(&[0xE3A0_0005, 0xE3A0_1000, 0xEF06_0000]);
-    for _ in 0..3 {
-        cpu.step_instruction();
+    // Division par zéro : GBATEK ne donne aucune valeur de retour (« The
+    // function usually gets caught in an endless loop upon division by
+    // zero ») — l'oracle mGBA (`bios.c`, `_Div`) rend `+1` pour un
+    // dividende ≥ 0 et `-1` sinon, le reste valant le dividende et `r3` la
+    // valeur absolue du quotient (suite `bios-math`, tests « Div …/0 »).
+    // Confirmation qui était reportée sur cette suite depuis S2-10.
+    for (code, dividend, quotient) in [
+        (0xE3A0_0005, 5, 1),                     // +5 / 0 -> +1
+        (0xE3A0_0000, 0, 1),                     //  0 / 0 -> +1
+        (0xE3E0_0000, 0xFFFF_FFFF, 0xFFFF_FFFF), // -1 / 0 -> -1
+    ] {
+        let mut cpu = machine(&[code, 0xE3A0_1000, 0xEF06_0000]);
+        for _ in 0..3 {
+            cpu.step_instruction();
+        }
+        assert_eq!(cpu.registers().get(0), Some(quotient), "quotient signé");
+        assert_eq!(cpu.registers().get(1), Some(dividend), "reste = dividende");
+        assert_eq!(cpu.registers().get(3), Some(1), "|quotient| = 1");
     }
-    assert_eq!(cpu.registers().get(0), Some(0xFFFF_FFFF), "+5 -> -1");
-    assert_eq!(cpu.registers().get(1), Some(5), "reste = dividende");
-    assert_eq!(cpu.registers().get(3), Some(1));
 }
 
 #[test]
@@ -271,4 +281,457 @@ fn swi_cpuset_depuis_thumb() {
         "CpuSet 16 bits (Thumb)"
     );
     assert_eq!(cpu.bus_mut().read32(DST + 4), 0x1234_5678);
+}
+
+// ============================================================================
+// ArcTan (0x09) / ArcTan2 (0x0A) — ticket S2-14
+// ============================================================================
+
+/// Vecteurs `(numéro, r0, r1, r0_attendu, r1_attendu, r3_attendu)` extraits de
+/// `roms/mgba-suite/src/bios-math.c` (119 cas : 24 `ArcTan` + 95 `ArcTan2`).
+///
+/// Contrat : le HLE doit reproduire **l'HLE BIOS de mGBA** (`src/gba/bios.c`,
+/// `_ArcTan`/`_ArcTan2`), oracle de la suite — y compris les registres
+/// « scratch » que `runTest` capture :
+/// - `r1` = rapport `t = -(x*x >> 14)` (ArcTan) ou `t` du secteur (ArcTan2,
+///   **inchangé** sur les axes) ;
+/// - `r3` = accumulateur final du polynôme de Horner, et `0x170` pour
+///   ArcTan2 (`cpu->gprs[3] = 0x170`, constante mGBA) ;
+/// - `r2` (numéro SWI déposé par l'appelant) et les drapeaux `NZCV` sont
+///   **conservés** (`outPsr = 0x1F` sur les 123 tests de la suite).
+const ARCTAN_VECTORS: &[(u32, u32, u32, u32, u32, u32)] = &[
+    (
+        0x00000009, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0000A2F9,
+    ), // 00000000
+    (
+        0x00000009, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x0000A2F9,
+    ), // 00000001
+    (
+        0x00000009, 0x00003FFF, 0x00000000, 0x00001FFF, 0xFFFFC002, 0x00008001,
+    ), // 00003FFF
+    (
+        0x00000009, 0x00004000, 0x00000000, 0x00002000, 0xFFFFC000, 0x00008000,
+    ), // 00004000
+    (
+        0x00000009, 0x00004001, 0x00000000, 0x00001FFF, 0xFFFFBFFE, 0x00007FFE,
+    ), // 00004001
+    (
+        0x00000009, 0x00007FFF, 0x00000000, 0x000016D8, 0xFFFF0004, 0x00022DB6,
+    ), // 00007FFF
+    (
+        0x00000009, 0x00008000, 0x00000000, 0x000016A2, 0xFFFF0000, 0x00022D45,
+    ), // 00008000
+    (
+        0x00000009, 0x00008001, 0x00000000, 0x00001005, 0xFFFEFFFC, 0x00022006,
+    ), // 00008001
+    (
+        0x00000009, 0x0000BFFF, 0x00000000, 0x00001F64, 0x0001C006, 0x00017F33,
+    ), // 0000BFFF
+    (
+        0x00000009, 0x0000C000, 0x00000000, 0xFFFFC360, 0x0001C000, 0x00010480,
+    ), // 0000C000
+    (
+        0x00000009, 0x0000C001, 0x00000000, 0xFFFFD550, 0x0001BFFA, 0x000271BD,
+    ), // 0000C001
+    (
+        0x00000009, 0x0000FFFF, 0x00000000, 0xFFFFA2FE, 0x00000008, 0x0000A2FF,
+    ), // 0000FFFF
+    (
+        0x00000009, 0xFFFF0000, 0x00000000, 0x00005D07, 0x00000000, 0x0000A2F9,
+    ), // FFFF0000
+    (
+        0x00000009, 0xFFFF0001, 0x00000000, 0x00005D01, 0x00000008, 0x0000A2FF,
+    ), // FFFF0001
+    (
+        0x00000009, 0xFFFF3FFF, 0x00000000, 0x00002AAF, 0x0001BFFA, 0x000271BD,
+    ), // FFFF3FFF
+    (
+        0x00000009, 0xFFFF4000, 0x00000000, 0x00003CA0, 0x0001C000, 0x00010480,
+    ), // FFFF4000
+    (
+        0x00000009, 0xFFFF4001, 0x00000000, 0xFFFFE09B, 0x0001C006, 0x00017F33,
+    ), // FFFF4001
+    (
+        0x00000009, 0xFFFF7FFF, 0x00000000, 0xFFFFEFFA, 0xFFFEFFFC, 0x00022006,
+    ), // FFFF7FFF
+    (
+        0x00000009, 0xFFFF8000, 0x00000000, 0xFFFFE95D, 0xFFFF0000, 0x00022D45,
+    ), // FFFF8000
+    (
+        0x00000009, 0xFFFF8001, 0x00000000, 0xFFFFE927, 0xFFFF0004, 0x00022DB6,
+    ), // FFFF8001
+    (
+        0x00000009, 0xFFFFBFFF, 0x00000000, 0xFFFFE000, 0xFFFFBFFE, 0x00007FFE,
+    ), // FFFFBFFF
+    (
+        0x00000009, 0xFFFFC000, 0x00000000, 0xFFFFE000, 0xFFFFC000, 0x00008000,
+    ), // FFFFC000
+    (
+        0x00000009, 0xFFFFC001, 0x00000000, 0xFFFFE000, 0xFFFFC002, 0x00008001,
+    ), // FFFFC001
+    (
+        0x00000009, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0x00000000, 0x0000A2F9,
+    ), // FFFFFFFF
+    (
+        0x0000000A, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00000000,00000000
+    (
+        0x0000000A, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00000001,00000000
+    (
+        0x0000000A, 0x00003FFF, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00003FFF,00000000
+    (
+        0x0000000A, 0x00004000, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00004000,00000000
+    (
+        0x0000000A, 0x00004001, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00004001,00000000
+    (
+        0x0000000A, 0x00007FFF, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00007FFF,00000000
+    (
+        0x0000000A, 0x00008000, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00008000,00000000
+    (
+        0x0000000A, 0x00008001, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00008001,00000000
+    (
+        0x0000000A, 0x0000BFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000BFFF,00000000
+    (
+        0x0000000A, 0x0000C000, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000C000,00000000
+    (
+        0x0000000A, 0x0000C001, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000C001,00000000
+    (
+        0x0000000A, 0x0000FFFF, 0x00000000, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000FFFF,00000000
+    (
+        0x0000000A, 0xFFFF0000, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF0000,00000000
+    (
+        0x0000000A, 0xFFFF0001, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF0001,00000000
+    (
+        0x0000000A, 0xFFFF3FFF, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF3FFF,00000000
+    (
+        0x0000000A, 0xFFFF4000, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF4000,00000000
+    (
+        0x0000000A, 0xFFFF4001, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF4001,00000000
+    (
+        0x0000000A, 0xFFFF7FFF, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF7FFF,00000000
+    (
+        0x0000000A, 0xFFFF8000, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF8000,00000000
+    (
+        0x0000000A, 0xFFFF8001, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF8001,00000000
+    (
+        0x0000000A, 0xFFFFBFFF, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFFBFFF,00000000
+    (
+        0x0000000A, 0xFFFFC000, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFFC000,00000000
+    (
+        0x0000000A, 0xFFFFC001, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFFC001,00000000
+    (
+        0x0000000A, 0xFFFFFFFF, 0x00000000, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,00000000
+    (
+        0x0000000A, 0x00000000, 0x00000001, 0x00004000, 0x00000001, 0x00000170,
+    ), // 00000000,00000001
+    (
+        0x0000000A, 0x00000001, 0x00000001, 0x00002000, 0xFFFFC000, 0x00000170,
+    ), // 00000001,00000001
+    (
+        0x0000000A, 0x00004000, 0x00000001, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00004000,00000001
+    (
+        0x0000000A, 0x00008000, 0x00000001, 0x00000000, 0x00000000, 0x00000170,
+    ), // 00008000,00000001
+    (
+        0x0000000A, 0x0000C000, 0x00000001, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000C000,00000001
+    (
+        0x0000000A, 0x0000FFFF, 0x00000001, 0x00000000, 0x00000000, 0x00000170,
+    ), // 0000FFFF,00000001
+    (
+        0x0000000A, 0xFFFF0000, 0x00000001, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF0000,00000001
+    (
+        0x0000000A, 0xFFFF4000, 0x00000001, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF4000,00000001
+    (
+        0x0000000A, 0xFFFF8000, 0x00000001, 0x00008000, 0x00000000, 0x00000170,
+    ), // FFFF8000,00000001
+    (
+        0x0000000A, 0xFFFFC000, 0x00000001, 0x00007FFF, 0x00000000, 0x00000170,
+    ), // FFFFC000,00000001
+    (
+        0x0000000A, 0xFFFFFFFF, 0x00000001, 0x00006000, 0xFFFFC000, 0x00000170,
+    ), // FFFFFFFF,00000001
+    (
+        0x0000000A, 0x00000000, 0x00004000, 0x00004000, 0x00004000, 0x00000170,
+    ), // 00000000,00004000
+    (
+        0x0000000A, 0x00000001, 0x00004000, 0x00004000, 0x00000000, 0x00000170,
+    ), // 00000001,00004000
+    (
+        0x0000000A, 0x00004000, 0x00004000, 0x00002000, 0xFFFFC000, 0x00000170,
+    ), // 00004000,00004000
+    (
+        0x0000000A, 0x00008000, 0x00004000, 0x000012E4, 0xFFFFF000, 0x00000170,
+    ), // 00008000,00004000
+    (
+        0x0000000A, 0x0000C000, 0x00004000, 0x00000D1B, 0xFFFFF8E4, 0x00000170,
+    ), // 0000C000,00004000
+    (
+        0x0000000A, 0x0000FFFF, 0x00004000, 0x000009FB, 0xFFFFFC00, 0x00000170,
+    ), // 0000FFFF,00004000
+    (
+        0x0000000A, 0xFFFF0000, 0x00004000, 0x00007604, 0xFFFFFC00, 0x00000170,
+    ), // FFFF0000,00004000
+    (
+        0x0000000A, 0xFFFF0001, 0x00004000, 0x00007604, 0xFFFFFC00, 0x00000170,
+    ), // FFFF0001,00004000
+    (
+        0x0000000A, 0xFFFF4000, 0x00004000, 0x000072E4, 0xFFFFF8E4, 0x00000170,
+    ), // FFFF4000,00004000
+    (
+        0x0000000A, 0xFFFF8000, 0x00004000, 0x00006D1C, 0xFFFFF000, 0x00000170,
+    ), // FFFF8000,00004000
+    (
+        0x0000000A, 0xFFFFC000, 0x00004000, 0x00006000, 0xFFFFC000, 0x00000170,
+    ), // FFFFC000,00004000
+    (
+        0x0000000A, 0xFFFFFFFF, 0x00004000, 0x00004001, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,00004000
+    (
+        0x0000000A, 0x00000000, 0x00008000, 0x00004000, 0x00008000, 0x00000170,
+    ), // 00000000,00008000
+    (
+        0x0000000A, 0x00000001, 0x00008000, 0x00004000, 0x00000000, 0x00000170,
+    ), // 00000001,00008000
+    (
+        0x0000000A, 0x00004000, 0x00008000, 0x00002D1C, 0xFFFFF000, 0x00000170,
+    ), // 00004000,00008000
+    (
+        0x0000000A, 0x00008000, 0x00008000, 0x00002000, 0xFFFFC000, 0x00000170,
+    ), // 00008000,00008000
+    (
+        0x0000000A, 0x0000C000, 0x00008000, 0x000017F4, 0xFFFFE390, 0x00000170,
+    ), // 0000C000,00008000
+    (
+        0x0000000A, 0x0000FFFF, 0x00008000, 0x000012E4, 0xFFFFF000, 0x00000170,
+    ), // 0000FFFF,00008000
+    (
+        0x0000000A, 0xFFFF0000, 0x00008000, 0x00006D1C, 0xFFFFF000, 0x00000170,
+    ), // FFFF0000,00008000
+    (
+        0x0000000A, 0xFFFF0001, 0x00008000, 0x00006D1C, 0xFFFFF000, 0x00000170,
+    ), // FFFF0001,00008000
+    (
+        0x0000000A, 0xFFFF4000, 0x00008000, 0x0000680B, 0xFFFFE390, 0x00000170,
+    ), // FFFF4000,00008000
+    (
+        0x0000000A, 0xFFFF8000, 0x00008000, 0x00006000, 0xFFFFC000, 0x00000170,
+    ), // FFFF8000,00008000
+    (
+        0x0000000A, 0xFFFFC000, 0x00008000, 0x000052E4, 0xFFFFF000, 0x00000170,
+    ), // FFFFC000,00008000
+    (
+        0x0000000A, 0xFFFFFFFF, 0x00008000, 0x00004000, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,00008000
+    (
+        0x0000000A, 0x00000000, 0x0000C000, 0x00004000, 0x0000C000, 0x00000170,
+    ), // 00000000,0000C000
+    (
+        0x0000000A, 0x00000001, 0x0000C000, 0x00004000, 0x00000000, 0x00000170,
+    ), // 00000001,0000C000
+    (
+        0x0000000A, 0x00004000, 0x0000C000, 0x000032E5, 0xFFFFF8E4, 0x00000170,
+    ), // 00004000,0000C000
+    (
+        0x0000000A, 0x00008000, 0x0000C000, 0x0000280C, 0xFFFFE390, 0x00000170,
+    ), // 00008000,0000C000
+    (
+        0x0000000A, 0x0000C000, 0x0000C000, 0x00002000, 0xFFFFC000, 0x00000170,
+    ), // 0000C000,0000C000
+    (
+        0x0000000A, 0x0000FFFF, 0x0000C000, 0x00001A37, 0xFFFFDC00, 0x00000170,
+    ), // 0000FFFF,0000C000
+    (
+        0x0000000A, 0xFFFF0000, 0x0000C000, 0x000065C8, 0xFFFFDC00, 0x00000170,
+    ), // FFFF0000,0000C000
+    (
+        0x0000000A, 0xFFFF0001, 0x0000C000, 0x000065C8, 0xFFFFDC00, 0x00000170,
+    ), // FFFF0001,0000C000
+    (
+        0x0000000A, 0xFFFF4000, 0x0000C000, 0x00006000, 0xFFFFC000, 0x00000170,
+    ), // FFFF4000,0000C000
+    (
+        0x0000000A, 0xFFFF8000, 0x0000C000, 0x000057F5, 0xFFFFE390, 0x00000170,
+    ), // FFFF8000,0000C000
+    (
+        0x0000000A, 0xFFFFC000, 0x0000C000, 0x00004D1C, 0xFFFFF8E4, 0x00000170,
+    ), // FFFFC000,0000C000
+    (
+        0x0000000A, 0xFFFFFFFF, 0x0000C000, 0x00004000, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,0000C000
+    (
+        0x0000000A, 0x00000000, 0x00010000, 0x00004000, 0x00010000, 0x00000170,
+    ), // 00000000,00010000
+    (
+        0x0000000A, 0x00000001, 0x00010000, 0x00004000, 0x00000000, 0x00000170,
+    ), // 00000001,00010000
+    (
+        0x0000000A, 0x00004000, 0x00010000, 0x00003605, 0xFFFFFC00, 0x00000170,
+    ), // 00004000,00010000
+    (
+        0x0000000A, 0x00008000, 0x00010000, 0x00002D1C, 0xFFFFF000, 0x00000170,
+    ), // 00008000,00010000
+    (
+        0x0000000A, 0x0000C000, 0x00010000, 0x000025C9, 0xFFFFDC00, 0x00000170,
+    ), // 0000C000,00010000
+    (
+        0x0000000A, 0x0000FFFF, 0x00010000, 0x00002001, 0xFFFFC002, 0x00000170,
+    ), // 0000FFFF,00010000
+    (
+        0x0000000A, 0xFFFF0000, 0x00010000, 0x00006000, 0xFFFFC000, 0x00000170,
+    ), // FFFF0000,00010000
+    (
+        0x0000000A, 0xFFFF0001, 0x00010000, 0x00006000, 0xFFFFC002, 0x00000170,
+    ), // FFFF0001,00010000
+    (
+        0x0000000A, 0xFFFF4000, 0x00010000, 0x00005A38, 0xFFFFDC00, 0x00000170,
+    ), // FFFF4000,00010000
+    (
+        0x0000000A, 0xFFFF8000, 0x00010000, 0x000052E4, 0xFFFFF000, 0x00000170,
+    ), // FFFF8000,00010000
+    (
+        0x0000000A, 0xFFFFC000, 0x00010000, 0x000049FC, 0xFFFFFC00, 0x00000170,
+    ), // FFFFC000,00010000
+    (
+        0x0000000A, 0xFFFFFFFF, 0x00010000, 0x00004000, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,00010000
+    (
+        0x0000000A, 0x00000000, 0xFFFF0000, 0x0000C000, 0xFFFF0000, 0x00000170,
+    ), // 00000000,FFFF0000
+    (
+        0x0000000A, 0x00000001, 0xFFFF0000, 0x0000C000, 0x00000000, 0x00000170,
+    ), // 00000001,FFFF0000
+    (
+        0x0000000A, 0x00004000, 0xFFFF0000, 0x0000C9FC, 0xFFFFFC00, 0x00000170,
+    ), // 00004000,FFFF0000
+    (
+        0x0000000A, 0x00008000, 0xFFFF0000, 0x0000D2E4, 0xFFFFF000, 0x00000170,
+    ), // 00008000,FFFF0000
+    (
+        0x0000000A, 0x0000C000, 0xFFFF0000, 0x0000DA38, 0xFFFFDC00, 0x00000170,
+    ), // 0000C000,FFFF0000
+    (
+        0x0000000A, 0x0000FFFF, 0xFFFF0000, 0x0000E000, 0xFFFFC002, 0x00000170,
+    ), // 0000FFFF,FFFF0000
+    (
+        0x0000000A, 0xFFFF0000, 0xFFFF0000, 0x0000A000, 0xFFFFC000, 0x00000170,
+    ), // FFFF0000,FFFF0000
+    (
+        0x0000000A, 0xFFFF0001, 0xFFFF0000, 0x0000A001, 0xFFFFC002, 0x00000170,
+    ), // FFFF0001,FFFF0000
+    (
+        0x0000000A, 0xFFFF4000, 0xFFFF0000, 0x0000A5C9, 0xFFFFDC00, 0x00000170,
+    ), // FFFF4000,FFFF0000
+    (
+        0x0000000A, 0xFFFF8000, 0xFFFF0000, 0x0000AD1C, 0xFFFFF000, 0x00000170,
+    ), // FFFF8000,FFFF0000
+    (
+        0x0000000A, 0xFFFFC000, 0xFFFF0000, 0x0000B605, 0xFFFFFC00, 0x00000170,
+    ), // FFFFC000,FFFF0000
+    (
+        0x0000000A, 0xFFFFFFFF, 0xFFFF0000, 0x0000C000, 0x00000000, 0x00000170,
+    ), // FFFFFFFF,FFFF0000
+];
+
+/// Appelle un SWI ArcTan/ArcTan2 avec l'état exact du harnais `bios-math.c` :
+/// `r0`/`r1` = entrées, `r2` = numéro SWI, `r3` = 0, `NZCV` effacés.
+fn arctan(swi: u32, r0: u32, r1: u32) -> Cpu<FlatBus> {
+    let mut cpu = machine(&[swi]);
+    cpu.registers_mut().set(0, r0);
+    cpu.registers_mut().set(1, r1);
+    cpu.registers_mut().set(2, swi);
+    cpu.registers_mut().set(3, 0);
+    for flag in [
+        gba_cpu::FLAG_N,
+        gba_cpu::FLAG_Z,
+        gba_cpu::FLAG_C,
+        gba_cpu::FLAG_V,
+    ] {
+        cpu.registers_mut().set_flag(flag, false);
+    }
+    cpu.step_instruction();
+    cpu
+}
+
+#[test]
+fn swi_arctan_reproduit_le_polynome_de_horner() {
+    let mut checked = 0;
+    for &(swi, in0, in1, out0, out1, out3) in ARCTAN_VECTORS {
+        if swi != 0x09 {
+            continue;
+        }
+        let cpu = arctan(0xEF00_0000 | (swi << 16), in0, in1);
+        let ctx = format!("ArcTan({in0:#010X})");
+        assert_eq!(cpu.registers().get(0), Some(out0), "r0 — {ctx}");
+        assert_eq!(cpu.registers().get(1), Some(out1), "r1 (t) — {ctx}");
+        assert_eq!(cpu.registers().get(3), Some(out3), "r3 (acc) — {ctx}");
+        checked += 1;
+    }
+    assert_eq!(checked, 24, "les 24 vecteurs ArcTan doivent être couverts");
+}
+
+#[test]
+fn swi_arctan2_reproduit_les_quadrants_et_le_rapport() {
+    let mut checked = 0;
+    for &(swi, in0, in1, out0, out1, out3) in ARCTAN_VECTORS {
+        if swi != 0x0A {
+            continue;
+        }
+        let cpu = arctan(0xEF00_0000 | (swi << 16), in0, in1);
+        let ctx = format!("ArcTan2({in0:#010X}, {in1:#010X})");
+        assert_eq!(cpu.registers().get(0), Some(out0), "r0 (angle) — {ctx}");
+        assert_eq!(cpu.registers().get(1), Some(out1), "r1 (t) — {ctx}");
+        assert_eq!(cpu.registers().get(3), Some(out3), "r3 — {ctx}");
+        checked += 1;
+    }
+    assert_eq!(checked, 95, "les 95 vecteurs ArcTan2 doivent être couverts");
+}
+
+#[test]
+fn swi_arctan_conserve_r2_et_les_drapeaux() {
+    // `runTest` capture `r2` (numéro SWI) et `mrs cpsr` après l'appel : la
+    // suite attend `outR2 = 0xEF0A0000` et `outPsr = 0x1F` — soit des
+    // drapeaux `NZCV` vierges et le mode appelant (SVC/USER) inchangé.
+    for swi in [0xEF09_0000, 0xEF0A_0000] {
+        let cpu = arctan(swi, 0x0000_4000, 0x0000_4000);
+        assert_eq!(cpu.registers().get(2), Some(swi), "r2 (numéro SWI) intact");
+        let cpsr = cpu.registers().cpsr();
+        for flag in [
+            gba_cpu::FLAG_N,
+            gba_cpu::FLAG_Z,
+            gba_cpu::FLAG_C,
+            gba_cpu::FLAG_V,
+        ] {
+            assert!(
+                !cpu.registers().flag(flag),
+                "drapeau {flag:#X} effacé : {cpsr:#010X}"
+            );
+        }
+    }
 }
