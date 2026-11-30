@@ -52,6 +52,49 @@ pub trait Bus {
     /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
     fn reset_access_cycles(&mut self) {}
 
+    /// **Waitstates du pré-fetch** à `addr` (ADR-004 §3) : coût « S » de la
+    /// région pour le mode `thumb` (S16) ou ARM (S32) — la formule
+    /// `1 + S` (mGBA `ARM/THUMB_PREFETCH_CYCLES`) est appliquée par le CPU
+    /// (le `1` = cycle interne de base).
+    ///
+    /// Implémentation par défaut : `0` — les bus sans timing (`FlatBus`,
+    /// bus de test) conservent 1 cycle par instruction.
+    fn fetch_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let _ = (addr, thumb);
+        0
+    }
+
+    /// **Rechargement de pipeline après branchement** à `addr` (mGBA
+    /// `ARMWritePC`/`ThumbWritePC`) : `2 + N + S` de la région cible
+    /// (les deux mots/demi-mots rechargés, premier en accès non
+    /// séquentiel). Le CPU l'ajoute quand une instruction écrit le PC.
+    ///
+    /// Implémentation par défaut : `0`.
+    fn branch_refill_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let _ = (addr, thumb);
+        0
+    }
+
+    /// **Surcoût `N − S`** de la région d'exécution pour une instruction
+    /// de lecture/écriture (mGBA `ARM/THUMB_LOAD/STORE_POST_BODY`) — le
+    /// fetch est séquentiel, l'accès de données force un cycle `N`.
+    ///
+    /// Implémentation par défaut : `0`.
+    fn access_penalty_cycles(&mut self, addr: u32, thumb: bool) -> u64 {
+        let _ = (addr, thumb);
+        0
+    }
+
+    /// Exclut les accès suivants du compteur d'accès : le CPU l'entoure
+    /// autour des lectures du **pré-fetch spéculatif** (open bus, ADR-004
+    /// §2) et du fetch réel — leur coût est porté par [`Bus::fetch_cycles`],
+    /// pas par l'accès de données.
+    ///
+    /// Implémentation par défaut : no-op.
+    fn set_speculative(&mut self, speculative: bool) {
+        let _ = speculative;
+    }
+
     /// **Open bus** I/O (ADR-004 §2, révisé sur preuve — suite
     /// `mgba-emu/suite`, tests *I/O read*) : valeur en cours sur le bus de
     /// données, c'est-à-dire la **dernière instruction pré-fetchée**. Le bus
