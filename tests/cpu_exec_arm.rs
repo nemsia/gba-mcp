@@ -623,3 +623,21 @@ fn umlal_ajoute_deux_cycles_d_accumulation_64_bits() {
         "UMLAL non signé : base 2 + m=4 -> 1 + 5 + 6 + 2"
     );
 }
+
+/// Le temps mort interne d'une multiplication passe par le même réglage
+/// (mGBA `ARM_WAIT_SMUL` appelle `cpu->memory.stall`) : avec le prefetch
+/// activé, le buffer paie l'attente et le cycle disparaît.
+#[test]
+fn mul_prefetch_reduit_le_temps_mort_interne() {
+    // Prefetch OFF (par défaut) : 1 + S(5) + m(4) + pénalité(2) = 12.
+    let mut cpu = une_machine(&[0xE003_0392]);
+    cpu.registers_mut().set(3, 0x1200_0000);
+    assert_eq!(cpu.step_instruction(), 12, "prefetch OFF");
+
+    // Prefetch ON : GBAMemoryStall(4) = −2 (s = 2, n = 4) puis pénalité 2
+    // -> 1 + 5 + 0 = 6.
+    let mut cpu = une_machine(&[0xE003_0392]);
+    cpu.registers_mut().set(3, 0x1200_0000);
+    cpu.bus_mut().write16(0x0400_0204, 0x4000);
+    assert_eq!(cpu.step_instruction(), 6, "prefetch ON : 1 + 5 + 0");
+}

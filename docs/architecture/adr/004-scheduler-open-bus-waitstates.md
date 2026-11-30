@@ -146,9 +146,37 @@ pub trait Bus {
       `savprintf` différentes en SRAM → `dma.c` (source = SRAM) lit d'autres
       octets. Même couplage journal/SRAM que ci-dessous, pas une
       régression d'émulation.
-  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14) — désormais le
-    seul reste des colonnes `P`, **280 échecs MUL** + l'essentiel des
-    autres familles ; granularité *intra-instruction* des Timers
+  - **buffer de prefetch (S2-15, livré)** : WAITCNT bit 14 était
+    **ignoré** — les 4 colonnes `4000/4004/4010/4014` de `timing.c`
+    recevaient la valeur « prefetch désactivé ». Modèle repris de mGBA
+    **`GBAMemoryStall`** (contrat `Bus::prefetch_stall`, cycle `arch/*`
+    PR #30) : le buffer (8 × 16 bits, GBATEK) est rempli pendant les temps
+    morts et **paie l'accès courant**, y compris les attentes internes de
+    multiplication (mGBA `ARM_WAIT_SMUL`/`ARM_WAIT_UMUL` → `memory.stall`).
+    Deux conditions nécessaires (GBATEK) : prefetch actif **et** exécution
+    en ROM ; fil d'eau `lastPrefetchedPc` conservé d'une instruction
+    séquentielle à l'autre, remis à zéro à toute discontinuité (mGBA
+    `GBASetActiveRegion`, appelé par `ARMWritePC`).
+    - **refactor associé** : la pénalité `N − S` (`*_POST_BODY`) est
+      désormais intégrée à `Bus::take_access_cycles` (elle peut être
+      compensée par le buffer — contribution **toujours ≥ 0**, prouvé) ;
+      le CPU ne l'ajoute plus, évitant un double comptage. Les
+      multiplications passent par `Cpu::multiply_cycles` (`stall` + pénalité).
+    - **verdict : suite Timing 976 → 1368/2020, total 4771 → 5166/7002.**
+      Aucune autre suite ne bouge (DMA 936 → 939 = artefact
+      journal/SRAM, ±3).
+    - **reste S2-15b (mesuré, 104 colonnes)** : les colonnes prefetch
+      **S = 1** (`4010`/`4014`) restent à 1 cycle près — 80 des 104.
+      Écart **structurel, pas un bug de calcul** : pour `ldrh r2,[sp]`
+      Thumb `4010`, `GBAMemoryStall(2)` vaut `2 − (4−1) − 2 = −3` et
+      `THUMB_LOAD_POST_BODY = 4 − 1 = 3`, soit 0 — mGBA calcule donc
+      `1 + 1 + 0 = 2` alors que la table attend **3**. Les 3 autres
+      variantes (`4000`, `4004`, `4014`… sauf S=1) tombent juste. La
+      table paraît **calée sur le matériel** là où le modèle mGBA
+      dérive d'1 cycle ; à réconcilier avec S2-16 (granularité Timer,
+      Calibration +2 inchangé) plutôt que par ajustement empirique.
+  - **reste S2-12b** : *prefetch buffer* — colonnes `S = 1` (cf. S2-15b,
+    104 colonnes) ; granularité *intra-instruction* des Timers
     (Calibration +2 cycles constants, qui s'annulent dans
     `value − calibration`), LDM/STM exact, cycles SWI, DMA (286).
   - **note DMA** : les tests `dma.c` lisent la **SRAM comme source**, où
