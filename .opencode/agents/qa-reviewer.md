@@ -17,6 +17,10 @@ permissions:
   - action: edit
     resource: "src/**"
     effect: allow
+  # Sommes de contrôle des ROMs : déclarées ici (ADR-003) et nulle part ailleurs.
+  - action: edit
+    resource: "roms/checksums.txt"
+    effect: allow
   # Les fichiers de plan du mode Plan restent accessibles.
   - action: edit
     resource: "~/.opencode/plan/**"

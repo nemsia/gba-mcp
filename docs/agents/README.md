@@ -4,11 +4,14 @@
 
 | Agent | Périmètre exclusif | Mission principale | Fiche détaillée |
 | :--- | :--- | :--- | :--- |
-| **`@architect`** | `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/` | Définir les traits, types partagés, le `Scheduler` et arbitrer les blocages. | [`architect.md`](./architect.md) |
+| **`@architect`** | `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/` + outillage (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`) | Définir les traits, types partagés, le `Scheduler`, l'outillage du dépôt et arbitrer les blocages. | [`architect.md`](./architect.md) |
 | **`@dev-core`** | `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/` | Implémenter le CPU `ARM7TDMI`, le bus mémoire, les timers, le DMA, les IRQ et la CLI headless. | [`dev-core.md`](./dev-core.md) |
 | **`@dev-media`** | `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/` | Implémenter le rendu scanline, le mixage audio FIFO et l'interface desktop. | [`dev-media.md`](./dev-media.md) |
 | **`@dev-mcp`** | `crates/gba-mcp/` | Développer le *Ring-Buffer* Time-Travel, le désassembleur et le serveur MCP. | [`dev-mcp.md`](./dev-mcp.md) |
-| **`@qa-reviewer`** | `tests/`, `benches/`, revues de PR | Rédiger les tests TDD avant le code, exécuter les ROMs de test et auditer les PR. | [`qa-reviewer.md`](./qa-reviewer.md) |
+| **`@qa-reviewer`** | `tests/`, `benches/`, `src/` (ADR-002), `roms/checksums.txt`, revues de PR | Rédiger les tests TDD avant le code, exécuter les ROMs de test et auditer les PR. | [`qa-reviewer.md`](./qa-reviewer.md) |
+
+> **Repli :** tout fichier non couvert par un périmètre ci-dessus revient à
+> `@architect` (point d'escalade unique) — voir [`../AGENTS.md`](../AGENTS.md).
 
 ## Règles de collaboration
 

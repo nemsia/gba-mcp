@@ -14,11 +14,21 @@ Ce document constitue le socle commun chargé par l'ensemble des agents interven
 
 Chaque agent agit uniquement dans son périmètre assigné (voir [`agents/README.md`](./agents/README.md)) :
 
-- `@architect` : `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`
+- `@architect` : `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`, **outillage du dépôt** (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`)
 - `@dev-core` : `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/`
 - `@dev-media` : `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/`
 - `@dev-mcp` : `crates/gba-mcp/`
-- `@qa-reviewer` : `tests/`, `benches/`, revues de Pull Requests
+- `@qa-reviewer` : `tests/`, `benches/`, `src/` (crate racine, ADR-002), `roms/checksums.txt`, revues de Pull Requests
+
+**Règle de repli :** `@architect` est propriétaire **par défaut** de tout fichier
+du dépôt qui ne tomberait dans aucun périmètre déclaré ci-dessus — il est le point
+d'escalade unique, ce qui évite tout fichier « orphelin ». Seule exception
+déclarée : `roms/checksums.txt` → `@qa-reviewer` (ADR-003).
+
+**Matérialisation :** ces périmètres sont appliqués par les `permissions` des
+agents OpenCode (`.opencode/agents/`) **et** vérifiés en CI par
+`scripts/check-perimeter.sh`. Les permissions sont un **garde-fou de courtoisie** —
+le shell peut les contourner ; seule la CI fait foi.
 
 ## Protocole d'escalade (Règle des 3 tentatives)
 

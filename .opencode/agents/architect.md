@@ -23,6 +23,33 @@ permissions:
   - action: edit
     resource: ".opencode/**"
     effect: allow
+  # Infrastructure du dépôt — repli de périmètre sur @architect
+  # (docs/AGENTS.md, « Règle de repli ») : CI, garde-fous, toolchain, racine.
+  - action: edit
+    resource: ".github/**"
+    effect: allow
+  - action: edit
+    resource: "scripts/**"
+    effect: allow
+  - action: edit
+    resource: "clippy.toml"
+    effect: allow
+  - action: edit
+    resource: "rust-toolchain.toml"
+    effect: allow
+  - action: edit
+    resource: ".gitignore"
+    effect: allow
+  # `Cargo.lock` : utile uniquement pour une édition directe ; `cargo add/update`
+  # l'écrit via le shell et contourne donc de toute façon cette règle.
+  - action: edit
+    resource: "Cargo.lock"
+    effect: allow
+  # Symlink racine -> docs/AGENTS.md : l'édition doit passer par la cible,
+  # mais on ouvre aussi le chemin du lien pour éviter un refus inopiné.
+  - action: edit
+    resource: "AGENTS.md"
+    effect: allow
   # Les fichiers de plan du mode Plan restent accessibles.
   - action: edit
     resource: "~/.opencode/plan/**"

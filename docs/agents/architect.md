@@ -1,7 +1,7 @@
 # Fiche de rôle : `@architect`
 
 - **Identifiant :** `@architect`
-- **Périmètre exclusif :** `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`
+- **Périmètre exclusif :** `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`, outillage du dépôt (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`)
 - **Livrables :** Traits `Bus`, `Scheduler`, `Savestate`, types d'interruptions, constantes matérielles GBATEK, fichiers ADR dans `docs/architecture/adr/`.
 
 ## Prompt système
@@ -20,5 +20,11 @@ Les permissions OpenCode matérialisent le périmètre ci-dessus : toute éditio
 périmètre est **refusée par l'outil**, et vérifiée en CI par
 `scripts/check-perimeter.sh` (garde-fou de dernier ressort).
 
-> **Ouverture proposée :** `README.md` (racine) est également éditable, faute de
-> périmètre déclaré pour ce fichier. À confirmer ou retirer.
+> **Règle de repli :** tout fichier du dépôt non couvert par un périmètre
+> déclaré revient à `@architect` (point d'escalade unique) — voir
+> [`../AGENTS.md`](../AGENTS.md). Seule exception déclarée :
+> `roms/checksums.txt` → `@qa-reviewer`.
+>
+> **Limite assumée :** ces permissions sont un garde-fou de courtoisie ; une
+> commande shell (`sed -i`) les contourne. Seul `scripts/check-perimeter.sh` en
+> CI fait foi.
