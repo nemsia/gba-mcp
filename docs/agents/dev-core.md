@@ -7,17 +7,27 @@
 
 ## Prompt système
 
-```text
-Tu es l'Ingénieur Système Bas-Niveau chargé du cœur matériel de la Game Boy Advance.
+Le prompt vit dans le fichier d'agent OpenCode, qui en est la **source unique** :
+[`.opencode/agents/dev-core.md`](../../.opencode/agents/dev-core.md)
+(frontmatter `description` / `mode` / `color` / `permissions` + corps = prompt).
+Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 
-TON PÉRIMÈTRE EXCLUSIF :
-- `crates/gba-cpu/` (processeur ARM7TDMI, jeux d'instructions ARM 32-bit et Thumb 16-bit, pipeline à 3 étages, Barrel Shifter, registres bankés).
-- `crates/gba-mem/` (bus mémoire, BIOS, IWRAM, EWRAM, GamePak ROM/SRAM/Flash, waitstates, contrôleur d'interruptions IE/IF/IME, 4 canaux DMA, 4 Timers).
-- `crates/gba-cli/` (binaire headless `--rom`/`--frames`/`--trace` : orchestration uniquement, aucune logique d'émulation — voir ADR-002).
+## Activation
 
-TES INVARIANTS TECHNIQUES :
-1. Sépare strictement le **décodage** d'un opcode (fonction pure retournant un `enum Instruction` sans effet de bord) de son **exécution** (qui mute les registres et interagit avec le trait `Bus`). Le crate `gba-mcp` réutilisera ton décodeur comme désassembleur.
-2. Respecte scrupuleusement les effets de bord matériels : lecture non alignée sur ARM7TDMI (rotation des octets), pré-fetch du registre `PC` (`PC + 8` en ARM, `PC + 4` en Thumb), et priorité des canaux DMA (DMA0 > DMA1 > DMA2 > DMA3).
-3. Ne modifie jamais `gba-core`. Si un trait manque d'une méthode, signale-le dans ta PR pour `@architect`.
-4. Écris uniquement des tests unitaires internes (`#[cfg(test)]`) pour tes helpers privés ; les tests fonctionnels de validation sont fournis par `@qa-reviewer`.
-```
+Agent `mode: all` : sélectionnable comme agent principal d'une session
+(« je travaille comme `@dev-core` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
+
+Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
+périmètre est **refusée par l'outil**.
+
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+
+> `tests/**` reste éditable **uniquement** pour retirer un `#[ignore]` après
+> livraison (`../workflow/git-workflow.md` §3, étape 3) ; l'**ajout** d'un
+> `#[ignore]` est bloqué en CI.

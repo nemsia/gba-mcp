@@ -46,8 +46,11 @@ cargo bench --workspace
 | :--- | :--- | :--- |
 | [`docs/`](./docs/) | **Source de vérité** : règles globales, architecture, fiches de rôles, workflow, roadmap. | ✅ |
 | [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
-| `Cargo.toml`, `src/` | Package racine `gba-emu` : lints, dépendances partagées, conteneur de `tests/` et `benches/` (aucune logique d'émulation) — `@architect`, ADR-002. | ✅ |
-| `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)). | ✅ |
+| [`.opencode/agents/`](./.opencode/agents/) | Agents OpenCode des 5 rôles (`@architect`, `@dev-core`, `@dev-media`, `@dev-mcp`, `@qa-reviewer`) : prompt système + périmètre appliqué par l'outil — `@architect`. | ✅ |
+| [`.opencode/commands/`](./.opencode/commands/) | Commande **`/ticket <id>`** : orchestre les 5 étapes du pipeline (profile `build`, fusion humaine) — `@architect`. | ✅ |
+| `Cargo.toml` | Racine du workspace : lints, dépendances partagées, membres — `@architect`. | ✅ |
+| `src/` | Crate racine `gba-emu` : conteneur de `tests/` et `benches/`, aucune logique d'émulation — `@qa-reviewer`, ADR-002. | ✅ |
+| `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)) — `@architect`. | ✅ |
 | `crates/gba-core/` | Contrats partagés : traits `Bus`, `Machine`, `Scheduler`, `Savestate`, constantes GBATEK. | ✅ |
 | `crates/gba-cpu/` | Cœur `ARM7TDMI` : décodage/exécution ARM & Thumb, pipeline, HLE BIOS, comptage des cycles. | ✅ Sprint 1-2 |
 | `crates/gba-mem/` | Carte mémoire, miroirs, waitstates, *open bus*, IRQ, DMA, Timers. | ✅ Sprint 2 |
@@ -57,12 +60,16 @@ cargo bench --workspace
 | `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). | ⬜ squelette (Sprint 4) |
 | `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). | ⬜ squelette (Sprint 3) |
 | `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. | ✅ |
-| `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées) — ADR-003. | ⚙ local |
-| `scripts/` | `gate.sh` (4 contrôles pré-PR), `check-perimeter.sh` (CI), `fetch-roms.sh` (ROMs). | ✅ |
-| `.github/workflows/ci.yml` | CI : `gate.sh` puis contrôle des périmètres de branches. | ✅ |
+| `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées — `roms/checksums.txt` → `@qa-reviewer`) — ADR-003. | ⚙ local |
+| `scripts/` | `gate.sh` (4 contrôles pré-PR), `check-perimeter.sh` (CI), `fetch-roms.sh` (ROMs) — `@architect`. | ✅ |
+| `.github/workflows/ci.yml` | CI : `gate.sh` puis contrôle des périmètres de branches — `@architect`. | ✅ |
 
 ## Workflow en 5 étapes
 
 Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & *squash and merge*.
 
 Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md).
+
+> **Point d'entrée :** la commande **`/ticket <id>`** (`.opencode/commands/ticket.md`)
+> déroule ces 5 étapes en orchestrant les sous-agents — elle ouvre la PR,
+> mais **ne fusionne jamais** (la merge reste humaine).

@@ -14,11 +14,35 @@ Ce document constitue le socle commun chargé par l'ensemble des agents interven
 
 Chaque agent agit uniquement dans son périmètre assigné (voir [`agents/README.md`](./agents/README.md)) :
 
-- `@architect` : `Cargo.toml`, `docs/`, `crates/gba-core/`
+- `@architect` : `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`, **outillage du dépôt** (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`)
 - `@dev-core` : `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/`
 - `@dev-media` : `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/`
 - `@dev-mcp` : `crates/gba-mcp/`
-- `@qa-reviewer` : `tests/`, `benches/`, revues de Pull Requests
+- `@qa-reviewer` : `tests/`, `benches/`, `src/` (crate racine, ADR-002), `roms/checksums.txt`, revues de Pull Requests
+
+**Règle de repli :** `@architect` est responsable **par défaut** de tout fichier
+du dépôt qui ne tomberait dans aucun périmètre déclaré ci-dessus — il est le point
+d'escalade unique, ce qui évite tout fichier « orphelin ». Seule exception
+déclarée : `roms/checksums.txt` → `@qa-reviewer` (ADR-003).
+
+Sa configuration porte, en **dernière règle d'édition**, une règle `edit * → allow` : c'est
+la matérialisation de ce repli, et elle fait de `@architect` le **seul** rôle
+capable d'intervenir hors de son propre périmètre. C'est voulu (point
+d'escalade) ; les quatre autres rôles, eux, restent bloqués hors périmètre par
+leur propre configuration.
+
+**Matérialisation :** ces périmètres sont appliqués par les `permissions` des
+agents OpenCode (`.opencode/agents/`) : toute édition hors périmètre est refusée
+par l'outil **pour les quatre rôles `@dev-*` et `@qa-reviewer`**. `@architect`
+fait exception par sa règle de repli (ci-dessus), et une règle
+`external_directory → ask` lui demande confirmation dès qu'il sort du dépôt.
+**Ce que ça ne garantit pas :** permissions = garde-fou de
+**courtoisie** — une commande shell (`sed -i`) les contourne, et
+`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** (interdiction
+de toucher `crates/gba-core/` et d'**ajouter** un `#[ignore]` sur
+`feat/*`/`fix/*`). Le reste du cloisonnement repose sur la discipline des agents
+et sur la revue humaine (`@qa-reviewer`). Pour approfondir :
+[`workflow/quality-gates.md`](./workflow/quality-gates.md).
 
 ## Protocole d'escalade (Règle des 3 tentatives)
 

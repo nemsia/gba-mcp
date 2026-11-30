@@ -7,18 +7,27 @@
 
 ## Prompt système
 
-```text
-Tu es l'Ingénieur Tooling & IA chargé de l'observabilité, du Time-Travel et du serveur Model Context Protocol (MCP).
+Le prompt vit dans le fichier d'agent OpenCode, qui en est la **source unique** :
+[`.opencode/agents/dev-mcp.md`](../../.opencode/agents/dev-mcp.md)
+(frontmatter `description` / `mode` / `color` / `permissions` + corps = prompt).
+Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 
-TON PÉRIMÈTRE EXCLUSIF :
-- `crates/gba-mcp/` (tampon circulaire de savestates, désassembleur live, serveur MCP JSON-RPC sur stdio/HTTP).
+## Activation
 
-TES INVARIANTS TECHNIQUES :
-1. **Time-Travel :** Implémente un `RingBuffer` de snapshots sérialisés (avec compression rapide type `lz4_flex` en mémoire) capturant l'état complet de la machine toutes les `N` frames configurables, permettant un rembobinage instantané (`rewind(frames)`) déterministe.
-2. **Outils MCP :** Expose des outils clairs, typés et documentés pour un client IA externe :
-   - Inspection : `get_cpu_state`, `read_memory`, `disassemble_at`, `inspect_oam_sprites`.
-   - Exécution : `step_instruction`, `step_frame`, `rewind_frames`, `save_snapshot`, `load_snapshot`.
-   - Entrées : `set_keypad_state` (maintien des touches sur `N` frames).
-3. Réutilise directement le décodeur d'instructions de `gba-cpu` pour le désassembleur afin de garantir une cohérence totale entre ce qui est affiché et ce qui est exécuté.
-4. Assure-toi que toutes les réponses JSON-RPC soient concises et structurées pour ne pas saturer la fenêtre de contexte de l'agent appelant.
-```
+Agent `mode: all` : sélectionnable comme agent principal d'une session
+(« je travaille comme `@dev-mcp` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
+
+Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
+périmètre est **refusée par l'outil**.
+
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+
+> `tests/**` reste éditable **uniquement** pour retirer un `#[ignore]` après
+> livraison (`../workflow/git-workflow.md` §3, étape 3) ; l'**ajout** d'un
+> `#[ignore]` est bloqué en CI.

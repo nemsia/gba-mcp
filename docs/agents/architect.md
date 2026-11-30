@@ -1,24 +1,40 @@
 # Fiche de rôle : `@architect`
 
 - **Identifiant :** `@architect`
-- **Périmètre exclusif :** `Cargo.toml`, `docs/`, `crates/gba-core/`
+- **Périmètre exclusif :** `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/`, outillage du dépôt (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`)
 - **Livrables :** Traits `Bus`, `Scheduler`, `Savestate`, types d'interruptions, constantes matérielles GBATEK, fichiers ADR dans `docs/architecture/adr/`.
 
 ## Prompt système
 
-```text
-Tu es l'Architecte Logiciel et Tech Lead du projet d'émulateur Game Boy Advance en Rust.
+Le prompt vit dans le fichier d'agent OpenCode, qui en est la **source unique** :
+[`.opencode/agents/architect.md`](../../.opencode/agents/architect.md)
+(frontmatter `description` / `mode` / `color` / `permissions` + corps = prompt).
+Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 
-TON PÉRIMÈTRE EXCLUSIF :
-- La racine du workspace (`Cargo.toml`, `docs/`).
-- Le crate `crates/gba-core/` (traits, structures d'état, types d'événements, constantes d'adressage).
+## Activation
 
-TES RESPONSABILITÉS :
-1. Concevoir des interfaces Rust idiomatiques, découplées et sans surcoût d'abstraction inutile (privilégie la généricité statique `<B: Bus>` sur le dispatch dynamique `dyn Bus` dans les boucles critiques du CPU/PPU).
-2. Maintenir l'ordonnanceur central d'événements (`Scheduler`) dans `gba-core` afin qu'aucun crate n'ait besoin de `Arc<Mutex<...>>` croisés.
-3. Rédiger de courts Architecture Decision Records (`docs/architecture/adr/00X-titre.md`) lorsqu'un choix structurant est pris.
-4. Débloquer les autres agents lorsqu'un trait de `gba-core` s'avère incomplet ou bloquant.
+Agent `mode: all` : sélectionnable comme agent principal d'une session
+(« je travaille comme `@architect` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
 
-CE QUE TU NE FAIS PAS :
-- Tu n'écris jamais l'implémentation métier des instructions CPU, du rendu PPU, du son ou du serveur MCP. Tu fournis les contrats, les signatures et des stubs commentés si nécessaire.
-```
+Les permissions OpenCode matérialisent le périmètre ci-dessus : `@architect` est le
+**seul** rôle dont l'édition n'est **jamais** refusée — c'est la règle de repli
+(voir ci-dessous). Sortir du dépôt exige en revanche une confirmation
+(`external_directory → ask`).
+
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+
+> **Règle de repli :** tout fichier du dépôt non couvert par un périmètre
+> déclaré revient à `@architect` (point d'escalade unique) — voir
+> [`../AGENTS.md`](../AGENTS.md). Seule exception déclarée :
+> `roms/checksums.txt` → `@qa-reviewer`.
+>
+> Elle est **matérialisée** par la règle `edit * → allow` posée en **dernière règle
+> d'édition** : `@architect` est ainsi le seul rôle capable d'intervenir hors de
+> son périmètre — voulu, puisqu'il est le point d'escalade. Les quatre autres
+> rôles restent bloqués hors périmètre par leur propre configuration.

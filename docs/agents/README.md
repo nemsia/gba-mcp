@@ -4,14 +4,58 @@
 
 | Agent | Périmètre exclusif | Mission principale | Fiche détaillée |
 | :--- | :--- | :--- | :--- |
-| **`@architect`** | `Cargo.toml`, `docs/`, `crates/gba-core/` | Définir les traits, types partagés, le `Scheduler` et arbitrer les blocages. | [`architect.md`](./architect.md) |
+| **`@architect`** | `Cargo.toml`, `docs/`, `.opencode/`, `crates/gba-core/` + outillage (`scripts/`, `.github/`, `clippy.toml`, `rust-toolchain.toml`, `README.md`, `.gitignore`, `AGENTS.md`, `Cargo.lock`) | Définir les traits, types partagés, le `Scheduler`, l'outillage du dépôt et arbitrer les blocages. | [`architect.md`](./architect.md) |
 | **`@dev-core`** | `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/` | Implémenter le CPU `ARM7TDMI`, le bus mémoire, les timers, le DMA, les IRQ et la CLI headless. | [`dev-core.md`](./dev-core.md) |
 | **`@dev-media`** | `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/` | Implémenter le rendu scanline, le mixage audio FIFO et l'interface desktop. | [`dev-media.md`](./dev-media.md) |
 | **`@dev-mcp`** | `crates/gba-mcp/` | Développer le *Ring-Buffer* Time-Travel, le désassembleur et le serveur MCP. | [`dev-mcp.md`](./dev-mcp.md) |
-| **`@qa-reviewer`** | `tests/`, `benches/`, revues de PR | Rédiger les tests TDD avant le code, exécuter les ROMs de test et auditer les PR. | [`qa-reviewer.md`](./qa-reviewer.md) |
+| **`@qa-reviewer`** | `tests/`, `benches/`, `src/` (ADR-002), `roms/checksums.txt`, revues de PR | Rédiger les tests TDD avant le code, exécuter les ROMs de test et auditer les PR. | [`qa-reviewer.md`](./qa-reviewer.md) |
+
+> **Repli :** tout fichier non couvert par un périmètre ci-dessus revient à
+> `@architect` (point d'escalade unique) — voir [`../AGENTS.md`](../AGENTS.md).
 
 ## Règles de collaboration
 
-1. **Cloisonnement strict :** Aucun agent développeur ne modifie `gba-core` ou `tests/`. Toute évolution d'interface passe par une demande à `@architect`.
+1. **Cloisonnement strict :** Aucun agent développeur ne modifie `gba-core`, ni **affaiblit** `tests/` (ajout d'un `#[ignore]` bloqué en CI). Le *retrait* d'un `#[ignore]` après livraison reste autorisé (`../workflow/git-workflow.md` §3, étape 3). Toute évolution d'interface passe par une demande à `@architect`.
 2. **TDD piloté par spécifications :** `@qa-reviewer` livre les tests d'intégration sur `main` (marqués `#[ignore = "WIP"]`) *avant* que l'agent développeur n'ouvre sa branche `feat/`.
 3. **Validation automatique :** Aucune Pull Request n'est soumise sans validation complète de `scripts/gate.sh` (voir [`../workflow/quality-gates.md`](../workflow/quality-gates.md)).
+
+## Activation dans OpenCode
+
+Les 5 rôles sont des agents **`mode: all`** définis dans
+[`.opencode/agents/`](../../.opencode/agents/) :
+
+- **Agent principal** — ouvrir une session puis sélectionner le rôle
+  (« je travaille comme `@dev-core` ») : le prompt système, le périmètre et la
+  checklist de revue sont alors chargés d'emblée.
+- ***Subagent*** — l'agent principal **`build`** délègue via l'outil `subagent`
+  (usage attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le
+  contexte). Les 5 rôles portent `subagent * → deny` : sélectionné comme agent
+  principal, un rôle fait le travail lui-même — il ne délègue pas.
+
+Les `permissions` des **quatre rôles `@dev-*` et `@qa-reviewer`** refusent
+l'édition hors périmètre (`@architect` fait exception par sa règle de repli) ; c'est un
+**garde-fou de courtoisie** (une commande shell le contourne). Et
+`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** —
+`crates/gba-core/` et l'ajout de `#[ignore]` sur `feat/*`/`fix/*`. Le reste du
+cloisonnement repose sur la discipline des agents et sur la revue humaine.
+
+### Point d'entrée unique : `/ticket <id>`
+
+[`.opencode/commands/ticket.md`](../../.opencode/commands/ticket.md) déroule les
+**5 étapes** de [`../workflow/git-workflow.md`](../workflow/git-workflow.md) §3
+pour un ticket donné : cadrage → tests TDD sur `main` → implémentation sur
+branche + worktree → `gate.sh` → audit `@qa-reviewer`.
+
+- La commande porte **`agent: build`** : c'est le seul profil disposant du
+  catalogue complet de *subagents* (les 5 rôles ont `subagent * → deny`, par
+  conception). Le frontmatter fait **bascuer la session sur `build`** avant
+  soumission — `/ticket` peut donc être appelé depuis n'importe quelle session,
+  y compris celle d'un rôle, et s'exécute quand même en `build`.
+- **La fusion reste humaine** : la commande ouvre la PR et rapporte les
+  verdicts, elle ne merge jamais.
+
+> **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
+> vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
+> **avant** l'ajout de `.opencode/agents/` ne les contient donc pas tant que la
+> branche n'est pas fusionnée — création de worktree à faire *après*, ou merge
+> préalable.
