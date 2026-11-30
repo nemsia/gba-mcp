@@ -47,6 +47,7 @@ cargo bench --workspace
 | [`docs/`](./docs/) | **Source de vérité** : règles globales, architecture, fiches de rôles, workflow, roadmap. | ✅ |
 | [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
 | [`.opencode/agents/`](./.opencode/agents/) | Agents OpenCode des 5 rôles (`@architect`, `@dev-core`, `@dev-media`, `@dev-mcp`, `@qa-reviewer`) : prompt système + périmètre appliqué par l'outil — `@architect`. | ✅ |
+| [`.opencode/commands/`](./.opencode/commands/) | Commande **`/ticket <id>`** : orchestre les 5 étapes du pipeline (profile `build`, fusion humaine) — `@architect`. | ✅ |
 | `Cargo.toml` | Racine du workspace : lints, dépendances partagées, membres — `@architect`. | ✅ |
 | `src/` | Crate racine `gba-emu` : conteneur de `tests/` et `benches/`, aucune logique d'émulation — `@qa-reviewer`, ADR-002. | ✅ |
 | `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)) — `@architect`. | ✅ |

@@ -46,9 +46,11 @@ cloisonnement repose sur la discipline des agents et sur la revue humaine.
 pour un ticket donné : cadrage → tests TDD sur `main` → implémentation sur
 branche + worktree → `gate.sh` → audit `@qa-reviewer`.
 
-- La commande force **`agent: build`** : c'est le seul profil disposant du
+- La commande porte **`agent: build`** : c'est le seul profil disposant du
   catalogue complet de *subagents* (les 5 rôles ont `subagent * → deny`, par
-  conception) — elle ne peut donc pas être lancée depuis un rôle périmétré.
+  conception). Le frontmatter fait **bascuer la session sur `build`** avant
+  soumission — `/ticket` peut donc être appelé depuis n'importe quelle session,
+  y compris celle d'un rôle, et s'exécute quand même en `build`.
 - **La fusion reste humaine** : la commande ouvre la PR et rapporte les
   verdicts, elle ne merge jamais.
 

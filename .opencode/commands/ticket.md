@@ -15,7 +15,7 @@ cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulati
 
 - Lis le backlog correspondant (`docs/roadmap/`) : agent assigné, dépendances
   (`Dépend de`), statut. Si une dépendance n'est pas livrée ou qu'une **question
-  ouverte** reste tranchée, **arrête-toi et demande une décision** plutôt que
+  ouverte n'est pas tranchée**, **arrête-toi et demande une décision** plutôt que
   d'improviser.
 - Rappelle le périmètre concerné (`docs/AGENTS.md`) avant de lancer qui que ce
   soit.
@@ -26,7 +26,8 @@ cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulati
   d'autres flux tournent.
 - Lance **`@qa-reviewer`** (subagent) : il écrit les tests d'intégration dans
   `tests/`, annotés `#[ignore = "WIP"]` tant que rien n'est codé.
-- Fais **merger cette PR sur `main` avant** d'ouvrir la branche d'implémentation.
+- Fais **valider et fusionner cette PR par le Chef de Projet (humain)** avant
+  d'ouvrir la branche d'implémentation — tu ne merges pas toi-même.
 
 ## 3. Implémentation
 
