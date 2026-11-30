@@ -100,9 +100,19 @@ pub trait Bus {
     fetch réel non comptés (leur coût = `fetch_cycles`) ;
   - **verdict** : suite Timing **6 → 306/2020**, total 14 suites
     **3438 → 3720**.
-  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14), cycles MUL
-    (`ARM_WAIT_SMUL`), granularité *intra-instruction* des Timers
-    (calibration + « Timer IRQ » décalés de 1-4 cycles), LDM/STM exact.
+  - **correctif de régression (S2-12c)** : `step_instruction` relisait
+    l'opcode ARM avec `read32(fetch)` **après** `set_speculative(false)`,
+    alors que le mot avait déjà été lu dans la fenêtre spéculatif. Ce
+    second fetch était comptabilisé comme un accès de données
+    (`N + 2`) plus la pénalité `N − S` : **`2×N16 + 3` cycles de trop par
+    instruction ARM** (`nop` en ROM = 17 au lieu de 6). Mesuré puis corrigé
+    en TDD (`tests/cpu_exec_arm.rs`, RED 17 → GREEN 6) ; le chemin Thumb
+    était épargné car il réutilise le `raw` déjà lu.
+    **verdict : Timing 304 → 758/2020, total 3726 → 4246**.
+  - **reste S2-12b** : *prefetch buffer* (WAITCNT bit 14 — colonnes `P`
+    encore fausses), cycles MUL (`ARM_WAIT_SMUL`, 498 échecs), granularité
+    *intra-instruction* des Timers (Calibration +2 cycles constants, qui
+    s'annulent dans `value − calibration`), LDM/STM exact, DMA (286).
 
 ### 4. Cible de trame
 

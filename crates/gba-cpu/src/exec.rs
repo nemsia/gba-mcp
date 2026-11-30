@@ -115,7 +115,10 @@ impl<B: Bus> Cpu<B> {
                 _ => 0,
             }
         } else {
-            let raw = self.bus.read32(fetch);
+            // `raw` est déjà lu **dans** la fenêtre spéculative (ci-dessus) :
+            // le relire ici serait comptabilisé comme un accès de données
+            // (N + 2 + pénalité N − S) — régression S2-12 mesurée par la
+            // suite Timing (`nop` ARM = 17 cycles au lieu de 6).
             match decode_arm(raw) {
                 Instruction::Arm { cond, kind } => {
                     if self.condition_passed(cond) {

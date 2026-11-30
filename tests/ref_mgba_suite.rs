@@ -65,6 +65,12 @@ const DEFAULT_MAX_STEPS: u64 = 100_000_000;
 
 /// Journal `savprintf`, écrit dans la SRAM.
 const SRAM_LOG: u32 = 0x0E00_0000;
+/// Table `suites[]` de `suite.elf` : 14 mots, chacun pointant sur le
+/// `struct TestSuite` correspondant (symbole `readelf -sW`, ROM épinglée
+/// ADR-003).
+const SUITES_TABLE: u32 = 0x0803_D868;
+/// Nombre de suites du menu (`nSuites`, `suite.elf`).
+const SUITES_N: u32 = 14;
 /// `struct ActiveInfo` (symbole `suite.elf`, 8 octets) :
 /// `magic[4]` + `subtestId: u16` + `testId: u8` + `suiteId: u8` — l'alignement
 /// du `u16` place `subtestId` à +4, donc `testId` à **+6** et `suiteId` à **+7**.
@@ -206,18 +212,31 @@ fn walk_suites(
 
         // 2. Garde-fou : le run() démarre bien (testId prend un index).
         //    Un run() qui ne démarre jamais se solde par un Timeout explicite.
-        wait_for(
-            cpu,
-            used,
-            budget,
-            RUN_START_MAX,
-            "run() -> testId actif",
-            |bus| {
-                let id = read8(bus, TEST_ID);
-                (id != IDLE).then_some(id)
-            },
-        )?;
-        trace(cpu, used, "run() démarré", entered);
+        //
+        //    **Exception `run = NULL`** (ADR-003) : `videoTestSuite` n'a pas
+        //    de `run()` — son verdict est **visuel** (expected/actual à
+        //    l'écran, LEFT/RIGHT) et `activeTestInfo.testId` ne s'activera
+        //    jamais. Attendre son démarrage est un Timeout *certain* : on
+        //    enchaîne sur KEY_B. Le garde-fou reste entier pour toutes les
+        //    suites qui possèdent un `run()`.
+        let structure = read32_le(cpu.bus_mut(), SUITES_TABLE + u32::from(entered) * 4);
+        let sans_run = structure == 0 || read32_le(cpu.bus_mut(), structure + 4) == 0;
+        if sans_run {
+            trace(cpu, used, "suite sans run() — verdict visuel", entered);
+        } else {
+            wait_for(
+                cpu,
+                used,
+                budget,
+                RUN_START_MAX,
+                "run() -> testId actif",
+                |bus| {
+                    let id = read8(bus, TEST_ID);
+                    (id != IDLE).then_some(id)
+                },
+            )?;
+            trace(cpu, used, "run() démarré", entered);
+        }
 
         // 3. KEY_B en pressions cycliques : OFF/ON garantit une transition
         //    `keysDown` quel que soit le moment où le run() se termine — et
@@ -255,6 +274,57 @@ fn walk_suites(
         spin(cpu, used, budget, SETTLE);
         trace(cpu, used, "DOWN injecté", 0);
     }
+}
+
+/// Imprime le verdict **par suite** et renvoie `(passes, total)`.
+///
+/// Le journal `savprintf` est cumulatif et plafonné à 32 Ko : la suite
+/// Memory le remplit presque seule et rend les suites suivantes invisibles.
+/// Les compteurs `passes`/`totalResults`, eux, sont remis à zéro à chaque
+/// `run()` : c'est la seule lecture fidèle du bilan des 14 suites — le
+/// levier de mesure du ticket S2-12 (waitstates / prefetch).
+fn verdict_par_suite(cpu: &mut Cpu<FlatBus>) -> (u32, u32) {
+    let mut total_pass = 0_u32;
+    let mut total_all = 0_u32;
+    eprintln!("| # | suite | verdict |");
+    eprintln!("|---|---|---|");
+    for index in 0..SUITES_N {
+        let structure = read32_le(cpu.bus_mut(), SUITES_TABLE.wrapping_add(index * 4));
+        if structure == 0 {
+            continue;
+        }
+        let name_ptr = read32_le(cpu.bus_mut(), structure);
+        let mut name = String::new();
+        for offset in 0..48_u32 {
+            let byte = read8(cpu.bus_mut(), name_ptr.wrapping_add(offset));
+            if byte == 0 {
+                break;
+            }
+            name.push(char::from(byte));
+        }
+        let passes_ptr = read32_le(cpu.bus_mut(), structure.wrapping_add(20));
+        let total_ptr = read32_le(cpu.bus_mut(), structure.wrapping_add(24));
+        let passes = if passes_ptr != 0 {
+            read32_le(cpu.bus_mut(), passes_ptr)
+        } else {
+            0
+        };
+        let total = if total_ptr != 0 {
+            read32_le(cpu.bus_mut(), total_ptr)
+        } else {
+            0
+        };
+        total_pass += passes;
+        total_all += total;
+        let verdict = if total == 0 {
+            "NON EXECUTE".to_string()
+        } else {
+            format!("{passes}/{total}")
+        };
+        eprintln!("| {index} | {name} | {verdict} |");
+    }
+    eprintln!("TOTAL : {total_pass}/{total_all}");
+    (total_pass, total_all)
 }
 
 /// Trace l'état du pilote (diagnostic S2-10, supprimé si bruyant).
@@ -357,7 +427,9 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
          KEY_A/KEY_DOWN ne pilotent pas le menu (KEYINPUT défaillant ?)"
     );
 
-    // ---- 4. Verdict : le journal a grandi sous injection.
+    // ---- 4. Verdict : bilan par suite (compteurs — le journal SRAM est
+    // cumulatif et tronqué à 32 Ko, la suite Memory le remplit seule).
+    let (ref_pass, ref_total) = verdict_par_suite(&mut cpu);
     let final_log = journal(cpu.bus_mut());
     eprintln!(
         "=== verdict SRAM (journal savprintf) ===\n{}",
@@ -374,9 +446,14 @@ fn ref_mgba_suite_demarre_et_avance_sans_panic() {
         .filter(|line| !line.trim().is_empty())
         .count();
     eprintln!(
-        "bilan : {entries} lignes de journal, {fails} échec(s), \
-         {walked} suite(s) parcourue(s) — PC final = 0x{:08X} ({used} instructions)",
+        "bilan : {entries} lignes de journal, {fails} échec(s) visibles, \
+         {ref_pass}/{ref_total} résultats verts, {walked} suite(s) parcourue(s) — \
+         PC final = 0x{:08X} ({used} instructions)",
         cpu.registers().pc()
+    );
+    assert!(
+        ref_total > 0,
+        "aucun compteur de suite n'a été lu (table suites[] @ 0x{SUITES_TABLE:08X} ?)"
     );
     assert!(
         cpu.registers().pc() < 0x0800_0000 + u32::try_from(rom.len()).unwrap_or(0)
