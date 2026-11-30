@@ -7,10 +7,12 @@
 use gba_core::Bus;
 use gba_mem::MemoryMap;
 
+// Carte GBATEK : 4 Timers de 4 octets, `TMxCNT_H` à +2 (et non pas de 8
+// à +4 — revue `fix/mem-timer-map`, révélée par la suite « Timer count-up »).
 const T0_L: u32 = 0x0400_0100;
-const T0_H: u32 = 0x0400_0104;
-const T1_L: u32 = 0x0400_0108;
-const T1_H: u32 = 0x0400_010C;
+const T0_H: u32 = 0x0400_0102;
+const T1_L: u32 = 0x0400_0104;
+const T1_H: u32 = 0x0400_0106;
 const IE: u32 = 0x0400_0200;
 const IF: u32 = 0x0400_0202;
 const IME: u32 = 0x0400_0208;
@@ -18,6 +20,28 @@ const IME: u32 = 0x0400_0208;
 const ENABLE: u16 = 0x0080;
 const IRQ: u16 = 0x0040;
 const CASCADE: u16 = 0x0004;
+
+#[test]
+fn ecriture_32_bits_sur_tm0cnt_demarre_le_timer() {
+    // Motif exact de `suite.gba` (timers.c : `str rX, [r4]` sur
+    // `0x04000100`) — la suite « Timer count-up » démarrait ses Timers
+    // par un MOT 32 bits (recharge + contrôle d'un coup) : la lecture du
+    // contrôle doit démarrer le comptage et le débordement lever IF bit 3.
+    let mut map = MemoryMap::new();
+    map.write32(0x0400_0100, 0x00C0_FFFF); // recharge FFFF, /1, IRQ, enable
+
+    map.tick(10);
+    assert_eq!(
+        map.read16(IF) & 0x0008,
+        0x0008,
+        "débordement (recharge FFFF = 1 tick) -> IF bit 3"
+    );
+    assert_eq!(
+        map.read16(T0_H) & ENABLE,
+        ENABLE,
+        "contrôle relu à TM0CNT_H (0x04000102)"
+    );
+}
 
 #[test]
 fn compteur_incree_au_prescaler_1() {

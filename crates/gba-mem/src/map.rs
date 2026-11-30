@@ -68,7 +68,9 @@ const DISPSTAT_HBLANK_IRQ: u8 = 0b0001_0000;
 const DISPSTAT_VCOUNT_IRQ: u8 = 0b0010_0000;
 /// Masque des bits matériels en écriture (lecture seule).
 const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
-/// Début des registres Timer (`TM0CNT_L` = `0x0400_0100`, pas de 8).
+/// Début des registres Timer (`TM0CNT_L` = `0x0400_0100`) — **pas de 4** :
+/// `TMxCNT_L` à `+0`, `TMxCNT_H` à `+2` (GBATEK « Timers », carte
+/// corrigée par `fix/mem-timer-map`).
 const TIMER_BASE: usize = 0x100;
 /// `TMxCNT_H` : enable (bit 7).
 const TIMER_ENABLE: u8 = 0x80;
@@ -252,7 +254,7 @@ impl MemoryMap {
 
     /// Compteur courant du Timer `index` (TMxCNT_L en lecture).
     fn timer_counter(&self, index: usize) -> u16 {
-        let offset = TIMER_BASE + index * 8;
+        let offset = TIMER_BASE + index * 4;
         let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
         let high = u16::from(self.io.get(offset + 1).copied().unwrap_or(0));
         low | (high << 8)
@@ -260,7 +262,7 @@ impl MemoryMap {
 
     /// Écrit le compteur courant du Timer `index`.
     fn set_timer_counter(&mut self, index: usize, value: u16) {
-        let offset = TIMER_BASE + index * 8;
+        let offset = TIMER_BASE + index * 4;
         let bytes = value.to_le_bytes();
         if let Some(slot) = self.io.get_mut(offset) {
             *slot = bytes[0];
@@ -275,9 +277,12 @@ impl MemoryMap {
     /// - `TMxCNT_H` (slot 4) : contrôle ; un front montant d'`enable`
     ///   recharge le compteur (GBATEK).
     fn write_timer(&mut self, offset: usize, value: u8) {
+        // Carte GBATEK : 4 Timers de 4 octets — `TMxCNT_L` (within 0-1)
+        // = recharge, `TMxCNT_H` (within 2-3) = contrôle (byte bas) et
+        // bits inutilisés (byte haut).
         let slot = offset - TIMER_BASE;
-        let index = slot / 8;
-        let within = slot % 8;
+        let index = slot / 4;
+        let within = slot % 4;
         if index > 3 {
             return;
         }
@@ -291,8 +296,8 @@ impl MemoryMap {
                 };
                 self.timer_reload[index] = updated;
             }
-            4 => {
-                let control_offset = TIMER_BASE + index * 8 + 4;
+            2 => {
+                let control_offset = TIMER_BASE + index * 4 + 2;
                 let previous = self.io.get(control_offset).copied().unwrap_or(0);
                 if let Some(slot) = self.io.get_mut(control_offset) {
                     *slot = value;
@@ -319,7 +324,7 @@ impl MemoryMap {
         for index in 0..4 {
             let control = self
                 .io
-                .get(TIMER_BASE + index * 8 + 4)
+                .get(TIMER_BASE + index * 4 + 2)
                 .copied()
                 .unwrap_or(0);
             if control & TIMER_ENABLE == 0 {
