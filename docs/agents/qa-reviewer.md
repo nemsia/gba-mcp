@@ -19,10 +19,15 @@ Agent `mode: all` : sélectionnable comme agent principal d'une session
 cours — c'est l'usage attendu pour l'**audit d'une Pull Request**.
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
-périmètre est **refusée par l'outil**, et vérifiée en CI par
-`scripts/check-perimeter.sh` (garde-fou de dernier ressort).
+périmètre est **refusée par l'outil**.
 
-> Les permissions n'interdisent que l'**édition hors périmètre** : le shell
-> reste ouvert (une commande `sed -i` contournerait le garde-fou, cf. limites
-> documentées). Le juge de dernier ressort reste `scripts/check-perimeter.sh`
-> en CI, et le `@qa-reviewer` qui audite le diff ligne à ligne.
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+
+> La revue de PR reste **humaine sur le fond** : le script CI ne contrôle ni la
+> pertinence des tests ni le périmètre réellement touché — il ne voit que les
+> deux règles énoncées ci-dessus. C'est ta checklist qui ferme la porte.

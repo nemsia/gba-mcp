@@ -20,15 +20,26 @@ Chaque agent agit uniquement dans son périmètre assigné (voir [`agents/README
 - `@dev-mcp` : `crates/gba-mcp/`
 - `@qa-reviewer` : `tests/`, `benches/`, `src/` (crate racine, ADR-002), `roms/checksums.txt`, revues de Pull Requests
 
-**Règle de repli :** `@architect` est propriétaire **par défaut** de tout fichier
+**Règle de repli :** `@architect` est responsable **par défaut** de tout fichier
 du dépôt qui ne tomberait dans aucun périmètre déclaré ci-dessus — il est le point
 d'escalade unique, ce qui évite tout fichier « orphelin ». Seule exception
 déclarée : `roms/checksums.txt` → `@qa-reviewer` (ADR-003).
 
+Sa configuration porte en **dernière position** une règle `edit * → allow` : c'est
+la matérialisation de ce repli, et elle fait de `@architect` le **seul** rôle
+capable d'intervenir hors de son propre périmètre. C'est voulu (point
+d'escalade) ; les quatre autres rôles, eux, restent bloqués hors périmètre par
+leur propre configuration.
+
 **Matérialisation :** ces périmètres sont appliqués par les `permissions` des
-agents OpenCode (`.opencode/agents/`) **et** vérifiés en CI par
-`scripts/check-perimeter.sh`. Les permissions sont un **garde-fou de courtoisie** —
-le shell peut les contourner ; seule la CI fait foi.
+agents OpenCode (`.opencode/agents/`) : toute édition hors périmètre est refusée
+par l'outil. **Ce que ça ne garantit pas :** permissions = garde-fou de
+**courtoisie** — une commande shell (`sed -i`) les contourne, et
+`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** (interdiction
+de toucher `crates/gba-core/` et d'**ajouter** un `#[ignore]` sur
+`feat/*`/`fix/*`). Le reste du cloisonnement repose sur la discipline des agents
+et sur la revue humaine (`@qa-reviewer`). Pour approfondir :
+[`workflow/quality-gates.md`](./workflow/quality-gates.md).
 
 ## Protocole d'escalade (Règle des 3 tentatives)
 

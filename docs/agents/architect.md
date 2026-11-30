@@ -17,14 +17,21 @@ Agent `mode: all` : sélectionnable comme agent principal d'une session
 (« je travaille comme `@architect` »), ou lancé en *subagent* par l'agent en cours.
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
-périmètre est **refusée par l'outil**, et vérifiée en CI par
-`scripts/check-perimeter.sh` (garde-fou de dernier ressort).
+périmètre est **refusée par l'outil**.
+
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
 
 > **Règle de repli :** tout fichier du dépôt non couvert par un périmètre
 > déclaré revient à `@architect` (point d'escalade unique) — voir
 > [`../AGENTS.md`](../AGENTS.md). Seule exception déclarée :
 > `roms/checksums.txt` → `@qa-reviewer`.
 >
-> **Limite assumée :** ces permissions sont un garde-fou de courtoisie ; une
-> commande shell (`sed -i`) les contourne. Seul `scripts/check-perimeter.sh` en
-> CI fait foi.
+> Elle est **matérialisée** par la règle `edit * → allow` placée en **dernière
+> position** : `@architect` est ainsi le seul rôle capable d'intervenir hors de
+> son périmètre — voulu, puisqu'il est le point d'escalade. Les quatre autres
+> rôles restent bloqués hors périmètre par leur propre configuration.

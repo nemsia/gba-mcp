@@ -18,8 +18,14 @@ Agent `mode: all` : sélectionnable comme agent principal d'une session
 (« je travaille comme `@dev-mcp` »), ou lancé en *subagent* par l'agent en cours.
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
-périmètre est **refusée par l'outil**, et vérifiée en CI par
-`scripts/check-perimeter.sh` (garde-fou de dernier ressort).
+périmètre est **refusée par l'outil**.
+
+> **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
+> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
+> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
+> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
+> discipline des agents et sur la revue humaine — voir
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
 
 > `tests/**` reste éditable **uniquement** pour retirer un `#[ignore]` après
 > livraison (`../workflow/git-workflow.md` §3, étape 3) ; l'**ajout** d'un

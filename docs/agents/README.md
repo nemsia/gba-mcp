@@ -31,8 +31,10 @@ Les 5 rôles sont des agents **`mode: all`** définis dans
   attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le contexte).
 
 Les `permissions` de chaque agent refusent l'édition hors périmètre ; c'est un
-**garde-fou de courtoisie** (une commande shell le contourne), le complément
-documentaire étant `scripts/check-perimeter.sh`.
+**garde-fou de courtoisie** (une commande shell le contourne). Et
+`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** —
+`crates/gba-core/` et l'ajout de `#[ignore]` sur `feat/*`/`fix/*`. Le reste du
+cloisonnement repose sur la discipline des agents et sur la revue humaine.
 
 > **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
 > vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé

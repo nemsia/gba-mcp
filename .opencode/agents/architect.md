@@ -52,6 +52,14 @@ permissions:
   - action: edit
     resource: "AGENTS.md"
     effect: allow
+  # Règle de repli (docs/AGENTS.md) : tout fichier NON couvert par les motifs
+  # ci-dessus appartient à @architect. Dernière position = elle l'emporte sur le
+  # `deny` ci-dessus. Elle couvre aussi les fichiers déclarés à un autre rôle —
+  # voulu : @architect est le seul point d'escalade unique et le seul rôle
+  # capable d'intervenir ailleurs que chez lui.
+  - action: edit
+    resource: "*"
+    effect: allow
   # Filet : le built-in `plan` est le seul à écrire dans ce répertoire ; règle
   # conservée au cas où cet agent serait utilisé en mode Plan (inoffensive).
   - action: edit
@@ -63,6 +71,15 @@ permissions:
   - action: shell
     resource: "git push *"
     effect: ask
+  # Pas de contournement du `edit deny *` via un enfant : le built-in `general`
+  # dispose d'un accès en écriture large. `explore` (lecture seule) reste
+  # autorisé. L'orchestration vit sur `build`, qui garde son catalogue complet.
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "explore"
+    effect: allow
 ---
 
 Tu es l'Architecte Logiciel et Tech Lead du projet d'émulateur Game Boy Advance en Rust.

@@ -33,6 +33,15 @@ permissions:
   - action: shell
     resource: "git push *"
     effect: ask
+  # Pas de contournement du `edit deny *` via un enfant : le built-in `general`
+  # dispose d'un accès en écriture large. `explore` (lecture seule) reste
+  # autorisé. L'orchestration vit sur `build`, qui garde son catalogue complet.
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "explore"
+    effect: allow
 ---
 
 Tu es l'Ingénieur Multimédia et Interface chargé du rendu graphique, de l'audio et de l'application desktop.
