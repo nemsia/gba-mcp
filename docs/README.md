@@ -15,6 +15,7 @@
 | :--- | :--- | :--- |
 | [`AGENTS.md`](./AGENTS.md) | Règles globales, invariants matériels et protocole d'escalade | Tous les agents |
 | [`.opencode/agents/`](../.opencode/agents/) | Fichiers d'agents OpenCode : `description`, `mode`, `permissions` et **prompt système des 5 rôles** (source unique du prompt) | Tous les agents |
+| [`.opencode/commands/`](../.opencode/commands/) | Commande **`/ticket`** : déroule les 5 étapes du pipeline pour un ticket (`agent: build`, fusion humaine) | Chef de projet, Agents |
 | [`architecture/workspace-and-rules.md`](./architecture/workspace-and-rules.md) | Découpage du Cargo Workspace, règles d'architecture et outils MCP | `@architect`, Devs |
 | [`architecture/adr/000-template.md`](./architecture/adr/000-template.md) | Gabarit des décisions d'architecture (ADR) | `@architect` |
 | [`architecture/adr/001-contrat-machine.md`](./architecture/adr/001-contrat-machine.md) | ADR-001 : contrat d'entrée `Machine` et supertrait `Savestate` | `@architect`, Tous les agents |

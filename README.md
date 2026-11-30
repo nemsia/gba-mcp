@@ -68,3 +68,7 @@ cargo bench --workspace
 Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & *squash and merge*.
 
 Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md).
+
+> **Point d'entrée :** la commande **`/ticket <id>`** (`.opencode/commands/ticket.md`)
+> déroule ces 5 étapes en orchestrant les sous-agents — elle ouvre la PR,
+> mais **ne fusionne jamais** (la merge reste humaine).

@@ -36,6 +36,19 @@ Les `permissions` de chaque agent refusent l'édition hors périmètre ; c'est u
 `crates/gba-core/` et l'ajout de `#[ignore]` sur `feat/*`/`fix/*`. Le reste du
 cloisonnement repose sur la discipline des agents et sur la revue humaine.
 
+### Point d'entrée unique : `/ticket <id>`
+
+[`.opencode/commands/ticket.md`](../../.opencode/commands/ticket.md) déroule les
+**5 étapes** de [`../workflow/git-workflow.md`](../workflow/git-workflow.md) §3
+pour un ticket donné : cadrage → tests TDD sur `main` → implémentation sur
+branche + worktree → `gate.sh` → audit `@qa-reviewer`.
+
+- La commande force **`agent: build`** : c'est le seul profil disposant du
+  catalogue complet de *subagents* (les 5 rôles ont `subagent * → deny`, par
+  conception) — elle ne peut donc pas être lancée depuis un rôle périmétré.
+- **La fusion reste humaine** : la commande ouvre la PR et rapporte les
+  verdicts, elle ne merge jamais.
+
 > **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
 > vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
 > **avant** l'ajout de `.opencode/agents/` ne les contient donc pas tant que la
