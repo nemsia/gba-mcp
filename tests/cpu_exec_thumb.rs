@@ -315,3 +315,30 @@ fn sub_sp_au_dela_de_255_recale_vraiment_la_pile() {
         "sub sp, #508 doit reculer SP de 508 octets"
     );
 }
+
+/// Coûts **MUL Thumb** — GBATEK « 1S+mI », mGBA
+/// `ARM_WAIT_SMUL(cpu->gprs[rd], 0)` : le comptage dépend de **Rd
+/// original** (le multiplicande conservé), pas de Rs.
+///
+/// WAITCNT = 0 → ROM Thumb : `S16 = 2`, `N16 = 4`, donc `N − S = 2` —
+/// ajouté par mGBA (`activeNonseqCycles16 - activeSeqCycles16`) même
+/// sans accès de données. Total = `1 + 2 + m + 2`.
+#[test]
+fn mul_thumb_coute_1_plus_s_plus_m_plus_penalite() {
+    // MUL r0, r1 (format 4, op = 1101) : Rd = r0, Rs = r1.
+    let mut cpu = une_machine_thumb(&[0x4348]);
+    cpu.registers_mut().set(0, 0x1200_0000); // 31:8 ni nuls ni tous à 1
+    assert_eq!(
+        cpu.step_instruction(),
+        9,
+        "MUL Thumb Rd=0x12000000 -> m=4 : 1 + 2 + 4 + 2"
+    );
+
+    let mut cpu = une_machine_thumb(&[0x4348]);
+    cpu.registers_mut().set(0, 0xFFFF_FFFF); // signé : 31:8 tous à 1
+    assert_eq!(
+        cpu.step_instruction(),
+        6,
+        "MUL Thumb Rd=0xFFFFFFFF -> m=1 : 1 + 2 + 1 + 2"
+    );
+}
