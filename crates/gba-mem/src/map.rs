@@ -115,6 +115,13 @@ const OAM_SIZE: usize = 0x400;
 const SRAM_SIZE: usize = 0x1_0000;
 /// Fenêtre GamePak : 32 Mo (miroirs 0x08/0x0A/0x0C).
 const ROM_WINDOW: u32 = 0x0200_0000;
+/// Début de la fenêtre cartouche (`08000000h`) — borne de la condition
+/// `address < GBA_BASE_ROM0` de mGBA (`GBAMemoryStall`) et région
+/// d'exécution « ROM » (`GBA_REGION_ROM0` = 8 dans `addr >> 24`).
+const ROM_BASE: u32 = 0x0800_0000;
+/// Indice de région mGBA `GBA_REGION_ROM0` (8) : `addr >> 24 >= 8` désigne
+/// toute la cartouche (fenêtres ROM0/1/2 + SRAM).
+const ROM_REGION: u32 = 8;
 
 /// Régions physiques mappées.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +165,22 @@ pub struct MemoryMap {
     /// Pré-fetch spéculatif du pipeline (open bus, ADR-004 §2) : accès
     /// non comptabilisés — leur coût porte sur `fetch_cycles`.
     speculative: bool,
+    /// Adresse de l'instruction en cours (S2-15) : région d'exécution et
+    /// repère du fil d'eau du buffer de prefetch.
+    exec_pc: u32,
+    /// Mode de l'instruction en cours (`true` = Thumb) — S2-15.
+    exec_thumb: bool,
+    /// Fetch de l'instruction précédente : détecte une discontinuité du
+    /// PC (mGBA `GBASetActiveRegion`, appelé par `ARMWritePC`, remet
+    /// `lastPrefetchedPc` à zéro à chaque branche).
+    last_exec: Option<(u32, bool)>,
+    /// Fil d'eau `lastPrefetchedPc` de mGBA : adresse jusqu'à laquelle le
+    /// buffer de prefetch (8 demi-mots, GBATEK) est déjà rempli.
+    last_prefetched_pc: u32,
+    /// L'instruction courante a effectué un accès de données **vers une
+    /// région située sous la cartouche** (`addr < 08000000h`) : seul ce
+    /// cas est ajusté par `prefetch_stall` (mGBA `GBAMemoryStall`).
+    access_stall: bool,
     /// Ordonnanceur partagé (ADR-004 §1 : le bus en est propriétaire).
     scheduler: Scheduler,
     /// Prochaine scanline dont le HBlank sera émis (0..228).
@@ -263,6 +286,11 @@ impl MemoryMap {
             access_cycles: 0,
             access_depth: 0,
             speculative: false,
+            exec_pc: 0,
+            exec_thumb: false,
+            last_exec: None,
+            last_prefetched_pc: 0,
+            access_stall: false,
         }
     }
 
@@ -364,6 +392,11 @@ impl MemoryMap {
         }
     }
 
+    /// Bit 14 de WAITCNT (GBATEK « Game Pak Prefetch Buffer »).
+    fn prefetch_enabled(&self) -> bool {
+        self.io.get(WAITCNT_OFFSET + 1).copied().unwrap_or(0) & 0x40 != 0
+    }
+
     /// Comptabilise un accès **de données** au compteur de l'instruction
     /// (mGBA : charge `N + 2`, écriture `N + 1`) — seul le plus externe
     /// des appels imbriqués compte (`access_depth`).
@@ -372,6 +405,12 @@ impl MemoryMap {
         let n = if bytes == 4 { n32 } else { n16 };
         let extra = if write { 1 } else { 2 };
         self.access_cycles = self.access_cycles.saturating_add(n + extra);
+        // Condition `address < GBA_BASE_ROM0` de mGBA : seuls les accès
+        // vers les mémoires internes bénéficient du remplissage du buffer
+        // de prefetch (les lectures de données en ROM, elles, non).
+        if addr < ROM_BASE {
+            self.access_stall = true;
+        }
     }
 
     // ---- Corps des accès (appelés par les enveloppes du trait) ----
@@ -1288,13 +1327,36 @@ impl Bus for MemoryMap {
     /// avant chaque instruction (`Cpu::step_instruction`).
     fn reset_access_cycles(&mut self) {
         self.access_cycles = 0;
+        self.access_stall = false;
     }
 
     /// Consomme et retourne les cycles d'accès de l'instruction en cours.
+    ///
+    /// Contribution **mémoire complète** (S2-15) : l'attente des accès,
+    /// éventuellement ajustée par le buffer de prefetch quand la cible est
+    /// sous la cartouche (mGBA `GBAMemoryStall`), **plus** la pénalité
+    /// `N − S` de la région d'exécution ajoutée une seule fois par
+    /// instruction (mGBA `*_POST_BODY`). Le CPU ajoute cette valeur telle
+    /// quelle — il ne ré-applique plus la pénalité.
+    ///
+    /// Le résultat est toujours **positif** : `GBAMemoryStall` ne peut pas
+    /// compenser plus que la pénalité qu'il précède (borne à zéro par
+    /// sécurité, règle zéro panic).
     fn take_access_cycles(&mut self) -> u64 {
-        let cycles = self.access_cycles;
+        let raw = self.access_cycles;
+        let stall = self.access_stall;
         self.access_cycles = 0;
-        cycles
+        self.access_stall = false;
+        if raw == 0 {
+            return 0;
+        }
+        let mut wait = i64::try_from(raw).unwrap_or(i64::MAX);
+        if stall {
+            wait = self.prefetch_stall(wait);
+        }
+        let penalty = self.access_penalty_cycles(self.exec_pc, self.exec_thumb);
+        wait = wait.saturating_add(i64::try_from(penalty).unwrap_or(i64::MAX));
+        u64::try_from(wait.max(0)).unwrap_or(0)
     }
 
     /// Coût de pré-fetch (mGBA `ARM/THUMB_PREFETCH_CYCLES` hors le `1`) :
@@ -1327,6 +1389,69 @@ impl Bus for MemoryMap {
     /// fenêtre ne sont pas comptabilisés.
     fn set_speculative(&mut self, speculative: bool) {
         self.speculative = speculative;
+    }
+
+    /// Contexte d'exécution (S2-15) : mémorise le fetch et le mode, et
+    /// remet le fil d'eau de prefetch à zéro sur **discontinuité** du PC —
+    /// mGBA `GBASetActiveRegion` fait de même à chaque `ARMWritePC`
+    /// (branche, `BX`, `LDR pc`, entrée d'exception).
+    fn set_exec_context(&mut self, pc: u32, thumb: bool) {
+        let sequential = self.last_exec.is_some_and(|(prev, prev_thumb)| {
+            prev_thumb == thumb && prev.wrapping_add(if thumb { 2 } else { 4 }) == pc
+        });
+        if !sequential {
+            self.last_prefetched_pc = 0;
+        }
+        self.last_exec = Some((pc, thumb));
+        self.exec_pc = pc;
+        self.exec_thumb = thumb;
+    }
+
+    /// Buffer de prefetch Game Pak — mGBA `GBAMemoryStall` (S2-15).
+    ///
+    /// Le CPU exécute en ROM et le bit 14 de WAITCNT est posé : les temps
+    /// morts remplissent le buffer (8 demi-mots) et **compensent l'accès
+    /// courant**. Le calcul compte les lectures séquentielles absorbables
+    /// (`s + 1`, `s` = S16 de la région d'exécution), borne le nombre
+    /// d'entrées par la distance au fil d'eau (`dist < 16`), convertit le
+    /// cycle `N` de l'accès en `S`, puis retire les attentes ainsi payées.
+    ///
+    /// Retourne `wait` inchangé dès que l'une des deux conditions de
+    /// GBATEK manque (prefetch désactivé, ou opcodes hors cartouche).
+    fn prefetch_stall(&mut self, mut wait: i64) -> i64 {
+        if !self.prefetch_enabled() || self.exec_pc >> 24 < ROM_REGION {
+            return wait;
+        }
+        let (n16, s16, _, _) = self.region_waits(self.exec_pc);
+        let n = i64::try_from(n16).unwrap_or(0);
+        let s = i64::try_from(s16).unwrap_or(0);
+
+        // Demis-mots déjà remplis par les instructions précédentes.
+        let dist = self.last_prefetched_pc.wrapping_sub(self.exec_pc);
+        let mut previous_loads = 0_i64;
+        let mut max_loads = 8_i64;
+        if dist < 16 {
+            previous_loads = i64::from(dist >> 1);
+            max_loads -= previous_loads;
+        }
+
+        // Combien de lectures séquentielles le buffer peut-il encaisser ?
+        let mut stall = s + 1;
+        let mut loads = 1_i64;
+        while stall < wait && loads < max_loads {
+            stall += s;
+            loads += 1;
+        }
+        self.last_prefetched_pc = self
+            .exec_pc
+            .wrapping_add(u32::try_from(2 * (loads + previous_loads - 1)).unwrap_or(0));
+
+        if stall > wait {
+            wait = stall;
+        }
+        // L'accès perd son cycle `N` (converti en `S`) et les attentes
+        // séquentielles qu'il vient de payer disparaissent à leur tour.
+        wait - (n - s) - stall
     }
 
     /// Région d'exécution du CPU (mGBA `GBASetActiveRegion`) : à la

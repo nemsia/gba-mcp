@@ -99,6 +99,11 @@ impl<B: Bus> Cpu<B> {
 
         let thumb = self.registers.flag(FLAG_T);
 
+        // Contexte d'exécution (S2-15) : le bus en déduit sa région et le
+        // fil d'eau du buffer de prefetch Game Pak (mGBA
+        // `GBASetActiveRegion`, appelé à chaque écriture du PC).
+        self.bus.set_exec_context(fetch, thumb);
+
         // Open bus I/O (ADR-004 §2, révisé sur preuve — suite io-read) : le
         // bus doit refléter la **dernière instruction pré-fetchée** pendant
         // l'exécution. Pipeline ARM7TDMI à deux profondeurs : en Thumb, le
@@ -172,13 +177,13 @@ impl<B: Bus> Cpu<B> {
             // infinie — voir la doc de `run_frame`).
             0
         } else {
+            // La pénalité `N − S` est déjà intégrée par le bus dans
+            // `take_access_cycles` (S2-15) : la ré-appliquer ici serait un
+            // double comptage.
             let access = self.bus.take_access_cycles();
             let mut total = body
                 .saturating_add(self.bus.fetch_cycles(fetch, thumb))
                 .saturating_add(access);
-            if access > 0 {
-                total = total.saturating_add(self.bus.access_penalty_cycles(fetch, thumb));
-            }
             let next = self.registers.pc();
             let sequential = fetch.wrapping_add(if thumb { 2 } else { 4 });
             if next != sequential {
@@ -451,8 +456,7 @@ impl<B: Bus> Cpu<B> {
         }
         // GBATEK « 1S+mI » : `m` sur Rs, MLA ajoute `+1I` (base 1).
         CYCLES_PER_INSTRUCTION
-            + multiply_wait(multiplier, true, u64::from(accumulate))
-            + self.region_penalty(fetch)
+            + self.multiply_cycles(multiplier, true, u64::from(accumulate), fetch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -496,7 +500,7 @@ impl<B: Bus> Cpu<B> {
         // GBATEK « 1S+mI+1I » (UMULL/SMULL) ou « +2I » (UMLAL/SMLAL) ;
         // la règle `m` suit le signe de l'opération.
         let base = u64::from(accumulate) + 1;
-        CYCLES_PER_INSTRUCTION + multiply_wait(right, signed, base) + self.region_penalty(fetch)
+        CYCLES_PER_INSTRUCTION + self.multiply_cycles(right, signed, base, fetch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -778,6 +782,20 @@ impl<B: Bus> Cpu<B> {
     fn region_penalty(&mut self, fetch: u32) -> u64 {
         let thumb = self.registers.flag(FLAG_T);
         self.bus.access_penalty_cycles(fetch, thumb)
+    }
+
+    /// Temps mort d'une **multiplication** (GBATEK « 1S+mI ») ajusté par
+    /// le buffer de prefetch : mGBA applique `cpu->memory.stall()` à
+    /// l'attente interne de chaque macro `ARM_WAIT_SMUL`/`ARM_WAIT_UMUL`,
+    /// **puis** ajoute le surcoût `N − S` (cf. [`Cpu::region_penalty`]).
+    ///
+    /// `GBAMemoryStall` peut retourner un négatif (le buffer paie
+    /// l'attente) : la somme signée est bornée à zéro — zéro panic.
+    fn multiply_cycles(&mut self, multiplier: u32, signed: bool, base: u64, fetch: u32) -> u64 {
+        let wait = i64::try_from(multiply_wait(multiplier, signed, base)).unwrap_or(i64::MAX);
+        let stalled = self.bus.prefetch_stall(wait);
+        let penalty = i64::try_from(self.region_penalty(fetch)).unwrap_or(i64::MAX);
+        u64::try_from(stalled.saturating_add(penalty).max(0)).unwrap_or(0)
     }
 
     /// Résout un opérande décodé et retourne `(valeur, retenue sortante du
@@ -1191,9 +1209,7 @@ impl<B: Bus> Cpu<B> {
                 self.set_flags_result(result, None, None);
                 // GBATEK « 1S+mI » : `m` dépend de **Rd original** (mGBA
                 // `ARM_WAIT_SMUL(cpu->gprs[rd], 0)`) — pas de Rs.
-                cycles = CYCLES_PER_INSTRUCTION
-                    + multiply_wait(left, true, 0)
-                    + self.region_penalty(fetch);
+                cycles = CYCLES_PER_INSTRUCTION + self.multiply_cycles(left, true, 0, fetch);
             }
             // Soustraction par zéro.
             ThumbAluOp::Neg => {

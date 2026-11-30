@@ -252,3 +252,73 @@ fn attentes_rom_pour_trois_etats_de_waitcnt() {
     let mut map = carte(0x0400);
     assert_eq!(map.fetch_cycles(0x0C00_0000, true), 1, "WS2 S = 1");
 }
+
+// ============================================================================
+// Buffer de prefetch Game Pak (S2-15) — mGBA `GBAMemoryStall`
+// ============================================================================
+
+/// Règle mGBA `GBAMemoryStall` : pendant l'exécution **en ROM** avec le bit
+/// 14 de WAITCNT posé, les temps morts remplissent le buffer (8 × 16 bits,
+/// GBATEK) et **compensent l'accès courant** — l'attente peut devenir
+/// négative. La pénalité `N − S` reste appliquée par instruction (le bug de
+/// désactivation du prefetch ne s'applique pas ici : GBATEK « when prefetch
+/// is disabled »).
+#[test]
+fn prefetch_compense_les_accès_de_données_pendant_lexecution_en_rom() {
+    // Prefetch OFF : attente brute (IWRAM N = 0 -> 0 + 2) + pénalité
+    // N − S de la région d'exécution (ROM : 7 − 5 = 2) — inchangé.
+    let mut map = carte(0x0000);
+    map.set_exec_context(0x0800_0000, false);
+    map.reset_access_cycles();
+    map.read32(0x0300_0000);
+    assert_eq!(map.take_access_cycles(), 4, "prefetch OFF : 2 + 2");
+
+    // Prefetch ON : `GBAMemoryStall(2)` avec s = 2, n = 4 -> `stall` vaut
+    // 3 > 2, donc 3 − (4 − 2) − 3 = −2 ; la pénalité 2 compense -> 0 cycle.
+    let mut map = carte(0x4000);
+    map.set_exec_context(0x0800_0000, false);
+    map.reset_access_cycles();
+    map.read32(0x0300_0000);
+    assert_eq!(map.take_access_cycles(), 0, "prefetch ON : 0 cycle net");
+}
+
+/// Les deux conditions de GBATEK sont nécessaires : prefetch actif **et**
+/// opcodes fetchés depuis la cartouche.
+#[test]
+fn prefetch_stall_est_une_identite_hors_des_conditions() {
+    // Prefetch actif mais exécution en IWRAM : hors cartouche -> identité.
+    let mut map = carte(0x4000);
+    map.set_exec_context(0x0300_0000, false);
+    assert_eq!(map.prefetch_stall(7), 7, "exécution hors ROM");
+
+    // Exécution en ROM mais bit 14 à zéro -> identité.
+    let mut map = carte(0x0000);
+    map.set_exec_context(0x0800_0000, false);
+    assert_eq!(map.prefetch_stall(7), 7, "WAITCNT bit 14 = 0");
+
+    // Les deux conditions réunies : `stall` = 3 → 3 − (4−2) − 3 = −2.
+    let mut map = carte(0x4000);
+    map.set_exec_context(0x0800_0000, false);
+    assert_eq!(map.prefetch_stall(7), -2, "ROM + prefetch : 7 -> -2");
+}
+
+/// Le fil d'eau `lastPrefetchedPc` est **conservé** entre instructions
+/// séquentielles et **remis à zéro** à toute discontinuité du PC (mGBA
+/// `GBASetActiveRegion`, appelé par `ARMWritePC`/`ThumbWritePC`).
+#[test]
+fn le_fil_deau_de_prefetch_survit_aux_instructions_sequentielles() {
+    let mut map = carte(0x4000);
+
+    // Première instruction : fil d'eau vierge (0) -> `dist` >= 16.
+    map.set_exec_context(0x0800_1000, false);
+    assert_eq!(map.prefetch_stall(40), 21, "fil d'eau vierge");
+
+    // Instruction séquentielle : le fil d'eau (0x0800100E) est proche ->
+    // `previousLoads` = 5, `maxLoads` réduit à 3, attente plus élevée.
+    map.set_exec_context(0x0800_1004, false);
+    assert_eq!(map.prefetch_stall(40), 31, "fil d'eau conservé");
+
+    // Discontinuité (branche) : remis à zéro -> comme au démarrage.
+    map.set_exec_context(0x0800_2000, false);
+    assert_eq!(map.prefetch_stall(40), 21, "fil d'eau remis à zéro");
+}
