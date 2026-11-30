@@ -1,40 +1,68 @@
 # GBA-MCP
 
-Émulateur **Game Boy Advance** en Rust (`ARM7TDMI`, horloge maître 16,78 MHz, 240×160) doté d'un moteur de **Time-Travel** (rembobinage déterministe) et d'un serveur **MCP** (Model Context Protocol) intégré.
+Émulateur **Game Boy Advance** en Rust (`ARM7TDMI`, horloge maître 16,78 MHz, 240×160), conçu autour d'un moteur de **Time-Travel** (rembobinage déterministe) et d'un serveur **MCP** (Model Context Protocol).
+
+> **État :** le cœur d'exécution (CPU, bus, CLI headless) est livré ; le moteur
+> Time-Travel et le serveur MCP ne sont pour l'instant qu'un **squelette**
+> (`crates/gba-mcp/`), à implémenter au **Sprint 4**. Idem pour le rendu
+> (`gba-ppu`, `gba-app`) au Sprint 3 et l'audio (`gba-apu`) au Sprint 4.
 
 Le projet est conçu pour un développement collaboratif piloté par une équipe d'agents IA : chaque agent dispose d'un périmètre de fichiers exclusif et d'un ensemble de garde-fous automatiques.
+
+## Où en sommes-nous ?
+
+| Sprint | Contenu | Statut |
+| :--- | :--- | :--- |
+| **1. Fondation & CPU** | Workspace, contrats `gba-core`, exécution ARM/Thumb, CLI headless | ✅ livré |
+| **2. Bus, DMA & BIOS** | Carte mémoire, IRQ, DMA, Timers, HLE BIOS, suites de référence | ✅ livré (S2-11 ⬜) |
+| **3. PPU & Affichage** | Rendu par scanline, fenêtre desktop | ⬜ à venir |
+| **4. Audio, Time-Travel & MCP** | APU/FIFO, ring-buffer de *savestates*, serveur MCP | ⬜ à venir |
+
+Détail et critères d'acceptation : [`docs/roadmap/sprints.md`](./docs/roadmap/sprints.md), backlog : [`docs/roadmap/backlog-sprint2.md`](./docs/roadmap/backlog-sprint2.md).
 
 ## Démarrage rapide
 
 ```bash
 # Prérequis : Rust stable + clippy + rustfmt (voir rust-toolchain.toml)
-./scripts/gate.sh   # fmt, clippy, check, tests — doit renvoyer 0 avant toute PR
+
+# 1. Valider l'état du dépôt (fmt, clippy, check, tests) — 0 exigé avant toute PR
+./scripts/gate.sh
+
+# 2. Récupérer les ROMs de test (licences vérifiées, jamais versionnées — ADR-003)
+./scripts/fetch-roms.sh --yes
+#    + placement MANUEL du BIOS officiel 16 Ko en `roms/gba_bios.bin`
+#      (MD5 a860e8c0b6d573d191e4ec7db1b1e4f6 — requis par ref_mgba_suite)
+
+# 3. Exécuter une ROM en headless (ADR-002)
+cargo run -p gba-cli -- --rom roms/suite.gba --frames 60 --trace
+
+# 4. Benchmarks criterion
+cargo bench --workspace
 ```
 
 ## Structure du dépôt
 
-| Chemin | Contenu |
-| :--- | :--- |
-| [`docs/`](./docs/) | **Source de vérité** : règles globales, architecture, fiches de rôles, workflow, roadmap. |
-| `Cargo.toml` | Racine du workspace (lints, dépendances partagées) — `@architect`. |
-| `crates/gba-core/` | Contrats partagés : traits `Bus`, `Scheduler`, `Savestate`, constantes GBATEK. |
-| `crates/gba-cpu/` | Cœur `ARM7TDMI` : décodage/exécution ARM & Thumb, pipeline. |
-| `crates/gba-mem/` | Carte mémoire, waitstates, IRQ, DMA, Timers. |
-| `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. |
-| `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. |
-| `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). |
-| `crates/gba-cli/` | Binaire headless (armwrestler en CI, `--rom`/`--frames`) — ADR-002. |
-| `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). |
-| `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. |
-| `scripts/gate.sh` | Validation pré-PR obligatoire (4 contrôles). |
+| Chemin | Contenu | État |
+| :--- | :--- | :--- |
+| [`docs/`](./docs/) | **Source de vérité** : règles globales, architecture, fiches de rôles, workflow, roadmap. | ✅ |
+| [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
+| `Cargo.toml`, `src/` | Package racine `gba-emu` : lints, dépendances partagées, conteneur de `tests/` et `benches/` (aucune logique d'émulation) — `@architect`, ADR-002. | ✅ |
+| `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)). | ✅ |
+| `crates/gba-core/` | Contrats partagés : traits `Bus`, `Machine`, `Scheduler`, `Savestate`, constantes GBATEK. | ✅ |
+| `crates/gba-cpu/` | Cœur `ARM7TDMI` : décodage/exécution ARM & Thumb, pipeline, HLE BIOS, comptage des cycles. | ✅ Sprint 1-2 |
+| `crates/gba-mem/` | Carte mémoire, miroirs, waitstates, *open bus*, IRQ, DMA, Timers. | ✅ Sprint 2 |
+| `crates/gba-cli/` | Binaire headless (`--rom`/`--frames`/`--trace`) — ADR-002. | ✅ Sprint 1 |
+| `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. | ⬜ squelette (Sprint 3) |
+| `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. | ⬜ squelette (Sprint 4) |
+| `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). | ⬜ squelette (Sprint 4) |
+| `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). | ⬜ squelette (Sprint 3) |
+| `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. | ✅ |
+| `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées) — ADR-003. | ⚙ local |
+| `scripts/` | `gate.sh` (4 contrôles pré-PR), `check-perimeter.sh` (CI), `fetch-roms.sh` (ROMs). | ✅ |
+| `.github/workflows/ci.yml` | CI : `gate.sh` puis contrôle des périmètres de branches. | ✅ |
 
 ## Workflow en 5 étapes
 
 Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & *squash and merge*.
 
 Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md).
-
-## Roadmap
-
-4 sprints : Fondation & CPU → Bus/DMA/BIOS → PPU & Affichage → Audio, Time-Travel & MCP.
-Voir [`docs/roadmap/sprints.md`](./docs/roadmap/sprints.md).

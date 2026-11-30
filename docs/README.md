@@ -2,6 +2,13 @@
 
 Émulateur Game Boy Advance (`ARM7TDMI`, 16,78 MHz, 240×160) développé en Rust avec moteur de **Time-Travel** (rembobinage déterministe) et serveur **MCP (Model Context Protocol)** intégré, structuré pour un développement collaboratif piloté par une équipe d'agents IA.
 
+> **Accès :** le fichier [`AGENTS.md`](./AGENTS.md) est aussi exposé à la **racine
+> du dépôt** sous forme de symlink, afin que tout agent (ou outil) le découvre
+> en premier.
+>
+> **État d'avancement :** Sprint 1 ✅ · Sprint 2 ✅ (S2-11 `⬜`) · Sprints 3-4 `⬜`
+> — voir [`roadmap/sprints.md`](./roadmap/sprints.md).
+
 ## Index de la documentation
 
 | Document | Contenu | Public cible |
