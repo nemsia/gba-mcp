@@ -26,8 +26,9 @@
 //!
 //! Preuves sur `main` (total 5166/7002, 786 échecs) : suite `Calibration`
 //! toutes les colonnes à **+2**, `Timer count-up` **676** échecs,
-//! `Timer IRQ` **90** échecs. Tous les tests sont `#[ignore = "WIP"]` tant
-//! que le ticket n'est pas implémenté (RED constaté sur cette branche).
+//! `Timer IRQ` **90** échecs. Les 4 tests étaient `#[ignore = "WIP"]` en
+//! RED sur la branche de cadrage (PR #34) ; depuis l'implémentation S2-16
+//! (PR #35) ils sont **actifs** — 4/4 GREEN, aucun n'est `#[ignore]`.
 
 mod common;
 
