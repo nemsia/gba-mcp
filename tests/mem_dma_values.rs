@@ -55,7 +55,6 @@ const SRC_FIXED: u16 = 0x0100;
 /// **C1 (R2)** — latch 16 bits dupliqué sur une lecture DMA 32 bits depuis
 /// la BIOS (source `< 02000000h` : latch **non rafraîchi**, mGBA `dma.c`).
 #[test]
-#[ignore = "WIP"]
 fn c1_le_latch_16_bits_est_duplique_sur_une_lecture_32_bits_depuis_la_bios() {
     let mut map = MemoryMap::new();
 
@@ -105,7 +104,6 @@ fn c1_le_latch_16_bits_est_duplique_sur_une_lecture_32_bits_depuis_la_bios() {
 /// réglage d'ajustement source « fixe » (mGBA `dma.c` : `sourceOffset =
 /// width` si la source ∈ `[08000000h, 0E000000h)`).
 #[test]
-#[ignore = "WIP"]
 fn c2_source_rom_force_l_incrementation_meme_avec_un_reglage_fixe() {
     let mut map = MemoryMap::new();
 
@@ -163,7 +161,6 @@ fn c2_source_rom_force_l_incrementation_meme_avec_un_reglage_fixe() {
 /// de la suite `dma.c` (passe 1 = ROM 16 bits, passe 2 = BIOS `SAD=0x10`
 /// 32 bits) → les quatre mots de destination valent `0xDEADDEAD`.
 #[test]
-#[ignore = "WIP"]
 fn c3_le_latch_est_conserve_entre_les_deux_passages_rom_puis_bios() {
     let mut map = MemoryMap::new();
 
