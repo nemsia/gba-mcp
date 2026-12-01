@@ -262,7 +262,6 @@ fn configure_reveil_vblank(cpu: &mut Cpu<MemoryMap>) {
 /// dispatcher (`simule_dispatch_irq`) — le marqueur reste `0` et TM0 reste
 /// armé (`left: 0x0080 / right: 0x0000` sur le contrôle).
 #[test]
-#[ignore = "WIP"]
 fn intr_wait_execute_le_handler_utilisateur_au_sein_du_swi() {
     let mut cpu = machine_swi_avec_handler(SWI_INTR_WAIT, MASQUE_TIMER0);
     configure_reveil_timer0(&mut cpu);
@@ -353,7 +352,6 @@ fn intr_wait_execute_le_handler_utilisateur_au_sein_du_swi() {
 /// pas facturée) ou un cycle compté deux fois (la boucle **et** le total
 /// d'`exec_swi`) font échouer `left`/`right`.
 #[test]
-#[ignore = "WIP"]
 fn la_fenetre_imbriquee_conserve_les_cycles_exterieurs() {
     let mut cpu = machine_swi_avec_handler(SWI_INTR_WAIT, MASQUE_TIMER0);
     configure_reveil_timer0(&mut cpu);
@@ -402,7 +400,6 @@ fn la_fenetre_imbriquee_conserve_les_cycles_exterieurs() {
 /// servirait l'image brute (`left: 0xEA000018`) et un `bios_prefetch` non
 /// restauré la sentinelle du motif `144h` (`left: 0xDEADBEEF`).
 #[test]
-#[ignore = "WIP"]
 fn bios_prefetch_preserve_apres_le_handler() {
     let mut cpu = machine_swi_avec_handler(SWI_INTR_WAIT, MASQUE_TIMER0);
     configure_reveil_timer0(&mut cpu);
@@ -440,7 +437,6 @@ fn bios_prefetch_preserve_apres_le_handler() {
 /// RED aujourd'hui : le marqueur reste `0` (réplication seule, handler non
 /// exécuté).
 #[test]
-#[ignore = "WIP"]
 fn vblank_intr_wait_execute_le_handler_utilisateur_au_sein_du_swi() {
     let mut cpu = machine_swi_avec_handler(SWI_VBLANK_INTR_WAIT, MASQUE_VBLANK);
     configure_reveil_vblank(&mut cpu);
