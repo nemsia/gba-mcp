@@ -201,6 +201,21 @@ pub struct MemoryMap {
     timer_reload: [u16; 4],
     /// Accumulateurs fractionnaires des préscaleurs (S2-06).
     timer_fraction: [u64; 4],
+    /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : une écriture
+    /// du front montant d'`enable` effectuée **pendant** une instruction
+    /// recharge le compteur au dernier temps de cette instruction — le tick
+    /// qui suit ne doit donc pas l'avancer (C1/C3 : le coût de
+    /// l'instruction d'écriture n'est jamais pré-compté).
+    timer_recharge_pending: [bool; 4],
+    /// Instruction en cours d'exécution (S2-16) : positionne par
+    /// [`Bus::set_exec_context`] au début de chaque instruction, consommé par
+    /// le tick de fin d'instruction — les lectures de compteur effectuées
+    /// entre les deux voient l'avancement intra-instruction.
+    in_instruction: bool,
+    /// Cycles déjà avancés pendant l'instruction en cours (S2-16) : le tick
+    /// de fin d'instruction les décompte pour que la frontière
+    /// `départ + cycles` reste exacte (aucun cycle perdu ni compté deux fois).
+    pre_ticked: u64,
     /// **Traces de bus DMA** (GBATEK « Unpredictable Things ») : dernière
     /// unité de données transférée par un canal DMA — les lectures DMA des
     /// régions BIOS/inutilisées la restituent (suite.gba : `0xFEEDFACE`,
@@ -277,6 +292,9 @@ impl MemoryMap {
             keys: 0,
             timer_reload: [0; 4],
             timer_fraction: [0; 4],
+            timer_recharge_pending: [false; 4],
+            in_instruction: false,
+            pre_ticked: 0,
             dma_bus: 0,
             open_bus: 0,
             // Protection BIOS (GBATEK, ADR-004 §2) : pas de SWI ni de
@@ -347,6 +365,16 @@ impl MemoryMap {
                 if value & TIMER_ENABLE != 0 && previous & TIMER_ENABLE == 0 {
                     self.timer_fraction[index] = 0;
                     self.set_timer_counter(index, self.timer_reload[index]);
+                    // Granularité intra-instruction (S2-16) : l'écriture est
+                    // le dernier temps de son instruction (GBATEK) — mémorise
+                    // que le tick qui suit ne doit PAS avancer ce timer
+                    // (sinon le coût de l'instruction d'écriture serait
+                    // pré-compté après la recharge — C1/C3). Écriture hors
+                    // instruction (harnais) : le tick suivant avance
+                    // normalement (C2).
+                    if self.in_instruction {
+                        self.timer_recharge_pending[index] = true;
+                    }
                 }
             }
             _ => {
@@ -618,11 +646,24 @@ impl MemoryMap {
 
     /// Avance les 4 Timers de `cycles` et gère les débordements (S2-06).
     fn update_timers(&mut self, cycles: u64) {
+        // Recharge en attente (S2-16, C1/C3) : le front montant d'`enable`
+        // a rechargé le compteur pendant l'instruction — CE tick ne doit pas
+        // l'avancer (l'écriture est le dernier temps de l'instruction).
+        let mut skip = [false; 4];
+        for index in 0..4 {
+            if self.timer_recharge_pending[index] {
+                self.timer_recharge_pending[index] = false;
+                skip[index] = true;
+            }
+        }
         if cycles == 0 {
             return;
         }
         let mut overflows = [0_u64; 4];
         for index in 0..4 {
+            if skip[index] {
+                continue;
+            }
             let control = self
                 .io
                 .get(TIMER_BASE + index * 4 + 2)
@@ -736,7 +777,24 @@ impl MemoryMap {
     /// Fait avancer le temps matériel et **émet les événements arrivés à
     /// échéance** (HBlank à `ligne × 1232 + 960`, VBlank à la ligne 160,
     /// fin de trame à `228 × 1232`) — ADR-004 §1.
+    ///
+    /// Granularité intra-instruction (S2-16) : les cycles déjà avancés par
+    /// une lecture de compteur **pendant** l'instruction ([`MemoryMap::advance_timer_read`])
+    /// sont décomptés ici — le total `tick` par instruction reste donc
+    /// exactement le coût de l'instruction (frontière `départ + cycles`).
     pub fn tick(&mut self, cycles: u64) {
+        let rest = cycles.saturating_sub(self.pre_ticked);
+        self.pre_ticked = 0;
+        // Fin d'instruction : les écritures applicatives qui suivent (harnais,
+        // DMA tardif) ne sont plus « pendant l'instruction ».
+        self.in_instruction = false;
+        self.advance_time(rest);
+    }
+
+    /// Cœur du passage du temps (S2-16) : séparé de [`MemoryMap::tick`] pour
+    /// être aussi appelable **au milieu** d'une instruction (lecture d'un
+    /// compteur `TMxCNT_L`).
+    fn advance_time(&mut self, cycles: u64) {
         self.scheduler.advance(cycles);
         self.update_timers(cycles);
         while let Some((_, event)) = self.next_event() {
@@ -754,6 +812,50 @@ impl MemoryMap {
             }
             self.last_line = line;
         }
+    }
+
+    /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : la lecture
+    /// d'un compteur `TMxCNT_L` **pendant** une instruction doit voir les
+    /// cycles déjà écoulés de CETTE instruction — le bus avance donc le temps
+    /// avant de servir la valeur, puis mémorise ces cycles ([`MemoryMap::pre_ticked`])
+    /// pour que le tick de fin d'instruction ne les recompte pas.
+    ///
+    /// Montant calibré sur mGBA (`GBAIORead` « Reading this takes two cycles
+    /// (1N+1I) ») et sur la suite `timing.c` : le compteur est capturé juste
+    /// avant les temps internes et le cycle d'accès, soit
+    /// `S(fetch) + (N − S)` de la région d'exécution — soit
+    /// `S(fetch) − 1` quand le buffer de prefetch paie l'accès (`A = 0`,
+    /// mGBA `GBAMemoryStall` : l'attente est compensée, il ne reste que le
+    /// cycle interne).
+    fn advance_timer_read(&mut self, addr: u32) {
+        if !self.in_instruction || self.speculative {
+            return;
+        }
+        let compteur = match Self::locate(addr) {
+            Some((Region::Io, offset)) => {
+                // TMxCNT_L des 4 Timers (0100h/0104h/0108h/010Ch, octets pair
+                // et impair) — GBATEK « Timers ».
+                matches!(
+                    offset,
+                    0x100 | 0x101 | 0x104 | 0x105 | 0x108 | 0x109 | 0x10C | 0x10D
+                )
+            }
+            _ => false,
+        };
+        if !compteur {
+            return;
+        }
+        let fetch = self.fetch_cycles(self.exec_pc, self.exec_thumb);
+        let cycles = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
+            fetch.saturating_sub(1)
+        } else {
+            fetch + self.access_penalty_cycles(self.exec_pc, self.exec_thumb)
+        };
+        if cycles == 0 {
+            return;
+        }
+        self.pre_ticked = self.pre_ticked.saturating_add(cycles);
+        self.advance_time(cycles);
     }
 
     /// Pose le bit `bit` dans `IF`.
@@ -1221,6 +1323,7 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 1, false);
+            self.advance_timer_read(addr);
         }
         let value = self.read8_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
@@ -1234,6 +1337,7 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 2, false);
+            self.advance_timer_read(addr);
         }
         let value = self.read16_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
@@ -1247,6 +1351,7 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 4, false);
+            self.advance_timer_read(addr);
         }
         let value = self.read32_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
@@ -1328,6 +1433,10 @@ impl Bus for MemoryMap {
     fn reset_access_cycles(&mut self) {
         self.access_cycles = 0;
         self.access_stall = false;
+        // S2-16 : aucune instruction en cours (par défaut) — le tick de fin
+        // d'instruction a déjà consommé les cycles pré-comptés.
+        self.in_instruction = false;
+        self.pre_ticked = 0;
     }
 
     /// Consomme et retourne les cycles d'accès de l'instruction en cours.
@@ -1395,7 +1504,13 @@ impl Bus for MemoryMap {
     /// remet le fil d'eau de prefetch à zéro sur **discontinuité** du PC —
     /// mGBA `GBASetActiveRegion` fait de même à chaque `ARMWritePC`
     /// (branche, `BX`, `LDR pc`, entrée d'exception).
+    ///
+    /// S2-16 : ouvre aussi la fenêtre « instruction en cours » — les
+    /// lectures de compteur `TMxCNT_L` qui suivent voient l'avancement
+    /// intra-instruction ([`MemoryMap::advance_timer_read`]) et les écritures
+    /// d'`enable` arment la recharge différée ([`MemoryMap::timer_recharge_pending`]).
     fn set_exec_context(&mut self, pc: u32, thumb: bool) {
+        self.in_instruction = true;
         let sequential = self.last_exec.is_some_and(|(prev, prev_thumb)| {
             prev_thumb == thumb && prev.wrapping_add(if thumb { 2 } else { 4 }) == pc
         });
