@@ -791,6 +791,20 @@ impl MemoryMap {
         self.advance_time(rest);
     }
 
+    /// **Fast-forward d'attente** (S2-07, contrat PR #38, ADR-004 §3) :
+    /// avance le temps **au milieu** d'une instruction (boucle d'attente
+    /// `Halt` / `IntrWait` / `VBlankIntrWait`) **sans clore la fenêtre**
+    /// S2-16 — contrairement à [`MemoryMap::tick`], `in_instruction` et
+    /// `pre_ticked` restent en place : les cycles d'attente s'y accumulent
+    /// (avec ceux des lectures de compteur `TMxCNT_L`) et le `tick` de fin
+    /// d'instruction ne recompte que `total − pre_ticked`. La frontière
+    /// `départ + total` reste donc exacte — le total renvoyé par
+    /// `step_instruction` inclut l'attente comptée **une seule fois**.
+    fn tick_during_instruction(&mut self, cycles: u64) {
+        self.pre_ticked = self.pre_ticked.saturating_add(cycles);
+        self.advance_time(cycles);
+    }
+
     /// Cœur du passage du temps (S2-16) : séparé de [`MemoryMap::tick`] pour
     /// être aussi appelable **au milieu** d'une instruction (lecture d'un
     /// compteur `TMxCNT_L`).
@@ -1387,6 +1401,16 @@ impl Bus for MemoryMap {
         MemoryMap::tick(self, cycles);
     }
 
+    /// Fast-forward S2-07 : la surcharge est **obligatoire** sur un bus à
+    /// fenêtre S2-16 — le défaut (« appel `tick` ») cloîtrait la fenêtre
+    /// (`in_instruction` faux, `pre_ticked` à zéro) et le `tick` de fin
+    /// recompterait l'attente. Ici les cycles s'accumulent dans
+    /// `pre_ticked` sans clore la fenêtre (voir la méthode inhérente).
+    fn tick_during_instruction(&mut self, cycles: u64) {
+        // Appel explicite à la méthode inhérente (éviter l'auto-récursion).
+        MemoryMap::tick_during_instruction(self, cycles);
+    }
+
     /// `IME && (IE & IF)` — ticket S2-04.
     fn irq_pending(&self) -> bool {
         let enabled = self
@@ -1397,6 +1421,16 @@ impl Bus for MemoryMap {
         if !enabled {
             return false;
         }
+        self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) != 0
+    }
+
+    /// **Réveil des attentes** `Halt` / `IntrWait` / `VBlankIntrWait`
+    /// (S2-07) : `IE & IF ≠ 0` avec **`IME` indifférent** (GBATEK HALTCNT
+    /// « until IE AND IF becomes nonzero, **IME don't care** ») — distinct
+    /// de [`Bus::irq_pending`], qui exige `IME` : le réveil a donc lieu
+    /// même avec `IME = 0`, sans que le SWI n'entre en IRQ (`irq_pending`
+    /// reste faux au retour).
+    fn wake_pending(&self) -> bool {
         self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) != 0
     }
 

@@ -2,10 +2,11 @@
 //! (ticket S2-07, 2ᵉ volet).
 //!
 //! Périmètre `@qa-reviewer`. Spec exécutable (étape 2 du pipeline, branche
-//! `test/mem-swi-halt`) : `exec_swi` ne gère aujourd'hui que `0x06…0x0C` —
-//! `0x02` Halt, `0x04` IntrWait et `0x05` VBlankIntrWait tombent dans le
-//! `_ => {}` (no-op à ~8 cycles). Sémantique verrouillée (GBATEK « BIOS
-//! Functions » + HALTCNT) :
+//! `test/mem-swi-halt`) : ces contrats ont été écrits alors que `exec_swi`
+//! ne gérait que `0x06…0x0C` — `0x02` Halt, `0x04` IntrWait et `0x05`
+//! VBlankIntrWait tombaient dans le `_ => {}` (no-op à ~8 cycles). Livrés
+//! par `feat/cpu-swi-halt` en **fast-forward** (contrat PR #38), ils
+//! verrouillent la sémantique (GBATEK « BIOS Functions » + HALTCNT) :
 //!
 //! - **Halt (02)** : attente jusqu'à `IE & IF ≠ 0`, « IME don't care » — le
 //!   réveil passe avec `IME = 0` **sans** entrée IRQ (`irq_pending` exige
@@ -14,8 +15,9 @@
 //!   déjà posé dans `[03007FF8h]` (*Interrupt Check Flag*, GBATEK, miroir
 //!   `03FFFFF8h`) ; `r0 = 1` → les anciens bits sont écartés (discard) puis
 //!   l'attente saute le temps jusqu'à un **nouvel** événement matériel ;
-//!   `IME` forcé à `1` au retour ; `IF` **non acquitté** (acquittement = rôle
-//!   du handler libgba) ; bits du masque consommés au retour.
+//!   `IME` forcé à `1` au retour ; `IF` **non acquitté** tant que l'IRQ
+//!   n'est pas dispatchable (acquittement = rôle du handler libgba — voir
+//!   le **contrat 5**) ; bits du masque consommés au retour.
 //! - **VBlankIntrWait (05)** ≡ `IntrWait(1, 1)`.
 //!
 //! L'attente est un **fast-forward en une instruction** (contrat PR #38 :
@@ -23,12 +25,13 @@
 //! tests ne verrouillent que du **comportement observable** : scheduler
 //! avancé d'au moins le délai de l'événement, `step_instruction` renvoyant le
 //! total exact (`t1 − t0 == cycles`, garantie S2-16 sans dépendre du détail
-//! de la surcharge `MemoryMap` — livrée avec l'implémentation `feat/*`).
+//! de la surcharge `MemoryMap` — livrée par `feat/cpu-swi-halt`).
 //!
-//! Exécution : `cargo test --test cpu_swi_halt -- --ignored --nocapture`
-//! — 6 contrats `#[ignore = "WIP"]` tant que `feat/cpu-swi-halt` n'est pas
-//! livré (**RED 5/6** constaté sur cette branche ; le plafond anti-hang est
-//! déjà vert par accident — garde de non-régression, voir son commentaire).
+//! Exécution : `cargo test --test cpu_swi_halt` (aucun `#[ignore]` depuis
+//! la livraison — **GREEN 7/7**, le retrait des 6 `#[ignore = "WIP"]` étant
+//! l'unique changement de test de la PR d'implémentation). **RED 5/6**
+//! constaté sur la base `c7cf3b8` (seul le plafond anti-hang était déjà
+//! vert par accident — garde de non-régression, voir son commentaire).
 
 use gba_core::{Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, Machine, VISIBLE_SCANLINES};
 use gba_cpu::{CYCLES_PER_FRAME, Cpu, CpuMode, FLAG_I, ROM_BASE};
@@ -103,7 +106,6 @@ fn configure_source(cpu: &mut Cpu<MemoryMap>, source: u16, ie: u16, ime: u32) {
 /// du trait vaut `true` : sans surcharge, la boucle d'attente ne se
 /// suspendrait jamais.
 #[test]
-#[ignore = "WIP"]
 fn wake_pending_reflete_ie_et_if_quel_que_soit_l_ime() {
     let mut map = MemoryMap::new();
     map.write16(DISPSTAT, ENABLE_VBLANK);
@@ -149,7 +151,6 @@ fn wake_pending_reflete_ie_et_if_quel_que_soit_l_ime() {
 /// et **aucune entrée IRQ** (GBATEK « IME don't care » : le réveil n'exige
 /// ni `IME` ni `CPSR.I`, mais `irq_pending` reste faux → pas d'entrée).
 #[test]
-#[ignore = "WIP"]
 fn swi_halt_se_reveille_sur_ie_et_if_sans_ime() {
     let mut cpu = machine_swi(SWI_HALT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -234,7 +235,6 @@ fn swi_halt_se_reveille_sur_ie_et_if_sans_ime() {
 /// (VBlank à +197 120, `IF` propre) : une implémentation qui ignorerait
 /// `r0 = 0` échouerait sur le plafond au lieu de boucler indéfiniment.
 #[test]
-#[ignore = "WIP"]
 fn swi_intr_wait_ancien_drapeau_retourne_immediatement() {
     let mut cpu = machine_swi(SWI_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -281,7 +281,6 @@ fn swi_intr_wait_ancien_drapeau_retourne_immediatement() {
 /// retour, laisse `IF` **intact** (acquittement = rôle du handler), vide le
 /// drapeau et rend la main au-delà du SWI.
 #[test]
-#[ignore = "WIP"]
 fn swi_intr_wait_nouveau_drapeau_bloque_et_force_ime() {
     let mut cpu = machine_swi(SWI_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_HBLANK, 0x0002, 0);
@@ -343,7 +342,6 @@ fn swi_intr_wait_nouveau_drapeau_bloque_et_force_ime() {
 /// VBlank (+197 120 cycles), pose `IF0`, force `IME = 1`, vide le drapeau et
 /// rend la main au-delà du SWI.
 #[test]
-#[ignore = "WIP"]
 fn swi_vblank_intr_wait_dure_au_moins_le_restant_de_trame() {
     let mut cpu = machine_swi(SWI_VBLANK_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -396,14 +394,16 @@ fn swi_vblank_intr_wait_dure_au_moins_le_restant_de_trame() {
 /// instructions (budget 100 M) : l'attente **doit** être bornée pour que le
 /// test (et la CI) finissent.
 ///
-/// **Déjà vert aujourd'hui par accident** (le no-op retourne en ~8 cycles) :
-/// ce test n'est pas une spécification RED mais une **garde de
-/// non-régression** — il échouera (ou bloquera, d'où l'escalade) si
-/// l'implémentation introduit une attente non bornée. Le plafond chiffré est
-/// une **hypothèse ouverte** (4 trames, décision de conception du ticket —
-/// valeur à trancher par `@architect`/Chef de Projet, voir le rapport).
+/// **Historique** : *déjà vert par accident* en spec RED (le no-op de
+/// l'époque retournait en ~8 cycles) — ce n'était donc pas une
+/// spécification mais une **garde de non-régression**. Depuis
+/// `feat/cpu-swi-halt`, il verrouille la borne réelle
+/// (`BORNE_ATTENTE_SWI` = 4 trames − 1024, `gba-cpu`) : une attente non
+/// bornée le ferait échouer (ou bloquer, d'où l'escalade). Le plafond
+/// chiffré reste une **hypothèse ouverte** (4 trames, décision de
+/// conception du ticket — valeur à trancher par `@architect`/Chef de
+/// Projet, voir le rapport).
 #[test]
-#[ignore = "WIP"]
 fn swi_halt_sans_source_de_reveil_retourne_sous_un_plafond() {
     let mut cpu = machine_swi(SWI_HALT);
     // IE = 0, aucun enable DISPSTAT, IF propre : AUCUNE source de réveil.
@@ -440,5 +440,101 @@ fn swi_halt_sans_source_de_reveil_retourne_sous_un_plafond() {
         t1 - t0,
         cycles,
         "scheduler avancé exactement du total renvoyé par step_instruction"
+    );
+}
+
+// ============================================================================
+// Contrat 5 — Halt (0x02) : réplication du dispatch IRQ au réveil
+// ============================================================================
+
+/// **Contrat 5** : `IME = 1` **et** `CPSR.I` libre — le réveil est alors
+/// *dispatchable* au sein même du SWI (GBATEK : la halte sort dès
+/// `IE & IF ≠ 0` et le BIOS officiel force `IME = 1` avant la halte, si
+/// bien que le matériel lève l'IRQ à la frontière suivante, **avant** le
+/// retour du SWI). La réplication applique alors les effets réseau du
+/// dispatcher libgba (`IntrMain`) **sans exécuter le handler utilisateur**
+/// (limite documentée — ticket « fenêtre imbriquée », escalade S2-07) :
+///
+/// - `flag[03007FF8h] |= IE & IF` → le bit VBlank arrive dans
+///   l'*Interrupt Check Flag* (c'est ce front que re-consulte `IntrWait`) ;
+/// - `IF` acquitté (écriture « 1 pour effacer ») → le prochain réveil
+///   reposera sur un `IF` propre ;
+/// - **aucune entrée en mode IRQ observable** : `CPSR` et registres
+///   inchangés, PC au-delà du SWI (le handler, lui, ne s'exécute pas —
+///   écart assumé, verrouillé ici pour que le ticket de suivi soit obligé
+///   de le faire évoluer consciemment).
+///
+/// Le volet négatif (pas de dispatch quand `IME = 0`, cf. contrat 1, ni
+/// quand `CPSR.I` est levé, cf. contrat 3) complète ce contrat.
+#[test]
+fn swi_halt_avec_ime_et_cpsr_libre_replique_le_dispatch() {
+    let mut cpu = machine_swi(SWI_HALT);
+    configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 1); // IME = 1
+
+    // L'IRQ doit être réellement dispatchable : `IME = 1` (le bus ne teste
+    // que `IME && IE & IF`) + `CPSR.I` libre (le reset le lève).
+    cpu.registers_mut().set_flag(FLAG_I, false);
+    cpu.registers_mut().set(0, 0xA5A5_0000); // témoin de conservation
+    let cpsr_avant = cpu.registers().cpsr();
+
+    assert_eq!(
+        cpu.bus_mut().read16(IF) & 0x0001,
+        0,
+        "prérequis : IF propre avant le Halt"
+    );
+
+    let t0 = cpu.bus().scheduler().now();
+    let cycles = cpu.step_instruction();
+    let t1 = cpu.bus().scheduler().now();
+
+    // 1. L'attente a bien sauté jusqu'au VBlank.
+    assert_plancher(
+        cycles,
+        DELAI_VBLANK,
+        "Halt réveillé par le VBlank (dispatchable à la frontière)",
+    );
+    // 2. Effet réseau du dispatcher : `flag |= IE & IF`.
+    assert_eq!(
+        cpu.bus_mut().read32(DRAPEAU_INTERRUPTION) & 0x0001,
+        0x0001,
+        "bit VBlank répliqué dans [03007FF8h] par le dispatch simulé"
+    );
+    // 3. Effet réseau : `IF` acquitté (write-1-clear GBATEK) —
+    //    l'acquittement incombe au dispatcher, pas au handler.
+    assert_eq!(
+        cpu.bus_mut().read16(IF) & 0x0001,
+        0,
+        "IF0 acquitté par la réplication (écriture « 1 pour effacer »)"
+    );
+    // 4. Ni `IME` ni le mode ne changent : aucune entrée IRQ observable
+    //    (le handler n'est pas exécuté — limite S2-16 documentée).
+    assert_eq!(
+        cpu.bus_mut().read32(IME) & 0x0001,
+        0x0001,
+        "IME toujours à 1 (la Halt ne le modifie pas)"
+    );
+    assert_eq!(cpu.registers().cpsr(), cpsr_avant, "CPSR inchangé");
+    assert_eq!(
+        cpu.registers().mode(),
+        CpuMode::System,
+        "aucune entrée en mode IRQ : le handler utilisateur n'a pas tourné"
+    );
+    assert_eq!(
+        cpu.registers().get(0),
+        Some(0xA5A5_0000),
+        "r0 inchangé (aucun code applicatif n'a tourné pendant l'attente)"
+    );
+    assert_eq!(cpu.registers().pc(), ROM_BASE + 4, "PC au-delà du SWI");
+    // 5. Comptabilité S2-16 : la réplication n'introduit ni cycle perdu ni
+    //    cycle doublon.
+    assert_eq!(
+        t1 - t0,
+        cycles,
+        "scheduler avancé exactement du total renvoyé par step_instruction"
+    );
+    assert_eq!(
+        cpu.cycle(),
+        cycles,
+        "le compteur CPU inclut l'attente fast-forward"
     );
 }
