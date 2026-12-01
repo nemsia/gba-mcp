@@ -43,6 +43,49 @@ pub trait Bus {
         let _ = cycles;
     }
 
+    /// Avance le temps de `cycles` cycles **au milieu d'une instruction**
+    /// (S2-07 : boucle d'attente `Halt` / `IntrWait` / `VBlankIntrWait` en
+    /// fast-forward — jusqu'à ~280 896 cycles en une seule instruction)
+    /// **sans clore la fenêtre d'exécution** ouverte par
+    /// [`Bus::set_exec_context`] (granularité intra-instruction S2-16,
+    /// ADR-004 §3).
+    ///
+    /// # Comptabilité des cycles
+    ///
+    /// Les cycles passés ici appartiennent au **total de l'instruction** :
+    /// `Cpu::step_instruction` doit les inclure dans le total transmis au
+    /// [`Bus::tick`] de fin d'instruction, qui **ne doit pas** les
+    /// recompter — les bus à fenêtre S2-16 les accumulent (avec ceux des
+    /// lectures de compteur `TMxCNT_L`) et le tick de fin décompte
+    /// `total − cumul`. La frontière `départ + total` reste donc exacte et
+    /// `run_frame` (ainsi que `gba-cli` / `gba-app`) ne comptabilise
+    /// l'attente qu'une seule fois.
+    ///
+    /// # Invariant d'appel
+    ///
+    /// Appelable **uniquement** entre l'ouverture de la fenêtre
+    /// ([`Bus::set_exec_context`]) et le [`Bus::tick`] de fin
+    /// d'instruction. Invariant **documenté, non vérifié** : ni `unsafe`, ni
+    /// panic (règle zéro panique) — hors de la fenêtre, le bus avance
+    /// quand même le temps, mais la garantie de non-double-comptage S2-16
+    /// n'est plus donnée.
+    ///
+    /// # Réveil associé
+    ///
+    /// La boucle d'attente couple cet appel avec [`Bus::wake_pending`]
+    /// (GBATEK : « IE AND IF ≠ 0, IME don't care »).
+    ///
+    /// Implémentation par défaut : [`Bus::tick`] — comportement exact pour
+    /// les bus **sans fenêtre** d'exécution (bus de test : `tick` y est un
+    /// no-op, le résultat est identique). Les bus à granularité
+    /// intra-instruction (`MemoryMap`, surcharge livrée avec
+    /// l'implémentation S2-07 en `feat/*`) **doivent** surcharger : l'appel
+    /// par défaut cloîtrait la fenêtre (`in_instruction` faux,
+    /// `pre_ticked` à zéro) et le tick de fin recompterait l'attente.
+    fn tick_during_instruction(&mut self, cycles: u64) {
+        self.tick(cycles);
+    }
+
     /// Consomme et retourne les cycles d'accès mémorisés pour l'instruction
     /// en cours (waitstates — ADR-004 §3). Défaut : 0.
     fn take_access_cycles(&mut self) -> u64 {
@@ -217,5 +260,31 @@ pub trait Bus {
     /// Le masque `CPSR.I` reste du ressort du CPU (gba-cpu).
     fn irq_pending(&self) -> bool {
         false
+    }
+
+    /// Condition de réveil des attentes **Halt / IntrWait / VBlankIntrWait**
+    /// (S2-07) : GBATEK (HALTCNT) — le CPU reste suspendu « until IE AND IF
+    /// becomes nonzero (**IME don't care**) ». Contrairement à
+    /// [`Bus::irq_pending`] (`IME && (IE & IF)`), l'état de `IME` est donc
+    /// **indifférent** au réveil.
+    ///
+    /// Retourne `true` quand l'attente doit prendre fin, c.-à-d. dès que
+    /// `IE & IF ≠ 0`. La boucle d'attente (`Cpu::exec_swi`) fait alors
+    /// avancer le temps par [`Bus::tick_during_instruction`] **sans
+    /// exécuter d'instruction** (fast-forward).
+    ///
+    /// Implémentation par défaut : `true` — un bus sans contrôleur
+    /// d'interruptions (bus de test) n'a aucune attente possible : le
+    /// réveil est satisfait d'emblée et `step_instruction` ne se suspend
+    /// pas indéfiniment (un défaut `false` y formerait une boucle
+    /// interminable). Les bus dotés d'un contrôleur (`MemoryMap`, surcharge
+    /// livrée avec l'implémentation S2-07 en `feat/*`) retournent le
+    /// `IE & IF ≠ 0` réel.
+    ///
+    /// Côté matériel réel, une attente dont `IE & IF` ne devient jamais non
+    /// nul ne se termine pas (comportement fidèle) : la borne éventuelle
+    /// d'attente est du ressort de l'appelant.
+    fn wake_pending(&self) -> bool {
+        true
     }
 }
