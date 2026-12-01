@@ -33,6 +33,31 @@ const CYCLES_PER_INSTRUCTION: u64 = 1;
 /// d'exécution (protection BIOS — ADR-004 §2).
 const BIOS_EXEC_LIMIT: u32 = 0x4000;
 
+/// *Interrupt Check Flag* du BIOS (GBATEK, `IntrWait`/`VBlankIntrWait`) —
+/// miroir documenté `03FFFFF8h` : l'IWRAM est masquée sur `addr & 0x7FFF`
+/// (`gba-mem`, `locate`), les deux adresses tombent donc au même octet.
+const DRAPEAU_INTERRUPTION: u32 = 0x0300_7FF8;
+
+/// Registre global `IME` (bit 0 — GBATEK « Interrupt Master Enable »).
+const IME_IO: u32 = 0x0400_0208;
+
+/// Registre `IE` (masque d'interruptions autorisées).
+const IE_IO: u32 = 0x0400_0200;
+
+/// Registre `IF` (drapeaux en attente — écriture « 1 pour effacer »).
+const IF_IO: u32 = 0x0400_0202;
+
+/// **Borne anti-hang** du fast-forward d'attente (S2-07) : GBATEK décrit
+/// une attente dont `IE & IF` ne devient jamais non nul comme un
+/// *lock-up*, mais une attente non bornée figerait le harnais (budget
+/// `DEFAULT_MAX_STEPS` compte des **instructions**, l'attente consomme du
+/// **temps**) : l'attente rend donc la main après 4 trames **moins une
+/// marge de 1024 cycles**, strictement supérieure au coût maximal d'une
+/// instruction SWI (1 + refill vecteur `08h` + fetch + accès) — le total
+/// reste ainsi sous le plafond du contrat (`4 × CYCLES_PER_FRAME`).
+/// Hypothèse ouverte à ratifier (`@architect`/Chef de Projet), cf. ticket.
+const BORNE_ATTENTE_SWI: u64 = crate::CYCLES_PER_FRAME * 4 - 1024;
+
 /// Attente interne d'une multiplication — GBATEK « Execution Time: 1S+mI »
 /// (§ Multiply) : `m` dépend des bits de poids fort de **Rs** — 1 si les
 /// bits 31:8 sont tous à 0 (ou tous à 1 pour une opération **signée**),
@@ -1384,11 +1409,19 @@ impl<B: Bus> Cpu<B> {
         CYCLES_PER_INSTRUCTION
     }
 
-    /// HLE BIOS minimal (tickets S2-07/S2-10/S2-14) : `Div` (0x06),
-    /// `DivArm` (0x07), `Sqrt` (0x08), `ArcTan` (0x09), `ArcTan2` (0x0A),
-    /// `CpuSet` (0x0B), `CpuFastSet` (0x0C).
-    /// Les autres appels restent des **no-op explicites** (`Halt`,
-    /// `IntrWait` : IRQ/PPU requis — tickets ultérieurs).
+    /// HLE BIOS (tickets S2-07/S2-10/S2-14) : `Halt` (0x02), `IntrWait`
+    /// (0x04), `VBlankIntrWait` (0x05), `Div` (0x06), `DivArm` (0x07),
+    /// `Sqrt` (0x08), `ArcTan` (0x09), `ArcTan2` (0x0A), `CpuSet` (0x0B),
+    /// `CpuFastSet` (0x0C) — les autres appels restent des no-op explicites.
+    ///
+    /// Les trois attentes (02/04/05) sont un **fast-forward en une
+    /// instruction** (ADR-004 §3) : le temps est sauté par
+    /// [`Bus::tick_during_instruction`] **sans exécuter d'instruction**
+    /// jusqu'au réveil [`Bus::wake_pending`], et les cycles d'attente sont
+    /// **rendus dans le total** retourné — le `tick` de fin d'instruction
+    /// décompte alors `total − pre_ticked` (comptabilité S2-16, frontière
+    /// `t1 − t0 == cycles` exacte), `run_frame` et la CLI ne voient qu'un
+    /// seul bond de cycles.
     fn exec_swi(&mut self, comment: u32) -> u64 {
         // Protection BIOS : tout SWI ferait entrer le matériel dans la
         // région BIOS (vecteur `08h`) puis en ressortir par `movs pc, lr`
@@ -1404,7 +1437,31 @@ impl<B: Bus> Cpu<B> {
             (comment >> 16) & 0xFF
         };
 
+        // Cycles d'attente fast-forward éventuels (S2-07) : inclus dans le
+        // total retourné ci-dessous.
+        let mut attente = 0_u64;
+
         match number {
+            // Halt (0x02) : suspend l'exécution jusqu'à `IE & IF ≠ 0`
+            // (GBATEK HALTCNT « IME don't care ») — `IME` et `CPSR.I` sont
+            // indifférents au réveil, aucun registre n'est touché et le SWI
+            // n'entraîne **aucune entrée en mode IRQ** : seul le dispatch
+            // réseau éventuel (si `IME && !CPSR.I`) est répliqué — voir
+            // `attente_reveil`.
+            0x02 => {
+                attente = self.attente_reveil(BORNE_ATTENTE_SWI);
+            }
+            // IntrWait (0x04) : `r0` = 0 (ancien drapeau) / 1 (discard),
+            // `r1` = masque — sémantique complète dans `hle_intr_wait`.
+            0x04 => {
+                let nouveau = self.registers.get(0).unwrap_or(0) != 0;
+                let masque = self.registers.get(1).unwrap_or(0);
+                attente = self.hle_intr_wait(nouveau, masque);
+            }
+            // VBlankIntrWait (0x05) ≡ IntrWait(1, 1) (GBATEK).
+            0x05 => {
+                attente = self.hle_intr_wait(true, 1);
+            }
             // Div : r0 = r0 / r1, r1 = r0 % r1, r3 = |quotient| (GBATEK).
             0x06 => {
                 let dividend = self.registers.get(0).unwrap_or(0);
@@ -1475,8 +1532,121 @@ impl<B: Bus> Cpu<B> {
             _ => {}
         }
         // Entrée SWI = rechargement de pipeline vers le vecteur `08h`
-        // (mGBA `ARMRaiseSWI` : `ARMWritePC` = 2 + N + S du BIOS).
-        CYCLES_PER_INSTRUCTION.saturating_add(self.bus.branch_refill_cycles(0x0000_0008, false))
+        // (mGBA `ARMRaiseSWI` : `ARMWritePC` = 2 + N + S du BIOS), **plus**
+        // le fast-forward d'attente S2-07 : ce total est passé tel quel au
+        // `tick` de fin d'instruction, qui ne recompte que
+        // `total − pre_ticked` (la surcharge `MemoryMap` a déjà avancé les
+        // cycles d'attente pendant `exec_swi` — ADR-004 §3).
+        CYCLES_PER_INSTRUCTION
+            .saturating_add(self.bus.branch_refill_cycles(0x0000_0008, false))
+            .saturating_add(attente)
+    }
+
+    /// **Fast-forward d'attente** (S2-07, ADR-004 §3) : fait avancer le
+    /// temps **sans exécuter d'instruction** jusqu'au réveil
+    /// [`Bus::wake_pending`] (GBATEK HALTCNT : « until IE AND IF becomes
+    /// nonzero, **IME don't care** »), au cycle près (les événements sont
+    /// émis à leur cycle exact dans `advance_time`).
+    ///
+    /// **Réplication du dispatch IRQ** (BIOS officiel + libgba `IntrMain`)
+    /// : au réveil, si l'IRQ serait *réellement* prise à la frontière
+    /// suivante ([`Bus::irq_pending`] et `CPSR.I` libre), le matériel la
+    /// prendrait **au sein** du SWI (le BIOS `IntrWait` force `IME = 1`
+    /// avant la halte) — les effets réseau du dispatcher sont donc
+    /// appliqués ici ([`Cpu::simule_dispatch_irq`]).
+    ///
+    /// Borné par `budget` (cf. [`crate::CYCLES_PER_FRAME`]) : le matériel
+    /// réel reste bloqué (GBATEK « locks up »), l'émulateur rend la main —
+    /// écart de conception documenté au ticket. Retourne le nombre de
+    /// cycles d'attente, facturé **dans le total** de l'instruction (le
+    /// `tick` de fin ne les recompte pas, cf. [`Cpu::exec_swi`]).
+    fn attente_reveil(&mut self, budget: u64) -> u64 {
+        let mut attente = 0_u64;
+        while attente < budget && !self.bus.wake_pending() {
+            self.bus.tick_during_instruction(1);
+            attente = attente.saturating_add(1);
+        }
+        // Réveil atteint (hors borne) : IRQ dispatchable ici-même.
+        if attente < budget && self.bus.irq_pending() && !self.registers.flag(FLAG_I) {
+            self.simule_dispatch_irq();
+        }
+        attente
+    }
+
+    /// **Effets réseau du dispatch IRQ** pendant une attente HLE (S2-07).
+    ///
+    /// Sur le matériel, la fin de la halte/attente sort en IRQ à la
+    /// frontière suivante — **au sein** du SWI (`IntrWait` du BIOS officiel
+    /// force `IME = 1` avant de halter) — et le dispatcher libgba
+    /// (`IntrMain`, dissemblé) exécute avant le retour :
+    /// - `flag[03007FF8h] |= (IE & IF)` — *« mixed up with BIOS irq flags
+    ///   at 3007FF8h … required when using the (VBlank)IntrWait functions »* ;
+    /// - acquittement `IF &= !(IE & IF)` (écriture « 1 pour effacer ») ;
+    /// - le handler utilisateur (IWRAM), puis le retour au SWI.
+    ///
+    /// Le **handler utilisateur** n'est pas exécuté ici (code applicatif
+    /// hors portée d'une boucle synchrone sans casser la fenêtre S2-16) :
+    /// les IRQ suivantes restent naturelles (le matériel re-positionne
+    /// `IF` à chaque événement). Limite documentée — cf. rapport S2-07.
+    fn simule_dispatch_irq(&mut self) {
+        let ie_if = self.bus.read16(IE_IO) & self.bus.read16(IF_IO);
+        if ie_if == 0 {
+            return;
+        }
+        let drapeau = self.bus.read32(DRAPEAU_INTERRUPTION);
+        self.bus
+            .write32(DRAPEAU_INTERRUPTION, drapeau | u32::from(ie_if));
+        self.bus.write16(IF_IO, ie_if);
+    }
+
+    /// HLE `IntrWait` (0x04) / `VBlankIntrWait` (0x05 ≡ `IntrWait(1, 1)`) —
+    /// GBATEK « BIOS Functions » + boucle du **BIOS officiel** (désassemblé,
+    /// `0330h` : halte → re-vérification du drapeau → re-halte) :
+    /// - **`r0 = 0`** : retour immédiat si l'ancien drapeau `[03007FF8h]`
+    ///   (miroir `03FFFFF8h`) porte déjà un bit du masque (aucune attente) ;
+    /// - **`r0 = 1`** (*discard*) : les anciens bits sont écartés, puis
+    ///   l'attente fast-forward jusqu'à ce qu'un **nouveau** bit du masque
+    ///   arrive dans le drapeau (répliqué à chaque réveil par
+    ///   [`Cpu::simule_dispatch_irq`] quand l'IRQ est dispatchable) ;
+    /// - **`IME` forcé à 1** (GBATEK « forcefully sets IME=1 » — le BIOS
+    ///   réel le fait **avant** la première halte) ;
+    /// - **au retour** : bits du masque *consommés* dans le drapeau ;
+    ///   `IF` n'est touché que par le dispatch ci-dessus (l'acquittement
+    ///   incombe au handler libgba).
+    ///
+    /// Si `CPSR.I` masque l'IRQ (aucun dispatch possible), le drapeau ne
+    /// sera jamais écrit : la boucle rend alors la main (le BIOS réel y
+    /// resterait) — sans progrès, pas de réveil « décoratif ».
+    fn hle_intr_wait(&mut self, nouveau: bool, masque: u32) -> u64 {
+        // r0 = 1 : les anciens bits du drapeau sont écartés avant d'attendre.
+        let drapeau = self.bus.read32(DRAPEAU_INTERRUPTION);
+        if nouveau {
+            self.bus.write32(DRAPEAU_INTERRUPTION, drapeau & !masque);
+        }
+        // GBATEK : IntrWait force IME = 1 (avant la halte, comme le BIOS).
+        let ime = self.bus.read32(IME_IO);
+        self.bus.write32(IME_IO, ime | 1);
+
+        // Boucle du BIOS : halte → réveil (+ dispatch) → re-vérification,
+        // jusqu'au premier bit du masque. Bornée (anti-hang).
+        let mut attente = 0_u64;
+        while self.bus.read32(DRAPEAU_INTERRUPTION) & masque == 0 && attente < BORNE_ATTENTE_SWI {
+            let avant = attente;
+            attente = attente
+                .saturating_add(self.attente_reveil(BORNE_ATTENTE_SWI.saturating_sub(attente)));
+            if attente == avant {
+                // Ni avance ni dispatch possible (déjà réveillé, IRQ
+                // empêché par `CPSR.I`) : on sort sans boucler — le
+                // matériel réel y resterait (GBATEK « locks up »).
+                break;
+            }
+        }
+
+        // Retour : consommation des bits du masque (GBATEK « automatically
+        // reset … upon return »).
+        let reste = self.bus.read32(DRAPEAU_INTERRUPTION);
+        self.bus.write32(DRAPEAU_INTERRUPTION, reste & !masque);
+        attente
     }
 
     /// Exécute le HLE `CpuSet`/`CpuFastSet` (ticket S2-10) : `count` unités
@@ -1989,4 +2159,134 @@ fn sub_with_borrow(left: u32, right: u32, borrow_in: bool) -> (u32, Option<bool>
     let effective = right.wrapping_add(borrow);
     let overflow = ((left ^ effective) & (left ^ value)) >> 31 == 1;
     (value, Some(carry), Some(overflow))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gba_core::Bus;
+
+    /// Bus minimal pour éprouver les helpers d'attente HLE : fenêtre
+    /// réduite (`addr & 0xFFFF`), réveil et cycles d'attente pilotés par le
+    /// test — le réveil maternel (`MemoryMap`) est couvert par les tests
+    /// d'acceptation `tests/cpu_swi_halt.rs`.
+    struct BusReveil {
+        mem: Vec<u8>,
+        reveil: bool,
+        avance: u64,
+    }
+
+    impl BusReveil {
+        fn new(reveil: bool) -> Self {
+            Self {
+                mem: vec![0; 0x1_0000],
+                reveil,
+                avance: 0,
+            }
+        }
+
+        fn index(addr: u32) -> usize {
+            usize::try_from(addr & 0xFFFF).unwrap_or(0)
+        }
+    }
+
+    impl Bus for BusReveil {
+        fn read8(&mut self, addr: u32) -> u8 {
+            self.mem.get(Self::index(addr)).copied().unwrap_or(0)
+        }
+
+        fn read16(&mut self, addr: u32) -> u16 {
+            let low = u32::from(self.read8(addr));
+            let high = u32::from(self.read8(addr.wrapping_add(1)));
+            u16::try_from(low | (high << 8)).unwrap_or(0)
+        }
+
+        fn read32(&mut self, addr: u32) -> u32 {
+            let low = u32::from(self.read16(addr));
+            let high = u32::from(self.read16(addr.wrapping_add(2)));
+            low | (high << 16)
+        }
+
+        fn write8(&mut self, addr: u32, value: u8) {
+            if let Some(slot) = self.mem.get_mut(Self::index(addr)) {
+                *slot = value;
+            }
+        }
+
+        fn write16(&mut self, addr: u32, value: u16) {
+            let bytes = value.to_le_bytes();
+            self.write8(addr, bytes[0]);
+            self.write8(addr.wrapping_add(1), bytes[1]);
+        }
+
+        fn write32(&mut self, addr: u32, value: u32) {
+            self.write16(addr, u16::try_from(value & 0xFFFF).unwrap_or(0));
+            self.write16(
+                addr.wrapping_add(2),
+                u16::try_from(value >> 16).unwrap_or(0),
+            );
+        }
+
+        // Fast-forward : on compte les cycles sautés au lieu d'avancer un
+        // scheduler (la comptabilité S2-16 est verrouillée par `tests/`).
+        fn tick_during_instruction(&mut self, cycles: u64) {
+            self.avance = self.avance.saturating_add(cycles);
+        }
+
+        fn wake_pending(&self) -> bool {
+            self.reveil
+        }
+    }
+
+    #[test]
+    fn attente_reveil_retourne_immediatement_si_reveil_deja_present() {
+        let mut cpu = Cpu::new(BusReveil::new(true));
+
+        assert_eq!(
+            cpu.attente_reveil(BORNE_ATTENTE_SWI),
+            0,
+            "réveil déjà présent : 0 cycle"
+        );
+        assert_eq!(
+            cpu.bus.avance, 0,
+            "aucun tick quand `wake_pending` est vrai d'emblée"
+        );
+    }
+
+    #[test]
+    fn attente_reveil_est_bornee_sans_source_de_reveil() {
+        let mut cpu = Cpu::new(BusReveil::new(false));
+
+        assert_eq!(
+            cpu.attente_reveil(BORNE_ATTENTE_SWI),
+            BORNE_ATTENTE_SWI,
+            "plafond anti-hang atteint (GBATEK « locks up » : écart documenté)"
+        );
+        assert_eq!(
+            cpu.bus.avance, BORNE_ATTENTE_SWI,
+            "chaque cycle d'attente est facturé exactement une fois"
+        );
+    }
+
+    #[test]
+    fn hle_intr_wait_ancien_drapeau_retourne_sans_attendre() {
+        let mut cpu = Cpu::new(BusReveil::new(false));
+        cpu.bus.write32(DRAPEAU_INTERRUPTION, 0x0001);
+
+        // r0 = 0 + ancien drapeau posé : pas d'attente (le bus ne se
+        // réveillerait jamais — un attendre ici figerait le test).
+        let attente = cpu.hle_intr_wait(false, 0x0001);
+
+        assert_eq!(attente, 0, "ancien drapeau : retour immédiat (r0 = 0)");
+        assert_eq!(
+            cpu.bus.read32(DRAPEAU_INTERRUPTION),
+            0,
+            "bits du masque consommés au retour"
+        );
+        assert_eq!(
+            cpu.bus.read32(IME_IO) & 1,
+            1,
+            "GBATEK : IntrWait force IME = 1 au retour"
+        );
+    }
 }

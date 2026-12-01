@@ -103,7 +103,6 @@ fn configure_source(cpu: &mut Cpu<MemoryMap>, source: u16, ie: u16, ime: u32) {
 /// du trait vaut `true` : sans surcharge, la boucle d'attente ne se
 /// suspendrait jamais.
 #[test]
-#[ignore = "WIP"]
 fn wake_pending_reflete_ie_et_if_quel_que_soit_l_ime() {
     let mut map = MemoryMap::new();
     map.write16(DISPSTAT, ENABLE_VBLANK);
@@ -149,7 +148,6 @@ fn wake_pending_reflete_ie_et_if_quel_que_soit_l_ime() {
 /// et **aucune entrée IRQ** (GBATEK « IME don't care » : le réveil n'exige
 /// ni `IME` ni `CPSR.I`, mais `irq_pending` reste faux → pas d'entrée).
 #[test]
-#[ignore = "WIP"]
 fn swi_halt_se_reveille_sur_ie_et_if_sans_ime() {
     let mut cpu = machine_swi(SWI_HALT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -234,7 +232,6 @@ fn swi_halt_se_reveille_sur_ie_et_if_sans_ime() {
 /// (VBlank à +197 120, `IF` propre) : une implémentation qui ignorerait
 /// `r0 = 0` échouerait sur le plafond au lieu de boucler indéfiniment.
 #[test]
-#[ignore = "WIP"]
 fn swi_intr_wait_ancien_drapeau_retourne_immediatement() {
     let mut cpu = machine_swi(SWI_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -281,7 +278,6 @@ fn swi_intr_wait_ancien_drapeau_retourne_immediatement() {
 /// retour, laisse `IF` **intact** (acquittement = rôle du handler), vide le
 /// drapeau et rend la main au-delà du SWI.
 #[test]
-#[ignore = "WIP"]
 fn swi_intr_wait_nouveau_drapeau_bloque_et_force_ime() {
     let mut cpu = machine_swi(SWI_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_HBLANK, 0x0002, 0);
@@ -343,7 +339,6 @@ fn swi_intr_wait_nouveau_drapeau_bloque_et_force_ime() {
 /// VBlank (+197 120 cycles), pose `IF0`, force `IME = 1`, vide le drapeau et
 /// rend la main au-delà du SWI.
 #[test]
-#[ignore = "WIP"]
 fn swi_vblank_intr_wait_dure_au_moins_le_restant_de_trame() {
     let mut cpu = machine_swi(SWI_VBLANK_INTR_WAIT);
     configure_source(&mut cpu, ENABLE_VBLANK, 0x0001, 0);
@@ -403,7 +398,6 @@ fn swi_vblank_intr_wait_dure_au_moins_le_restant_de_trame() {
 /// une **hypothèse ouverte** (4 trames, décision de conception du ticket —
 /// valeur à trancher par `@architect`/Chef de Projet, voir le rapport).
 #[test]
-#[ignore = "WIP"]
 fn swi_halt_sans_source_de_reveil_retourne_sous_un_plafond() {
     let mut cpu = machine_swi(SWI_HALT);
     // IE = 0, aucun enable DISPSTAT, IF propre : AUCUNE source de réveil.
