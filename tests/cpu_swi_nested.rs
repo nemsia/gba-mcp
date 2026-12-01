@@ -36,10 +36,10 @@
 //!    substitution du volet « Misc. edge » du ticket (hypothèse ouverte
 //!    ci-dessous).
 //!
-//! Exécution : `cargo test --test cpu_swi_nested -- --ignored --nocapture`
-//! (4 tests `#[ignore = "WIP"]` tant que `feat/*` n'a pas livré — le retrait
-//! des 4 attributs est l'unique changement de test de la PR
-//! d'implémentation).
+//! Exécution : `cargo test --test cpu_swi_nested` — **GREEN 4/4** après
+//! livraison (`feat/cpu-swi-nested`) : le retrait des 4 `#[ignore = "WIP"]`
+//! fut l'unique changement de test de la PR d'implémentation (aucun attribut
+//! `-- --ignored` à passer : la suite est nue dès à présent).
 //!
 //! ## Contrat 5 de `cpu_swi_halt.rs` : configurations disjointes
 //!
@@ -258,8 +258,9 @@ fn configure_reveil_vblank(cpu: &mut Cpu<MemoryMap>) {
 /// débordement + fenêtre imbriquée : entrée IRQ + stub BIOS + handler + retour),
 /// les actions du handler sont faites.
 ///
-/// RED aujourd'hui : `exec_swi` ne fait que répliquer les effets réseau du
-/// dispatcher (`simule_dispatch_irq`) — le marqueur reste `0` et TM0 reste
+/// RED à l'écriture de la spec (avant `feat/cpu-swi-nested`) : `exec_swi`
+/// ne faisait que répliquer les effets réseau du dispatcher
+/// (`simule_dispatch_irq`) — le marqueur reste `0` et TM0 reste
 /// armé (`left: 0x0080 / right: 0x0000` sur le contrôle).
 #[test]
 fn intr_wait_execute_le_handler_utilisateur_au_sein_du_swi() {
@@ -434,7 +435,8 @@ fn bios_prefetch_preserve_apres_le_handler() {
 /// : la sous-famille exacte de la suite Misc n'est pas identifiable sans
 /// `suite.gba`).
 ///
-/// RED aujourd'hui : le marqueur reste `0` (réplication seule, handler non
+/// RED à l'écriture de la spec (avant `feat/cpu-swi-nested`) : le marqueur
+/// reste `0` (réplication seule, handler non
 /// exécuté).
 #[test]
 fn vblank_intr_wait_execute_le_handler_utilisateur_au_sein_du_swi() {
