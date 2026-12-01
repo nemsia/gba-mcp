@@ -122,6 +122,10 @@ const ROM_BASE: u32 = 0x0800_0000;
 /// Indice de région mGBA `GBA_REGION_ROM0` (8) : `addr >> 24 >= 8` désigne
 /// toute la cartouche (fenêtres ROM0/1/2 + SRAM).
 const ROM_REGION: u32 = 8;
+/// Début de la fenêtre SRAM (`0E000000h`, mGBA `GBA_BASE_SRAM`) — borne
+/// haute de la plage « source cartouche » `[08000000h, 0E000000h)` où mGBA
+/// **force l'incrément source** quel que soit le réglage (R3, `dma.c`).
+const SRAM_BASE: u32 = 0x0E00_0000;
 
 /// Régions physiques mappées.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -920,6 +924,8 @@ impl MemoryMap {
     /// - adresses : masque 27/28 bits par canal (DMA0SAD n'atteint que la
     ///   mémoire interne) puis alignement sur l'unité (GBATEK : le
     ///   matériel n'utilise pas les bits de poids faible) ;
+    /// - source cartouche `[08000000h, 0E000000h)` : incrément **forcé**
+    ///   quel que soit le réglage d'ajustement (R3, mGBA `dma.c`) ;
     /// - lecture des régions BIOS/inutilisées = **traces de bus**
     ///   ([`MemoryMap::dma_read`]).
     ///
@@ -962,10 +968,20 @@ impl MemoryMap {
             } else {
                 self.write16(destination, u16::try_from(value & 0xFFFF).unwrap_or(0));
             }
-            source = match src_adjust {
-                0 => source.wrapping_add(step),
-                1 => source.wrapping_sub(step),
-                _ => source, // 2/3 : accès fixe (3 = prohibé en GBATEK)
+            // **R3 (S2-19a)** — mGBA `dma.c` (`GBADMAWriteCNT_HI` /
+            // `GBADMAService`) : quand la source tombe dans la cartouche
+            // `[08000000h, 0E000000h)`, `sourceOffset = width` **quel que
+            // soit** le réglage d'ajustement (bits 7-8 du CNT_H) —
+            // l'incrément est donc FORCÉ ; hors ROM, l'ajustement littéral
+            // reste appliqué (contrôle négatif C2).
+            source = if (ROM_BASE..SRAM_BASE).contains(&source) {
+                source.wrapping_add(step)
+            } else {
+                match src_adjust {
+                    0 => source.wrapping_add(step),
+                    1 => source.wrapping_sub(step),
+                    _ => source, // 2/3 : accès fixe (3 = prohibé en GBATEK)
+                }
             };
             destination = match dest_adjust {
                 // 3 = « incrément + rechargement » : équivalent incrément
@@ -986,26 +1002,48 @@ impl MemoryMap {
     /// (`00000000h-00003FFFh`) et **inutilisées** (`00004000h-01FFFFFFh`,
     /// `10000000h+`) rendent les « traces » de l'opération précédente ayant
     /// utilisé le bus de données — pour une DMA, la dernière unité
-    /// **réellement lue** ([`MemoryMap::dma_bus`] — lire les traces ne les
+    /// **réellement lue** : le *latch* matériel (mGBA `GBADMA.info->latch`,
+    /// modélisé par [`MemoryMap::dma_bus`] — lire les traces ne les
     /// modifie pas, seule une lecture réelle pilote le bus). `suite.gba`
     /// attend ainsi `0xFEEDFACE` (transfert de purge depuis `r2`) sur les
     /// quatre canaux, en 16 comme en 32 bits.
+    ///
+    /// **R2 (S2-19a)** — fidélité à mGBA `GBADMAService` :
+    /// - source `< 02000000h` (BIOS/inutilisée) : le latch **n'est pas
+    ///   rafraîchi** (`if (source >= GBA_BASE_EWRAM)`) — la valeur
+    ///   précédente est réutilisée telle quelle en lecture 32 bits ;
+    /// - un rafraîchissement **16 bits duplique le demi-mot haut**
+    ///   (`latch = load16(..); latch |= latch << 16`) : `0000BABE` est
+    ///   mémorisé `BABEBABE`, d'où la destination `BABEBABE` attendue par
+    ///   la contrat C1.
+    ///
+    /// Le prédicat « inutilisé » (`source < 02000000h` ou région non
+    /// mappée) est équivalent à la condition de rafraîchissement de mGBA :
+    /// les masques SAD/DAD (27/28 bits, GBATEK) rendent les régions
+    /// `>= 10000000h` inaccessibles en source DMA.
     fn dma_read(&mut self, source: u32, word: bool) -> u32 {
         let unused = matches!(source >> 24, 0x00 | 0x01) || Self::locate(source).is_none();
         if unused {
+            // Latch non rafraîchi (mGBA) : on restitue la valeur
+            // précédente — mi-mot haut dupliqué si la dernière lecture
+            // réelle était 16 bits (voir ci-dessus).
             return if word {
                 self.dma_bus
             } else {
                 self.dma_bus & 0xFFFF
             };
         }
-        let value = if word {
-            self.read32(source)
+        if word {
+            let value = self.read32(source);
+            self.dma_bus = value;
+            value
         } else {
-            u32::from(self.read16(source))
-        };
-        self.dma_bus = value;
-        value
+            // mGBA : `latch = load16(..); latch |= latch << 16` — le
+            // demi-mot lu est dupliqué dans le latch 32 bits.
+            let demi = u32::from(self.read16(source));
+            self.dma_bus = demi | (demi << 16);
+            demi
+        }
     }
 
     /// Déclenchement par événement (VBlank = 1, HBlank = 2) — ordre croissant
