@@ -631,3 +631,363 @@ fn io_read_cent_trente_sur_cent_trente() {
          (ADR-004 §2) a régressé"
     );
 }
+
+// ============================================================================
+// Sonde S2-19a, étape 0 — extraction et ventilation des échecs de la
+// suite 9 (DMA tests) : le journal `savprintf` est cumulatif et plafonné à
+// 32 Ko, les lignes `DMA test:` sont invisibles en fin de parcours.
+// ============================================================================
+
+/// Index de la suite **DMA** dans le menu (`suites[]` de `main.c` :
+/// Memory(0), ioRead(1), Timing(2), Timers(3), Timer IRQ(4), Shifter(5),
+/// Carry(6), Multiply Long(7), BIOS Math(8), **DMA(9)**, SIO Read(10),
+/// SIO Timing(11), Misc Edge(12), Video(13)).
+const DMA_SUITE_INDEX: u8 = 9;
+
+/// `totalResults` de la suite DMA : nombre d'appels `doResult` du tableau
+/// `dmaTests` — valeur **figée** par la ROM épinglée (`roms/checksums.txt`),
+/// garde-fou « la suite a bien tourné ». Le `passes`, lui, évoluera avec
+/// `feat/mem-dma-values` : il n'est **pas** figé (mesure avant/après).
+const DMA_TOTAL_ATTENDU: u32 = 1244;
+
+/// Budget plancher de la sonde : la suite DMA (~307 tests, dont une
+/// centaine en HBlank avec attentes `IntrWait`) coûte des dizaines de
+/// millions d'instructions — `GBA_REF_MAX_STEPS` peut le relever, jamais
+/// l'abaisser sous ce plancher.
+const SONDE_DMA_BUDGET_MIN: u64 = 300_000_000;
+
+/// Adresse IWRAM `textGrid[32 * 32]` du menu (symbole **GLOBAL** de
+/// `suite.elf`, ROM épinglée ADR-003) : la liste affichée porte le curseur
+/// `>` en colonne 0 de la ligne sélectionnée — canal de **vérification** de
+/// la navigation (l'arête `keysDown` du menu n'est observable que si la
+/// RELÂCHE est vue entre deux pulsations ; mesuré : un `SETTLE` court en
+/// rafale ne fait avancer le curseur que ~1 fois sur 3).
+const TEXT_GRID: u32 = 0x0300_2EA8;
+/// Pas d'une ligne du `textGrid` (`GRID_STRIDE` de `common.h`).
+const TEXT_GRID_STRIDE: u32 = 32;
+/// Relâche entre deux pulsations `KEY_DOWN` : ~5 itérations de menu
+/// (mesurées ≈ 30 k instructions chacune) — garantit l'observation de la
+/// relâche et donc l'arête de la pression suivante.
+const DOWN_RELAIS: u64 = 150_000;
+/// Plafond de pulsations : 9 avancements nécessaires, large marge sur les
+/// pressions manquées.
+const DOWN_PULSATIONS_MAX: u32 = 40;
+
+/// Curseur affiché par le menu : nom de la suite sélectionnée (ligne du
+/// `textGrid` dont la colonne 0 porte `>`), vide si aucun curseur.
+fn curseur_menu(cpu: &mut Cpu<FlatBus>) -> String {
+    for ligne in 0..20_u32 {
+        let base = TEXT_GRID.wrapping_add(ligne * TEXT_GRID_STRIDE);
+        if read8(cpu.bus_mut(), base) != b'>' {
+            continue;
+        }
+        let mut nom = String::new();
+        for colonne in 1..31_u32 {
+            let octet = read8(cpu.bus_mut(), base.wrapping_add(colonne));
+            if octet == 0 {
+                break;
+            }
+            nom.push(char::from(octet));
+        }
+        return nom;
+    }
+    String::new()
+}
+
+/// Lit le nom d'une suite depuis sa structure `TestSuite` (`name` à +0).
+fn nom_de_suite(cpu: &mut Cpu<FlatBus>, structure: u32) -> String {
+    let name_ptr = read32_le(cpu.bus_mut(), structure);
+    let mut nom = String::new();
+    for offset in 0..48_u32 {
+        let octet = read8(cpu.bus_mut(), name_ptr.wrapping_add(offset));
+        if octet == 0 {
+            break;
+        }
+        nom.push(char::from(octet));
+    }
+    nom
+}
+
+/// Ventilation d'un échec `dma.c` par famille (étape 0 du ticket S2-19a).
+///
+/// `nom` = dernière ligne `DMA test: <testName>` ; `preface` = préfixe de la
+/// ligne `<preface>: Got ...: FAIL` (« 0 »..« 6 » ou « Old N »). Le token
+/// **source** est le dernier mot avant le « / » du `testName`
+/// (`« 1 Imm W =ROM/=IWRAM »` → `« =ROM »`), ce qui exclut les *destinations*
+/// en ROM des familles R2/R3.
+fn famille_dma(nom: &str, preface: &str) -> &'static str {
+    if preface.starts_with("Old") {
+        return "Old — zones non ciblées (mot Got vs Old)";
+    }
+    let gauche = nom.split('/').next().unwrap_or("");
+    let source = gauche.rsplit(' ').next().unwrap_or("");
+    if source.contains("R+0x10") {
+        "R4 — latch conservé sur le double passage"
+    } else if source.contains("BIOS") {
+        "R2 — latch BIOS non dupliqué (lecture 32 bits)"
+    } else if source.contains("ROM") {
+        "R3 — incrément forcé source ROM"
+    } else if source.contains("SRAM") {
+        "artefact journal/SRAM (hors DoD)"
+    } else {
+        "R5 — non ventilé"
+    }
+}
+
+/// **Sonde S2-19a (étape 0)** — extraction et ventilation des échecs de la
+/// suite **9 (DMA tests)**.
+///
+/// Le journal `savprintf` est cumulatif et plafonné à 32 Ko : exécutée en
+/// fin de parcours, la suite DMA n'y laisse aucune trace (les lignes
+/// `DMA test:` sont invisibles — d'où les ~299 échecs `dma.c` non ventilés
+/// du bilan 945/1244). Cette sonde démarre une machine **fraîche** et
+/// n'exécute QUE la suite DMA (DOWN **vérifiés** jusqu'au curseur `>` sur
+/// « DMA tests », puis A) : le journal ne contient alors que l'en-tête +
+/// les lignes DMA, toutes lisibles.
+///
+/// Ventilation par famille (voir [`famille_dma`]) : R4 `R+0x10`, R2 source
+/// BIOS, R3 source ROM, artefact SRAM (hors DoD), Old, puis R5 résiduel —
+/// avec échantillon des `testName` non ventilés pour ouvrir la suite R5.
+///
+/// Mesure **avant/après** `feat/mem-dma-values` : le décompte est imprimé ;
+/// les invariants vérifiés sont structurels (suite exécutée, journal
+/// complet, cohérence des deux canaux de verdict) — **aucun** chiffre de
+/// résultat n'est figé, la sonde reste donc valide après implémentation.
+///
+/// Exécution : `GBA_REF_ROMS=1 cargo test --release --test ref_mgba_suite
+/// sonde -- --ignored --nocapture` (budget ≥ 300 M d'instructions).
+#[test]
+#[ignore = "WIP"]
+fn sonde_suite_dma_9_ventile_les_echecs_par_famille() {
+    let enabled = std::env::var("GBA_REF_ROMS")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    if !enabled {
+        eprintln!("ignoré : posez GBA_REF_ROMS=1 (ADR-003) pour exécuter suite.gba");
+        return;
+    }
+
+    let path = Path::new("roms/suite.gba");
+    assert!(
+        path.exists(),
+        "roms/suite.gba absente — construire avec : ./scripts/fetch-roms.sh --suite"
+    );
+    let rom = std::fs::read(path).unwrap_or_default();
+    let mut cpu = Cpu::new(FlatBus::new());
+    assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
+    // BIOS officiel (téléchargement MANUEL, ADR-003 — non redistribuable) :
+    // requis pour la protection BIOS (sections « BIOS load » de suite.gba).
+    let bios = std::fs::read("roms/gba_bios.bin").expect(
+        "roms/gba_bios.bin absente — déposer le BIOS GBA 16 Ko \
+         (MD5 a860e8c0b6d573d191e4ec7db1b1e4f6)",
+    );
+    cpu.bus_mut().load_bios(&bios);
+
+    let budget = max_steps().max(SONDE_DMA_BUDGET_MIN);
+    let mut used = 0_u64;
+
+    // Amorçage + veille : main() tourne, KEYINPUT sain (aucun lancement).
+    spin(&mut cpu, &mut used, budget, BOOT_MAX);
+    let boot = journal(cpu.bus_mut());
+    assert!(
+        boot.contains("Game Boy Advance Test Suite"),
+        "en-tête absent du journal SRAM après amorçage"
+    );
+    spin(&mut cpu, &mut used, budget, IDLE_STEPS);
+    assert_eq!(
+        read8(cpu.bus_mut(), ACTIVE_TEST_INFO),
+        b'I',
+        "magic activeTestInfo absent : le CRT0 n'a pas copié les données"
+    );
+
+    // Curseur : suite 0 → DOWN jusqu'à la suite 9 (DMA tests), chaque
+    // pulsation **vérifiée** par lecture du `textGrid` du menu — un
+    // décompte fixe de DOWN perd des arêtes `keysDown` tant que le menu
+    // n'a pas observé la relâche (mesuré : 3 avancements sur 9 en rafale).
+    let mut pulsations = 0_u32;
+    let mut nom_curseur = curseur_menu(&mut cpu);
+    while nom_curseur != "DMA tests" && pulsations < DOWN_PULSATIONS_MAX {
+        cpu.bus_mut().set_keys(KEY_DOWN);
+        spin(&mut cpu, &mut used, budget, DOWN_PULSE);
+        cpu.bus_mut().set_keys(0);
+        spin(&mut cpu, &mut used, budget, DOWN_RELAIS);
+        pulsations += 1;
+        nom_curseur = curseur_menu(&mut cpu);
+    }
+    assert_eq!(
+        nom_curseur, "DMA tests",
+        "curseur sur « {nom_curseur} » après {pulsations} pulsation(s) DOWN \
+         — le menu n'observe pas les relâches (arêtes keysDown) ou `textGrid` \
+         n'est plus à 0x{TEXT_GRID:08X}"
+    );
+
+    // A → runSuite(9) → B jusqu'au retour menu (mêmes phases que
+    // `walk_suites`, sans avancement de sélection au-delà de l'entrée).
+    let outcome = (|| -> Result<(), WaitErr> {
+        cpu.bus_mut().set_keys(KEY_A);
+        let entered = wait_for(
+            &mut cpu,
+            &mut used,
+            budget,
+            ENTER_MAX,
+            "KEY_A -> suite DMA",
+            |bus| {
+                let id = read8(bus, SUITE_ID);
+                (id != IDLE).then_some(id)
+            },
+        )?;
+        assert_eq!(
+            entered, DMA_SUITE_INDEX,
+            "la sélection doit viser la suite DMA ({DMA_SUITE_INDEX})"
+        );
+        cpu.bus_mut().set_keys(0);
+
+        wait_for(
+            &mut cpu,
+            &mut used,
+            budget,
+            RUN_START_MAX,
+            "run() -> testId actif",
+            |bus| {
+                let id = read8(bus, TEST_ID);
+                (id != IDLE).then_some(id)
+            },
+        )?;
+        trace(&mut cpu, &used, "run() DMA démarré", entered);
+
+        loop {
+            if used >= budget {
+                return Err(WaitErr::Budget);
+            }
+            spin(&mut cpu, &mut used, budget, SETTLE);
+            cpu.bus_mut().set_keys(KEY_B);
+            let outcome = wait_for(
+                &mut cpu,
+                &mut used,
+                budget,
+                SETTLE * 4,
+                "KEY_B -> retour menu",
+                |bus| {
+                    let id = read8(bus, SUITE_ID);
+                    (id == IDLE).then_some(id)
+                },
+            );
+            match outcome {
+                Ok(_) => break,
+                Err(WaitErr::Budget) => return Err(WaitErr::Budget),
+                Err(WaitErr::Timeout(_)) => {} // run() toujours en cours
+            }
+        }
+        cpu.bus_mut().set_keys(0);
+        Ok(())
+    })();
+
+    let stalled: Option<&'static str> = match &outcome {
+        Ok(()) => None,
+        Err(WaitErr::Budget) => {
+            eprintln!(
+                "budget épuisé ({budget} instructions) pendant le pilotage \
+                 de la suite DMA"
+            );
+            Some("budget")
+        }
+        Err(WaitErr::Timeout(phase)) => Some(phase),
+    };
+    assert!(
+        stalled.is_none(),
+        "phase « {} » jamais atteinte (used={used})",
+        stalled.unwrap_or("inconnue")
+    );
+
+    // ---- Compteurs de la suite (structure `TestSuite` à l'index 9).
+    let structure = read32_le(cpu.bus_mut(), SUITES_TABLE + u32::from(DMA_SUITE_INDEX) * 4);
+    assert_ne!(
+        structure, 0,
+        "structure de la suite 9 absente (table suites[] @ 0x{SUITES_TABLE:08X} ?)"
+    );
+    let nom = nom_de_suite(&mut cpu, structure);
+    assert!(
+        nom.contains("DMA"),
+        "la suite {DMA_SUITE_INDEX} s'appelle « {nom} » — la navigation \
+         DOWN×9 n'a pas atteint « DMA tests »"
+    );
+    let passes_ptr = read32_le(cpu.bus_mut(), structure.wrapping_add(20));
+    let total_ptr = read32_le(cpu.bus_mut(), structure.wrapping_add(24));
+    let passes = if passes_ptr != 0 {
+        read32_le(cpu.bus_mut(), passes_ptr)
+    } else {
+        0
+    };
+    let total = if total_ptr != 0 {
+        read32_le(cpu.bus_mut(), total_ptr)
+    } else {
+        0
+    };
+    assert_eq!(
+        total, DMA_TOTAL_ATTENDU,
+        "totalResults={total} ≠ {DMA_TOTAL_ATTENDU} : la suite DMA n'a pas \
+         tourné intégralement (ou suite.gba non épinglée par \
+         roms/checksums.txt ?)"
+    );
+
+    // ---- Journal frais : seule la suite DMA a tourné depuis le boot.
+    let journal_dma = journal(cpu.bus_mut());
+    assert!(
+        journal_dma.contains("DMA test:"),
+        "le journal ne contient aucune ligne `DMA test:` — la suite DMA \
+         n'a rien journalisé (ou journal saturé dès l'amorçage ?)\n\
+         {journal_dma}"
+    );
+    assert!(
+        !journal_dma.contains("Memory test:"),
+        "isolation violée : la suite Memory apparaît dans le journal frais \
+         (une autre suite aurait tourné avant DMA)"
+    );
+
+    // ---- Ventilation des échecs par famille.
+    let mut courant = "";
+    let mut familles = std::collections::BTreeMap::new();
+    let mut echecs_journal = 0_u32;
+    let mut r5_sample = Vec::new();
+    for ligne in journal_dma.lines() {
+        if let Some(nom_test) = ligne.strip_prefix("DMA test: ") {
+            courant = nom_test;
+            continue;
+        }
+        if !ligne.ends_with(": FAIL") {
+            continue;
+        }
+        let Some((preface, _)) = ligne.split_once(": Got ") else {
+            continue;
+        };
+        echecs_journal += 1;
+        let famille = famille_dma(courant, preface);
+        *familles.entry(famille).or_insert(0_u32) += 1;
+        if famille == "R5 — non ventilé" && r5_sample.len() < 12 {
+            r5_sample.push(courant.to_string());
+        }
+    }
+
+    let echecs_compteurs = total - passes;
+    assert_eq!(
+        echecs_journal, echecs_compteurs,
+        "cohérence des canaux : {echecs_journal} lignes `FAIL` dans le \
+         journal vs {echecs_compteurs} échecs (total − passes) — journal \
+         tronqué à 32 Ko ou ligne manquante"
+    );
+
+    eprintln!(
+        "=== sonde S2-19a — suite {DMA_SUITE_INDEX} « {nom} » : \
+         {passes}/{total} ==="
+    );
+    for (famille, compte) in &familles {
+        eprintln!("  {compte:>4}  {famille}");
+    }
+    eprintln!("  {echecs_journal:>4}  échecs total (journal = total − passes)");
+    if !r5_sample.is_empty() {
+        eprintln!("échantillon R5 (testName non ventilés) :");
+        for test in &r5_sample {
+            eprintln!("    - {test}");
+        }
+    }
+}
