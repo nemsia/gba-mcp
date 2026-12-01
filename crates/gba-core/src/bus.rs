@@ -95,6 +95,84 @@ pub trait Bus {
     /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
     fn reset_access_cycles(&mut self) {}
 
+    /// Ouvre une **fenêtre d'exécution imbriquée** (ticket *fenêtre
+    /// imbriquée*, ADR-004 §3) : sauvegarde l'état de la fenêtre d'exécution
+    /// courante, puis remet la fenêtre de travail dans l'état d'une
+    /// instruction fraîche, pour que l'appelant exécute une **boucle
+    /// d'instructions imbriquée** (entrée IRQ + stub BIOS + handler
+    /// utilisateur) **au sein** d'un SWI `Halt`/`IntrWait` sans détruire la
+    /// comptabilité de l'instruction externe. Restauration par la paire
+    /// [`Bus::exit_nested_execution`] — **toujours par paires** : invariant
+    /// d'appel documenté, non vérifié (même philosophie que
+    /// [`Bus::tick_during_instruction`] : ni `unsafe`, ni panique).
+    ///
+    /// # État sauvegardé (bus à fenêtre)
+    ///
+    /// - **fenêtre S2-16** : `in_instruction` et le pré-tick `pre_ticked` ;
+    /// - **compteur d'accès** : les waitstates déjà cumulés par l'instruction
+    ///   externe ne doivent pas être perdus par les `reset_access_cycles` /
+    ///   `take_access_cycles` des instructions imbriquées — ni le drapeau
+    ///   spéculatif (`set_speculative`) ;
+    /// - **contexte d'exécution S2-15** (`set_exec_context` : fetch, mode,
+    ///   fil d'eau `last_prefetched_pc`) ;
+    /// - **état BIOS** (`set_bios_exec` : `bios_exec` / `bios_prefetch`) —
+    ///   sans quoi les fetch du stub de dispatch imbriqué écraseraient la
+    ///   valeur posée par [`Bus::note_swi`] (suite Memory, 1552 tests).
+    ///
+    /// # Comptabilité des cycles
+    ///
+    /// Ni l'entrée ni la sortie n'avancent le temps matériel (aucun appel au
+    /// `Scheduler`) : pendant la fenêtre, le temps n'avance que par les
+    /// [`Bus::tick`] — et [`Bus::tick_during_instruction`] éventuels — des
+    /// instructions **imbriquées** elles-mêmes. Les cycles imbriqués sont
+    /// donc avancés et comptés **une seule fois**.
+    ///
+    /// **Responsabilité de l'appelant (`gba-cpu`)** : `Cpu::cycles`, le
+    /// pré-fetch assemblé (`Cpu::prefetch`) et les registres vivent sur le
+    /// CPU, hors du ressort de ce trait. En particulier, `exec_swi` ne doit
+    /// **pas** inclure les cycles de la boucle imbriquée dans le total qu'il
+    /// rend — ils ont déjà été avancés et comptés par la boucle ; seul le
+    /// reliquat propre à l'instruction externe (dont l'attente S2-07
+    /// restaurée dans `pre_ticked`) passe par son `tick` de fin, qui ne
+    /// recompte que `total − pre_ticked` (invariant `t1 − t0 == cycles`
+    /// préservé).
+    ///
+    /// # Imbriquement et déséquilibre (zéro panique)
+    ///
+    /// Réentrable en **LIFO** : [`Bus::exit_nested_execution`] restaure la
+    /// fenêtre la plus récemment ouverte (un handler utilisateur peut
+    /// lui-même déclencher un SWI). Si l'appelant déséquilibre les paires :
+    /// `exit` **sans** fenêtre ouverte est un no-op ; un `enter` non
+    /// refermé laisse l'instantané en place, remplacé au prochain `enter`.
+    /// Aucune de ces situations ne panique — l'alternance `enter`/`exit` est
+    /// de la responsabilité de l'appelant.
+    ///
+    /// Implémentation par défaut : **no-op** — les bus sans fenêtre
+    /// d'exécution (`StubBus`, `TestBus`, `BusReveil`) sont inchangés et
+    /// aucun test existant n'a à écrire de code ; `MemoryMap` ne surcharge
+    /// qu'en `feat/*` (tant que rien n'appelle ces méthodes, aucun
+    /// comportement ne bouge).
+    fn enter_nested_execution(&mut self) {}
+
+    /// Ferme la fenêtre d'exécution imbriquée ouverte par
+    /// [`Bus::enter_nested_execution`] : restaure l'instantané à
+    /// l'identique (fenêtre S2-16, compteur d'accès, contexte S2-15, état
+    /// BIOS) et **re-rend la fenêtre à l'état où `enter` l'a trouvée** —
+    /// l'instruction externe étant toujours en cours, elle redevient active
+    /// et son `tick` de fin la clôturera normalement.
+    ///
+    /// Aucune instruction imbriquée ne laisse donc de trace dans la fenêtre
+    /// : les waitstates de l'externe sont intacts, `pre_ticked` est restauré
+    /// (le `tick` de fin décompte `total − pre_ticked` comme si la boucle
+    /// n'avait pas eu lieu) et l'état BIOS protégé (Protection BIOS,
+    /// ADR-004 §2 — interaction avec `note_swi` tranchée en ADR-004 §3)
+    /// tient jusqu'au retour à l'application.
+    ///
+    /// Implémentation par défaut : no-op — aucun instantané à restaurer.
+    /// Un appel **sans** fenêtre ouverte est également un no-op (zéro
+    /// panique ; voir [`Bus::enter_nested_execution`]).
+    fn exit_nested_execution(&mut self) {}
+
     /// **Waitstates du pré-fetch** à `addr` (ADR-004 §3) : coût « S » de la
     /// région pour le mode `thumb` (S16) ou ARM (S32) — la formule
     /// `1 + S` (mGBA `ARM/THUMB_PREFETCH_CYCLES`) est appliquée par le CPU

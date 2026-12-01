@@ -199,6 +199,45 @@ pub trait Bus {
   bus sans fenêtre. Prédicat de réveil associé `Bus::wake_pending`
   (défaut `true`, GBATEK « IE AND IF ≠ 0, IME don't care » — distinct de
   `irq_pending`, qui exige `IME`) : voir la doc du trait.
+- **fenêtre d'exécution imbriquée (contrat livré — `arch/nested-exec-window`)** :
+  `Bus::enter_nested_execution()` / `Bus::exit_nested_execution()` (défauts
+  **no-op**, ajout pur) sauvegardent et restaurent la fenêtre d'exécution
+  S2-16 au profit d'une **boucle d'instructions imbriquée** exécutée au sein
+  d'un SWI `Halt`/`IntrWait` (entrée IRQ + stub BIOS + handler utilisateur) —
+  prérequis qui débloque les suites Timer *count-up* (673 échecs) et *misc*
+  (11), restées bloquées après S2-07 (PR #40) :
+  - **état couvert (bus)** : `in_instruction`/`pre_ticked`, compteur d'accès
+    (`reset_access_cycles`/`take_access_cycles`) + fenêtre spéculative,
+    contexte S2-15 (`set_exec_context`), état BIOS
+    (`set_bios_exec`/`bios_prefetch`) ;
+  - **responsabilité de l'appelant (`gba-cpu`)** : `Cpu::cycles` (les cycles
+    imbriqués sont avancés et comptés **une seule fois** par leurs propres
+    `step_instruction` — `exec_swi` ne doit pas les ajouter à son total),
+    `Cpu::prefetch`, registres/mode/LR/SPSR ;
+  - **forme : paires `enter`/`exit`, pas de closure `FnOnce`** — l'appelant
+    (`Cpu::exec_swi`) doit piloter le CPU **pendant** la fenêtre, or le bus
+    est un champ de `Cpu` : une closure `FnOnce(&mut Self)` emprunterait
+    `self.bus` pour toute la durée de la boucle imbriquée, en conflit avec le
+    `&mut self` exigé par `step_instruction` (emprunts exclusifs) — seule une
+    réécriture de l'exécuteur en fonctions de champs disjoints (périmètre
+    `@dev-core`, invasive) l'aurait rendue possible. Invariant d'appel
+    **documenté, non vérifié**, comme `tick_during_instruction` : `exit` sans
+    fenêtre ouverte = no-op, réentrance LIFO, zéro panique ; le contrat est
+    **sans état** côté trait (défauts no-op), l'instantané éventuel de
+    `MemoryMap` restant transitoire — toujours vide à toute frontière de
+    sérialisation, la fenêtre étant restaurée avant tout retour au
+    scheduler ;
+  - **V4a (`note_swi` en fin d'`exec_swi`, prérequis périmètre `@dev-core`,
+    fait en `feat/*`)** : le contrat **ne l'exige pas et ne l'empêche pas** —
+    il sauvegarde `bios_exec`/`bios_prefetch`, donc la position actuelle
+    (1ʳᵉ ligne, instantané déjà posé à l'entrée de la fenêtre) comme la
+    position matérielle exacte (fin d'`exec_swi`, après restauration)
+    restent vertes sur la suite Memory ; V4a demeure recommandée comme
+    position matérielle exacte (audit PR #40 §3).
+  - **défauts sur les 4 impls existantes** : `MemoryMap`, `StubBus`,
+    `TestBus`, `BusReveil` → aucun comportement ne bouge tant que `feat/*`
+    n'appelle pas la paire ; `cargo test --workspace` 273/273, `gate.sh`
+    code 0.
 
 ### 4. Cible de trame
 
