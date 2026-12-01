@@ -63,7 +63,6 @@ fn machine(code: &[u32]) -> Cpu<FlatBus> {
 /// le **dernier temps** de l'instruction ; les cycles de cette `STRH` ne
 /// doivent pas être comptés dans le compteur rechargé.
 #[test]
-#[ignore = "WIP"]
 fn l_activation_par_strh_ne_pre_compte_pas_le_cout_de_l_instruction() {
     let mut cpu = machine(&[
         0xE3A0_0301, // mov r0, #0x04000000
@@ -101,7 +100,6 @@ fn l_activation_par_strh_ne_pre_compte_pas_le_cout_de_l_instruction() {
 /// démarre ses Timers par un **MOT 32 bits** (`str rX, [r4]` : recharge +
 /// contrôle d'un seul coup) — le contrat est identique.
 #[test]
-#[ignore = "WIP"]
 fn l_activation_par_ecriture_32_bits_ne_pre_compte_pas_le_cout() {
     let mut cpu = machine(&[
         0xE3A0_0301, // mov r0, #0x04000000
@@ -138,7 +136,6 @@ fn l_activation_par_ecriture_32_bits_ne_pre_compte_pas_le_cout() {
 /// cycles déjà écoulés de cette instruction (aujourd'hui : 0 → compteur en
 /// retard d'une instruction entière), sans dépasser la frontière suivante.
 #[test]
-#[ignore = "WIP"]
 fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
     let mut cpu = machine(&[
         0xE1D0_40B0, // ldrh r4, [r0]  -> TM0CNT_L (0x04000100)
@@ -187,7 +184,6 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
 ///   vrai et l'entrée en IRQ consomme **exactement l'instruction suivante**
 ///   (ni avalée plus tôt, ni décalée d'une instruction).
 #[test]
-#[ignore = "WIP"]
 fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
     let mut cpu = machine(&[
         0xE3A0_0301, // mov r0, #0x04000000
