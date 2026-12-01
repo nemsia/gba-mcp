@@ -184,6 +184,21 @@ pub trait Bus {
     (mesuré : 952 → 937 au parcours complet, mais **941 → 941** quand la
     suite tourne seule avec une SRAM vierge). C'est un artefact du harnais
     de `suite.gba`, pas une régression d'émulation.
+- **fast-forward d'attente Halt/IntrWait (S2-07, contrat livré —
+  `arch/tick-during-instruction`)** : `Bus::tick_during_instruction(cycles)`
+  (défaut `tick`, ajout pur) fait avancer le temps **au milieu** d'une
+  instruction sans clore la fenêtre S2-16 (ouverte par `set_exec_context`,
+  fermée par le `tick` de fin) : les cycles d'attente s'accumulent avec ceux
+  des lectures de compteur (`pre_ticked`), le tick de fin décompte
+  `total − pre_ticked` et la frontière `départ + total` reste exacte — le
+  total renvoyé par `step_instruction` inclut l'attente (jusqu'à ~280 896
+  cycles pour `VBlankIntrWait` en une seule instruction), `run_frame` et la
+  CLI ne sous-comptent rien. `MemoryMap` surcharge (livrée avec
+  l'implémentation `feat/*` — tant que rien n'appelle la méthode, le défaut
+  est inerte et aucun comportement ne bouge) ; le défaut `tick` couvre les
+  bus sans fenêtre. Prédicat de réveil associé `Bus::wake_pending`
+  (défaut `true`, GBATEK « IE AND IF ≠ 0, IME don't care » — distinct de
+  `irq_pending`, qui exige `IME`) : voir la doc du trait.
 
 ### 4. Cible de trame
 
