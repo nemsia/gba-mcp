@@ -114,7 +114,6 @@ fn carte_pret_pour_vblank() -> MemoryMap {
 /// RED actuel (décision (i)) : `record()` ne connaît que la fin du chunk et
 /// arme `197 150 + 7 = 197 157` → `irq_dispatchable()` faux.
 #[test]
-#[ignore = "WIP"]
 fn un_vblank_depasse_par_le_chunk_est_du() {
     let mut map = carte_pret_pour_vblank();
     let vblank = cycle_vblank();
@@ -151,7 +150,6 @@ fn un_vblank_depasse_par_le_chunk_est_du() {
 /// RED actuel : le débordement n'est constaté qu'en fin de chunk et arme
 /// `400 + 7 = 407` → `irq_dispatchable()` faux.
 #[test]
-#[ignore = "WIP"]
 fn un_overflow_timer_depasse_par_le_chunk_est_du() {
     let mut map = MemoryMap::new();
     map.write16(T0_L, 0xFF00); // recharge : premier débordement à 256 cycles
@@ -197,7 +195,6 @@ fn un_overflow_timer_depasse_par_le_chunk_est_du() {
 /// `59 / 64 = 0`) donne **0**, c'est le RED. À now = 128, spec **2** vs
 /// relatif **1**.
 #[test]
-#[ignore = "WIP"]
 fn prescaler_64_est_aligne_sur_les_frontieres_absolues() {
     let mut map = MemoryMap::new();
     map.write16(T0_L, 0x0000);
@@ -247,7 +244,6 @@ fn prescaler_64_est_aligne_sur_les_frontieres_absolues() {
 /// 1ʳᵉ arme `3000 + 7 = 3007`, la 2ᵉ ne ré-arme pas (`mTimingIsScheduled`)
 /// → `irq_dispatchable()` faux.
 #[test]
-#[ignore = "WIP"]
 fn deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee() {
     let mut map = MemoryMap::new();
     map.write16(DISPSTAT, ENABLE_HBLANK);
@@ -298,7 +294,6 @@ fn deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee() {
 /// stable — le compteur de TM1 ne dépend que de `overflows[0]`, et la
 /// recharge 0xFF80 garantit un unique débordement dans le chunk.)
 #[test]
-#[ignore = "WIP"]
 fn cascade_timer_irq_depassee_par_le_chunk_est_due() {
     let mut map = MemoryMap::new();
     map.write16(T0_L, 0xFFFE); // déborde à 2, 4, 6, ... 400
