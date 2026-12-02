@@ -62,6 +62,15 @@ pub struct Cpu<B: Bus> {
     /// Restitué par les lectures de données vers les mémoires
     /// inutilisées (GBATEK « Unpredictable Things »).
     pub(crate) prefetch: u32,
+    /// **Profondeur d'imbrication des fenêtres d'exécution** (garde anti
+    /// débordement de pile native — audit PR #44) : nombre de fenêtres
+    /// `enter_nested_execution` actuellement ouvertes par
+    /// [`crate::exec::PROFONDEUR_MAX_IMBRIQUEE`]. Compteur **transitoire**
+    /// : incrémenté à l'ouverture et décrémenté à la fermeture (paire
+    /// stricte dans `execution_imbriquee`), il vaut donc toujours `0`
+    /// hors fenêtre — sérialisé à `0` aux bornes de snapshot Time-Travel,
+    /// aucun état persistant.
+    pub(crate) profondeur_imbriquee: u32,
 }
 
 impl<B: Bus> Cpu<B> {
@@ -73,6 +82,7 @@ impl<B: Bus> Cpu<B> {
             registers: Registers::new(),
             cycles: 0,
             prefetch: 0,
+            profondeur_imbriquee: 0,
         }
     }
 
@@ -107,6 +117,8 @@ impl<B: Bus> Cpu<B> {
     pub fn reset(&mut self) {
         self.registers = Registers::new();
         self.cycles = 0;
+        // État transitoire : aucune fenêtre ne survit à un repli électrique.
+        self.profondeur_imbriquee = 0;
     }
 
     /// Lit et **décode** l'instruction à l'adresse de fetch courante (`PC`),

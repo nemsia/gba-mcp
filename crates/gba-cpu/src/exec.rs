@@ -58,6 +58,28 @@ const IF_IO: u32 = 0x0400_0202;
 /// Hypothèse ouverte à ratifier (`@architect`/Chef de Projet), cf. ticket.
 const BORNE_ATTENTE_SWI: u64 = crate::CYCLES_PER_FRAME * 4 - 1024;
 
+/// **Plafond de profondeur d'imbrication** des fenêtres d'exécution
+/// (correctif de l'audit PR #44 — risque n°1) : au-delà,
+/// [`Cpu::execution_imbriquee`] bascule en **repli `simule`** (réplication
+/// du dispatch : `flag |= IE&IF` + acquittement `IF`, **pas** d'exécution
+/// du handler — la sémantique antérieure à la fenêtre imbriquée) au lieu
+/// d'ouvrir une fenêtre. La pile native (cadres d'exécution + `Vec` de
+/// fenêtres) est ainsi bornée à 8 niveaux ≈ quelques Ko, là où un ROM
+/// adversarial (handler qui efface `CPSR.I` puis boucle sur `swi IntrWait`
+/// sans acquitter `IF`) ferait croître la pile jusqu'au débordement
+/// (SIGSEGV ⇒ crash process — contre-esprit du « zéro panic »).
+///
+/// **Choix de la valeur (8)** : sur matériel réel, l'imbrication IRQ est
+/// typiquement ≤ 2-3 (le BIOS et les handlers courants gardent `CPSR.I`
+/// posé ; seul un handler qui l'efface explicitement — `msr`, licite en
+/// mode IRQ privilégié — peut être ré-entrée à son tour). 8 laisse donc
+/// une marge légitime > 2× au-delà du pire cas réellement observé, tout en
+/// bornant la pile native très largement sous les 8 Mo du thread principal
+/// (le scénario adversarial non borné atteint des milliers de niveaux,
+/// `BORNE_ATTENTE_SWI / ~200` cycles par niveau). Hypothèse documentée
+/// (audit PR #44), dormante sur les suites existantes.
+pub const PROFONDEUR_MAX_IMBRIQUEE: u32 = 8;
+
 /// Attente interne d'une multiplication — GBATEK « Execution Time: 1S+mI »
 /// (§ Multiply) : `m` dépend des bits de poids fort de **Rs** — 1 si les
 /// bits 31:8 sont tous à 0 (ou tous à 1 pour une opération **signée**),
@@ -1678,6 +1700,10 @@ impl<B: Bus> Cpu<B> {
                 // + handler utilisateur réels (ticket count-up). Les cycles
                 // de la fenêtre sont facturés une seule fois (voir
                 // `execution_imbriquee`) et viennent grossir `attente`.
+                // **Garde de profondeur** (audit PR #44) : au plafond
+                // `PROFONDEUR_MAX_IMBRIQUEE`, `execution_imbriquee` ne
+                // rouvre pas de fenêtre et réplique le dispatch à la place
+                // (repli `simule` — voir la tête de la fonction).
                 let fenetre = self.execution_imbriquee(BORNE_ATTENTE_SWI.saturating_sub(attente));
                 attente = attente.saturating_add(fenetre);
                 continue;
@@ -1740,7 +1766,29 @@ impl<B: Bus> Cpu<B> {
     /// installé — sur du matériel, un lock-up) : le repli restaure alors le
     /// CPSR et le PC d'origine. Un pas rendant `0` (stub) rompt aussi la
     /// boucle. La boucle ne peut jamais tourner indéfiniment.
+    ///
+    /// **Profondeur bornée (audit PR #44)** : la *profondeur* d'imbriquement
+    /// est plafonnée par [`PROFONDEUR_MAX_IMBRIQUEE`] — au plafond, la
+    /// fenêtre n'est **pas** ouverte et le dispatch est répliqué (repli
+    /// `simule`, voir la garde en tête de fonction) : la pile native reste
+    /// bornée quoi que fasse le ROM.
     fn execution_imbriquee(&mut self, budget: u64) -> u64 {
+        // Garde de profondeur (audit PR #44, risque n°1) : au-delà du
+        // plafond, on **n'ouvre pas** de nouvelle fenêtre — chaque niveau
+        // recevant un budget quasi neuf, la pile native (cadres d'exécution
+        // + `Vec<FenetreImbree>`) croîtrait jusqu'au débordement (SIGSEGV)
+        // sur un ROM adversarial. Repli sur la réplication du dispatch
+        // (`simule = true` — la sémantique de `attente_reveil` **sans**
+        // exécution du handler, comportement antérieur à la fenêtre
+        // imbriquée) : zéro panique, déterministe, borné par `budget` —
+        // la boucle de l'appelant (`hle_intr_wait`) sort au drapeau ou sur
+        // sa propre borne `BORNE_ATTENTE_SWI`.
+        if self.profondeur_imbriquee >= PROFONDEUR_MAX_IMBRIQUEE {
+            return self.attente_reveil(budget, true);
+        }
+        // Paire stricte ouverture/fermeture : le compteur transitoire
+        // retombe à zéro dès la sortie (aucun retour anticipé ci-dessous).
+        self.profondeur_imbriquee = self.profondeur_imbriquee.saturating_add(1);
         // Contexte CPU à préserver (ADR-004 §3, « responsabilité de
         // l'appelant ») : pré-fetch assemblé, compteur de cycles et
         // contexte d'origine (repli si le handler ne revient pas).
@@ -1775,6 +1823,10 @@ impl<B: Bus> Cpu<B> {
 
         // 3. Fermeture de la fenêtre (restauration bus, temps pré-billé).
         self.bus.exit_nested_execution();
+        // Décrément **immédiatement apparié** à l'incrément ci-dessus :
+        // le compteur de profondeur ne doit survivre à aucune fermeture
+        // (état transitoire, cf. `Cpu::profondeur_imbriquee`).
+        self.profondeur_imbriquee = self.profondeur_imbriquee.saturating_sub(1);
 
         // Repli déterministe (zéro panique) : le handler n'est jamais
         // revenu (vecteur invalide, budget atteint) — contexte d'origine
@@ -2320,6 +2372,9 @@ mod tests {
         mem: Vec<u8>,
         reveil: bool,
         avance: u64,
+        /// Fenêtres **ouvertes** (compteur d'ouvertures) — permet
+        /// d'éprouver la garde de profondeur sans bus à fenêtre réel.
+        fenetres: u32,
     }
 
     impl BusReveil {
@@ -2328,6 +2383,7 @@ mod tests {
                 mem: vec![0; 0x1_0000],
                 reveil,
                 avance: 0,
+                fenetres: 0,
             }
         }
 
@@ -2387,6 +2443,13 @@ mod tests {
         // permet d'éprouver le drapeau `simule` de `attente_reveil`.
         fn irq_pending(&self) -> bool {
             self.reveil
+        }
+
+        // Compteur d'ouvertures : la garde de profondeur doit empêcher
+        // l'ouverture au-delà du plafond (et la paire enter/exit doit
+        // rester stricte en deçà).
+        fn enter_nested_execution(&mut self) {
+            self.fenetres = self.fenetres.saturating_add(1);
         }
     }
 
@@ -2492,6 +2555,73 @@ mod tests {
             cpu.bus.read32(IME_IO) & 1,
             1,
             "GBATEK : IntrWait force IME = 1 au retour"
+        );
+    }
+
+    /// **Garde de profondeur (audit PR #44)** : repli direct sur la
+    /// mécanique. Au plafond [`PROFONDEUR_MAX_IMBRIQUEE`],
+    /// `execution_imbriquee` ne doit **pas** ouvrir de fenêtre (pile
+    /// native bornée) et réplique le dispatch à la place (`simule` :
+    /// `flag |= IE&IF`) ; sous le plafond, la fenêtre s'ouvre puis se
+    /// referme en laissant le compteur transitoire à zéro.
+    #[test]
+    fn execution_imbriquee_replie_sur_simule_au_dela_du_plafond() {
+        // État commun : réveil/IRQ dispatchables, `CPSR.I` libre,
+        // `IE = IF = 1`, drapeau vierge.
+        let preparer = |profondeur: u32| {
+            let mut cpu = Cpu::new(BusReveil::new(true));
+            cpu.bus.write16(IE_IO, 0x0001);
+            cpu.bus.write16(IF_IO, 0x0001);
+            cpu.registers_mut().set_flag(FLAG_I, false);
+            cpu.profondeur_imbriquee = profondeur;
+            cpu
+        };
+
+        // 1. Plafond atteint : repli `simule`, AUCUNE fenêtre ouverte.
+        let mut bloque = preparer(PROFONDEUR_MAX_IMBRIQUEE);
+        let cycles = bloque.execution_imbriquee(BORNE_ATTENTE_SWI);
+        assert_eq!(
+            cycles, 0,
+            "repli : réveil déjà présent, aucun cycle de fenêtre facturé"
+        );
+        assert_eq!(
+            bloque.bus.fenetres, 0,
+            "aucune fenêtre ouverte au-delà du plafond (pile native bornée)"
+        );
+        assert_eq!(
+            bloque.bus.read32(DRAPEAU_INTERRUPTION),
+            0x0001,
+            "repli `simule` : flag |= IE&IF (réplication du dispatch, \
+             handler non exécuté)"
+        );
+        assert_eq!(
+            bloque.profondeur_imbriquee, PROFONDEUR_MAX_IMBRIQUEE,
+            "profondeur inchangée : la garde est testée AVANT l'ouverture"
+        );
+
+        // 2. Sous le plafond : la fenêtre s'ouvre (paire enter/exit
+        //    stricte) et le compteur transitoire revient exactement à la
+        //    profondeur d'entrée — aucun créneau entre les deux.
+        let mut libre = preparer(PROFONDEUR_MAX_IMBRIQUEE - 1);
+        let _ = libre.execution_imbriquee(64);
+        assert_eq!(
+            libre.bus.fenetres, 1,
+            "fenêtre ouverte sous le plafond (une seule ouverture)"
+        );
+        assert_eq!(
+            libre.profondeur_imbriquee,
+            PROFONDEUR_MAX_IMBRIQUEE - 1,
+            "compteur transitoire strictement apparié : retour à la \
+             profondeur d'entrée (aucun reliquat après fermeture)"
+        );
+
+        // 3. Depuis zéro (le cas réel : aucune fenêtre ouverte au repos),
+        //    la paire ouverture/fermeture retombe bien à zéro.
+        let mut frais = preparer(0);
+        let _ = frais.execution_imbriquee(64);
+        assert_eq!(
+            frais.profondeur_imbriquee, 0,
+            "compteur transitoire retombé à zéro à la fermeture"
         );
     }
 }
