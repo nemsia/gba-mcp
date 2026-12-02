@@ -18,11 +18,14 @@
 //!   `TMxCNT_L` lu pendant une instruction inclut les cycles déjà écoulés de
 //!   CETTE instruction (RED : 0 cycle → compteur en retard), sans jamais
 //!   dépasser la frontière suivante (cumul exact, aucun cycle perdu).
-//! - **C3 — aucun décalage de latence d'IRQ** : aucun débordement avant que
-//!   les cycles ne soient écoulés (IF encore vide juste après l'activation),
-//!   et un débordement pendant une instruction pose IF bit 3 dès la fin de
-//!   CETTE instruction — l'entrée en IRQ consomme exactement l'instruction
-//!   suivante.
+//! - **C3 — latence de dispatch de 7 cycles** (S2-18 lot A, ADR-004 §3) :
+//!   aucun débordement avant que les cycles ne soient écoulés (IF encore
+//!   vide juste après l'activation), et un débordement pendant une
+//!   instruction pose IF bit 3 dès la fin de CETTE instruction (latch
+//!   immédiat) — mais l'entrée en IRQ attend l'échéance de dispatch
+//!   (`fin de chunk + 7`) et survient à la **première frontière
+//!   d'instruction dispatchable**, pas « l'instruction suivante » à l'octet
+//!   près.
 //!
 //! Preuves sur `main` (total 5166/7002, 786 échecs) : suite `Calibration`
 //! toutes les colonnes à **+2**, `Timer count-up` **676** échecs,
@@ -174,7 +177,8 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
     );
 }
 
-/// **C3** — Latence d'IRQ : aucun décalage dans les deux sens.
+/// **C3** — Latence de dispatch d'IRQ (S2-18 lot A, ADR-004 §3) : latch
+/// immédiat, dispatch différé de 7 cycles.
 ///
 /// - Avant : le débordement ne peut **pas** être levé pendant l'instruction
 ///   d'activation (sa propre écriture recharge en dernier temps : compteur
@@ -182,8 +186,11 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
 ///   encore être vides juste après elle.
 /// - Après : un débordement qui survient pendant une instruction pose IF bit
 ///   3 **dès la fin de cette instruction** — `irq_pending()` est immédiatement
-///   vrai et l'entrée en IRQ consomme **exactement l'instruction suivante**
-///   (ni avalée plus tôt, ni décalée d'une instruction).
+///   vrai — mais `irq_dispatchable()` reste faux jusqu'à l'échéance de
+///   dispatch (`fin de chunk + 7`). L'entrée en IRQ consomme la **première
+///   frontière d'instruction où le prédicat est vrai**, jamais une frontière
+///   antérieure (ni « l'instruction suivante » à l'octet près : la latence
+///   exacte dépend du coût des instructions, S2-16).
 #[test]
 fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
     let mut cpu = machine(&[
@@ -228,7 +235,7 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
         cpu.bus_mut().read16(IF) & IF_TIMER0,
         IF_TIMER0,
         "C3 : IF bit 3 posé dès la fin de l'instruction contenant le \
-         débordement — sans attendre l'instruction suivante"
+         débordement — latch immédiat, sans attendre l'instruction suivante"
     );
     assert!(
         cpu.bus_mut().irq_pending(),
@@ -236,11 +243,75 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
          débordement (IF + IE3 + IME)"
     );
 
-    cpu.step_instruction(); // l'entrée IRQ consomme cette instruction
-    assert_eq!(
-        cpu.registers().mode(),
-        CpuMode::Irq,
-        "C3 : entrée en IRQ à l'instruction SUIVANT le débordement — \
-         latence exacte, ni avancée ni décalée"
+    // **Dispatch différé de 7 cycles** (ADR-004 §3 lot A, décision (i)) :
+    // la levée a armé l'échéance à `fin de chunk + 7`, donc le prédicat de
+    // dispatch est faux juste après l'instruction du débordement.
+    let t_overflow = cpu.bus().scheduler().now();
+    assert!(
+        !cpu.bus().irq_dispatchable(),
+        "C3 : irq_dispatchable() faux immédiatement après le débordement — \
+         l'échéance de dispatch ({t_overflow} + 7) n'est pas encore due"
+    );
+
+    // L'entrée n'a lieu qu'à la **première frontière d'instruction** où le
+    // prédicat devient vrai : jamais avant l'échéance, jamais sans prédicat.
+    let mut entre = false;
+    for _ in 0..16 {
+        let avant = cpu.bus().scheduler().now();
+        assert!(
+            avant >= t_overflow,
+            "C3 : le scheduler ne recule pas (avant = {avant}, \
+             t_overflow = {t_overflow})"
+        );
+        let dispatchable = cpu.bus().irq_dispatchable();
+        if dispatchable {
+            // État de ligne **avant** l'entrée : le latch est toujours posé.
+            assert_eq!(
+                cpu.bus_mut().read16(IF) & IF_TIMER0,
+                IF_TIMER0,
+                "C3 : IF bit 3 toujours posé avant l'entrée en IRQ"
+            );
+            assert!(
+                cpu.bus().irq_pending(),
+                "C3 : irq_pending() vrai avant l'entrée en IRQ"
+            );
+            assert!(
+                avant >= t_overflow + 7,
+                "C3 : prédicat vrai avant l'échéance (avant = {avant}, \
+                 échéance = {})",
+                t_overflow + 7
+            );
+        }
+
+        cpu.step_instruction();
+
+        if cpu.registers().mode() == CpuMode::Irq {
+            assert!(
+                dispatchable,
+                "C3 : entrée en IRQ à une frontière où irq_dispatchable() \
+                 était faux — entrée sans prédicat"
+            );
+            assert!(
+                avant >= t_overflow + 7,
+                "C3 : entrée en IRQ avant l'échéance de dispatch \
+                 (avant = {avant}, échéance = {})",
+                t_overflow + 7
+            );
+            entre = true;
+            break;
+        }
+
+        // Pas encore d'entrée : le prédicat n'était pas vrai à cette
+        // frontière (pas d'entrée sans prédicat).
+        assert!(
+            !dispatchable,
+            "C3 : irq_dispatchable() vrai mais aucune entrée en IRQ à la \
+             frontière (instruction consommée à tort)"
+        );
+    }
+    assert!(
+        entre,
+        "C3 : aucune entrée en IRQ dans la borne de 16 instructions \
+         (échéance non atteinte ou dispatch bloqué)"
     );
 }

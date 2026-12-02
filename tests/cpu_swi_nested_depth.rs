@@ -38,26 +38,33 @@
 //! Exécution : `cargo test --test cpu_swi_nested_depth` — **GREEN** dès
 //! la livraison du correctif (aucun retrait de `#[ignore]`).
 //!
-//! # Sensibilité au chronométrage (revue `@qa-reviewer`, audit PR #47)
+//! # Observable du repli `simule` — trace, pas chronométrage
+//! (révision post-mesure du lot A, ADR-004 §3)
 //!
-//! Ce scénario est **sensible au comptage exact des cycles** : la cascade
-//! de fenêtres n'atteint le plafond `PROFONDEUR_MAX_IMBRIQUEE` que si le
-//! **dernier événement avant la coupure de budget** (`BORNE_ATTENTE_SWI`)
-//! est le repli `simule` et non l'**overflow TM0** (réveil global à
-//! +2048 : recharge `0xFFFE`, préscaleur 1024 — le réveil referme toutes
-//! les fenêtres ouvertes sans en ouvrir de nouvelle). Si un décalage du
-//! chronométrage faisait arriver le réveil avant le plafond,
-//! `compteur >= 8` et la preuve `IF3` échoueraient **sans** que la garde
-//! soit en cause.
+//! L'assertion de fin historique `IF3 == 0` n'est **pas** un invariant
+//! d'émulation sous latence : le Timer relève `IF3` à la borne anti-hang
+//! (le dernier retour de `hle_intr_wait` a `IME = 0`, le handler
+//! n'acquitte jamais `IF`) et l'échéance de dispatch est consommée sans
+//! qu'aucune nouvelle fenêtre ne s'ouvre. Cette assertion testait donc la
+//! **borne**, pas la **garde de profondeur** — elle est retirée (ADR-004
+//! §3, « Observable du repli `simule` », tranche (b)).
 //!
-//! Invariants **contractuels** (à préserver quelle que soit la
-//! chronologie) : plafond atteint, `IF3` acquitté par la seule
-//! réplication `simule`, retour sain (`PC`/mode/drapeau) et
-//! `t1 − t0 == cycles`. Les bornes de cycles (4 à 5 trames) sont
+//! L'observable est désormais la **trace** des écritures sur `IF`
+//! ([`common::TraceBus<MemoryMap>`], qui délègue l'intégralité du trait
+//! [`Bus`]) : le handler du scénario n'écrit **jamais** `IF`, donc **tout
+//! effacement d'`IF3` prouve `simule_dispatch_irq`**, quel que soit le
+//! moment de la relecture. Invariants **contractuels** conservés : plafond
+//! `compteur >= PROFONDEUR_MAX_IMBRIQUEE`, effacement d'`IF3` au moins une
+//! fois, retour sain (`PC`/mode/drapeau), bornage `< 5 trames`, comptabilité
+//! `t1 − t0 == cycles`.
+//!
+//! Les bornes de cycles (plancher 4 trames − 1024, plafond 5 trames) sont
 //! **dérivées** du chronométrage : à re-vérifier à chaque évolution du
-//! coût des entrées (prochain chantier : lot A « latence IRQ »,
-//! +365-520 cycles).
+//! coût des entrées (lot A « latence IRQ » : +7 cycles de dispatch).
 
+mod common;
+
+use common::TraceBus;
 use gba_core::{Bus, Machine};
 use gba_cpu::exec::PROFONDEUR_MAX_IMBRIQUEE;
 use gba_cpu::{CYCLES_PER_FRAME, Cpu, CpuMode, FLAG_I, ROM_BASE};
@@ -154,11 +161,14 @@ fn handler_adversarial() -> Vec<u32> {
 /// Machine ARM adversariale : `swi IntrWait` en tête de ROM, `mov r5, r5`
 /// à l'offset +4 (jamais exécutée dans un scénario correct), BIOS factice
 /// et handler adversarial installé au vecteur `[03007FFCh]`.
-fn machine_adversariale() -> Cpu<MemoryMap> {
+///
+/// Le bus est un [`TraceBus<MemoryMap>`](TraceBus) : il enregistre les
+/// écritures sur `IF` **sans modifier** le comportement de la carte.
+fn machine_adversariale() -> Cpu<TraceBus<MemoryMap>> {
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + 8];
     rom[0..4].copy_from_slice(&SWI_INTR_WAIT.to_le_bytes());
     rom[4..8].copy_from_slice(&APRES_SWI.to_le_bytes());
-    let mut cpu = Cpu::new(MemoryMap::new());
+    let mut cpu = Cpu::new(TraceBus::new(MemoryMap::new()));
     assert_eq!(cpu.load_rom(&rom), Ok(()));
     cpu.bus_mut().load_bios(&bios_synthe());
     for (index, mot) in handler_adversarial().iter().enumerate() {
@@ -172,7 +182,7 @@ fn machine_adversariale() -> Cpu<MemoryMap> {
 
 /// Scénario de réveil : `IntrWait(1, 8)` en attente du débordement de
 /// TM0, IRQ dispatchable (`IME = 1`, `CPSR.I` libre).
-fn configure_reveil_timer0(cpu: &mut Cpu<MemoryMap>) {
+fn configure_reveil_timer0(cpu: &mut Cpu<TraceBus<MemoryMap>>) {
     cpu.bus_mut().write16(IE, IF_TIMER0); // IE3 : Timer0
     cpu.bus_mut().write32(IME, 1);
     cpu.registers_mut().set_flag(FLAG_I, false); // entrées IRQ autorisées
@@ -193,9 +203,9 @@ fn configure_reveil_timer0(cpu: &mut Cpu<MemoryMap>) {
 ///
 /// 1. le handler a bien **atteint le plafond** (≥ 8 fenêtres ouvertes) —
 ///    le scénario n'est pas triviallement avorté ;
-/// 2. **`IF3` est acquitté** alors que le handler ne l'acquitte *jamais* :
-///    seule la réplication du repli `simule` (garde) peut l'avoir fait —
-///    preuve directe du repli ;
+/// 2. **`IF3` est acquitté au moins une fois** (trace du [`TraceBus`])
+///    alors que le handler ne l'acquitte *jamais* : seule la réplication du
+///    repli `simule` (garde) peut l'avoir fait — preuve directe du repli ;
 /// 3. retour sain : `PC` au-delà du SWI, mode d'origine restauré,
 ///    drapeau vidé ;
 /// 4. bornage : le total reste sous 5 trames (anti-hang) et le
@@ -222,9 +232,9 @@ fn la_garde_de_profondeur_empeche_le_debordement_de_pile() {
         "prérequis : TM0 armé avant le SWI"
     );
 
-    let t0 = cpu.bus().scheduler().now();
+    let t0 = cpu.bus().inner().scheduler().now();
     let cycles = cpu.step_instruction();
-    let t1 = cpu.bus().scheduler().now();
+    let t1 = cpu.bus().inner().scheduler().now();
 
     // 1. Le scénario a bien atteint la profondeur du plafond : le handler
     //    s'est exécuté une fois par fenêtre ouverte, plafond compris (il
@@ -239,12 +249,20 @@ fn la_garde_de_profondeur_empeche_le_debordement_de_pile() {
 
     // 2. LA PREUVE DU REPLI : ce handler n'acquitte **jamais** `IF` —
     //    seul le repli `simule` de la garde (réplication
-    //    `flag |= IE&IF` puis acquittement) peut l'avoir acquitté.
-    assert_eq!(
-        cpu.bus_mut().read16(IF) & IF_TIMER0,
-        0,
-        "IF3 acquitté : seule la réplication du repli `simule` le peut \
-         (le handler ne l'acquitte jamais, le Halt 0x02 n'est pas pris)"
+    //    `flag |= IE&IF` puis acquittement) peut l'avoir acquitté. Preuve
+    //    non chronométrique : la trace des écritures 16 bits sur `IF`
+    //    (masque « 1 pour effacer ») porte le bit 3 au moins une fois.
+    //    L'assertion de fin historique `IF3 == 0` est retirée : sous
+    //    latence, le Timer relève `IF3` à la borne anti-hang, ce qui teste
+    //    la borne, pas la garde (ADR-004 §3, « Observable du repli
+    //    `simule` »).
+    assert!(
+        cpu.bus().if3_efface_au_moins_une_fois(),
+        "IF3 acquitté au moins une fois (trace des écritures sur IF) : \
+         seule la réplication du repli `simule` le peut (le handler ne \
+         l'acquitte jamais, le Halt 0x02 n'est pas pris) — écritures \
+         observées : {:?}",
+        cpu.bus().if_writes()
     );
 
     // 3. Retour sain à l'application (la cascade de fermeture a bien
