@@ -17,8 +17,12 @@
 //!
 //! Fichier **nouveau** (et non extension de `cpu_swi.rs`) : ce dernier verrouille
 //! la sémantique *valeurs* du HLE en **15 tests verts** — les contrats de
-//! *cycles* sont des specs `#[ignore = "WIP"]` qui doivent rester isolées
-//! (aucun test vert existant n'est touché, cf. `tests/README.md` §règles).
+//! *cycles* étaient des specs `#[ignore = "WIP"]` isolées (aucun test vert
+//! existant n'est touché, cf. `tests/README.md` §règles).
+//!
+//! **Statut (audit PR #47)** : **GREEN 7/7** — les 7 `#[ignore = "WIP"]`
+//! ont été retirés par la PR d'implémentation `feat/mem-swi-cycles`
+//! (`tests/README.md` §règles 3, retrait autorisé après livraison).
 //!
 //! # Contrats (7 tests, 4 familles)
 //!
@@ -37,11 +41,12 @@
 //! - **B4** (2 tests) `swi_sans_stall_*` : base HLE + refill de retour —
 //!   delta ROM − IWRAM = **21** (ARM) / **12** (Thumb).
 //!
-//! Exécution : `cargo test --test cpu_swi_cycles -- --ignored --nocapture`
-//! (**RED 7/7** constaté sur la base `d9e26a9` — messages `left`/`right`
-//! rapportés dans l'audit ; l'égalité B2 point 1 est déjà verte par accident
-//! — un coût constant satisfait l'égalité, c'est le Δ du point 2 qui tue la
-//! constante, d'où le couple des deux assertions).
+//! Exécution : `cargo test --test cpu_swi_cycles` (**GREEN 7/7** à la
+//! livraison, PR #47). Historique **RED 7/7** constaté sur la base
+//! `d9e26a9` — messages `left`/`right` rapportés dans l'audit ; l'égalité
+//! B2 point 1 était déjà verte par accident — un coût constant satisfait
+//! l'égalité, c'est le Δ du point 2 qui tue la constante, d'où le couple
+//! des deux assertions.
 
 mod common;
 
