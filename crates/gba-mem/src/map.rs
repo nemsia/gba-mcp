@@ -475,6 +475,17 @@ impl MemoryMap {
         }
     }
 
+    /// Diviseur du préscaleur sélectionné par `TMxCNT_H` bits 0-1
+    /// (GBATEK « Timers » : 0 = /1, 1 = /64, 2 = /256, 3 = /1024).
+    fn timer_prescaler(control: u8) -> u64 {
+        match control & TIMER_PRESCALER_MASK {
+            0 => 1,
+            1 => 64,
+            2 => 256,
+            _ => 1024,
+        }
+    }
+
     /// Écriture d'un octet d'un registre Timer (S2-06) :
     /// - `TMxCNT_L` (slots 0/1) : valeur de RECHARGE par octet ;
     /// - `TMxCNT_H` (slot 4) : contrôle ; un front montant d'`enable`
@@ -512,12 +523,15 @@ impl MemoryMap {
                     // absolu du préscaleur, pas 0. G3 : une activation à
                     // now = 5 en /64 incrémente à la frontière **64** (phase
                     // 5 ⇒ premier incrément à 59), pas à 69.
-                    let prescaler = match value & TIMER_PRESCALER_MASK {
-                        0 => 1,
-                        1 => 64,
-                        2 => 256,
-                        _ => 1024,
-                    };
+                    //
+                    // **Pendant une instruction, cette phase est provisoire**
+                    // (finding A, audit PR #53) : `scheduler.now()` vaut alors
+                    // le DÉBUT de l'instruction, alors que l'écriture en est
+                    // le dernier temps. [`MemoryMap::update_timers`] la
+                    // recalcule sur la fin (`now % prescaler`) en consommant
+                    // `timer_recharge_pending`. Hors instruction (harnais),
+                    // la valeur posée ici est définitive (G3).
+                    let prescaler = Self::timer_prescaler(value);
                     self.timer_fraction[index] = if value & TIMER_CASCADE != 0 {
                         // Cascade : la phase est portée par le parent.
                         0
@@ -826,22 +840,53 @@ impl MemoryMap {
     /// Retourne les levées IRQ exactes du chunk — **le premier débordement
     /// de chaque Timer** (`at` absolu, bit `3 + n`) — que
     /// [`MemoryMap::advance_time`] fusionne avec les événements PPU.
-    fn update_timers(&mut self, cycles: u64, chunk_start: CycleCount) -> Vec<(CycleCount, u8)> {
+    ///
+    /// **Zéro allocation** (finding E, audit PR #53) : le flux tient dans un
+    /// tableau **sur la pile** de 4 entrées (au plus un débordement levé par
+    /// Timer) accompagné de son nombre d'entrées vivantes ; `advance_time`
+    /// est le chemin chaud (une fois par instruction), il ne doit pas
+    /// allouer de `Vec`.
+    fn update_timers(
+        &mut self,
+        cycles: u64,
+        chunk_start: CycleCount,
+    ) -> ([(CycleCount, u8); 4], usize) {
         // Recharge en attente (S2-16, C1/C3) : le front montant d'`enable`
         // a rechargé le compteur pendant l'instruction — CE tick ne doit pas
         // l'avancer (l'écriture est le dernier temps de l'instruction).
+        //
+        // **Recalage de la phase sur la FIN d'instruction** (finding A,
+        // audit PR #53) : `write_timer` n'a pu poser qu'une phase provisoire
+        // à `scheduler.now()`, qui vaut encore le DÉBUT de l'instruction (le
+        // temps n'avance qu'à ce tick final). Ici `now` **est** cette fin :
+        // la phase absolue du préscaleur s'y recalcule (`now % prescaler`,
+        // mGBA `GBATimerUpdateRegister` aligne sur les frontières absolues).
+        // G6 : `STRH` d'activation à 33..42 en /64 ⇒ phase 42, premier
+        // incrément à la frontière **64** (et non 73). En cascade la phase
+        // reste portée par le parent (0), et hors instruction G3 n'est pas
+        // concerné (`timer_recharge_pending` faux).
         let mut skip = [false; 4];
         for (index, pending) in self.timer_recharge_pending.iter_mut().enumerate() {
-            if *pending {
-                *pending = false;
-                if let Some(slot) = skip.get_mut(index) {
-                    *slot = true;
-                }
+            if !*pending {
+                continue;
+            }
+            *pending = false;
+            let control = self
+                .io
+                .get(TIMER_BASE + index * 4 + 2)
+                .copied()
+                .unwrap_or(0);
+            if control & TIMER_ENABLE != 0 && control & TIMER_CASCADE == 0 {
+                self.timer_fraction[index] = self.scheduler.now() % Self::timer_prescaler(control);
+            }
+            if let Some(slot) = skip.get_mut(index) {
+                *slot = true;
             }
         }
-        let mut flux = Vec::new();
+        let mut flux = [(0_u64, 0_u8); 4];
+        let mut flux_len = 0_usize;
         if cycles == 0 {
-            return flux;
+            return (flux, flux_len);
         }
 
         let mut avances: [Option<AvanceTimer>; 4] = [None, None, None, None];
@@ -935,13 +980,16 @@ impl MemoryMap {
                 // GBA : débordements Timer0..3 = IF bits 3..6. Seul le
                 // PREMIER débordement du chunk arme l'échéance (`premier + 7`) ;
                 // les suivants ont déjà latché `IF` sans repousser l'échéance.
-                flux.push((premier, 3 + u8::try_from(index).unwrap_or(0)));
+                if let Some(slot) = flux.get_mut(flux_len) {
+                    *slot = (premier, 3 + u8::try_from(index).unwrap_or(0));
+                    flux_len += 1;
+                }
             }
             if let Some(slot) = avances.get_mut(index) {
                 *slot = Some(avance);
             }
         }
-        flux
+        (flux, flux_len)
     }
 
     /// Numéro de scanline courant (0..=227).
@@ -1070,7 +1118,9 @@ impl MemoryMap {
 
         // 2. Levées Timer exactes (O(1)) : premier débordement de chaque
         //    Timer, à fusionner avec les événements PPU par `at` croissant.
-        let mut flux = self.update_timers(cycles, chunk_start);
+        //    Tableau sur la pile (finding E, audit PR #53) : `advance_time`
+        //    est le chemin chaud — aucune allocation.
+        let (mut flux, mut flux_len) = self.update_timers(cycles, chunk_start);
 
         // 3-4. Merge chronologique Timer × PPU, consommation intercalée.
         loop {
@@ -1084,7 +1134,7 @@ impl MemoryMap {
             if let Some((at, event)) = self.next_event() {
                 choix = Some(Choix::Ppu(at, event));
             }
-            for (index, (at, _)) in flux.iter().enumerate() {
+            for (index, (at, _)) in flux.iter().take(flux_len).enumerate() {
                 let remplacer = match &choix {
                     None => true,
                     Some(Choix::Ppu(best, _) | Choix::Flux(_, best)) => *at < *best,
@@ -1105,9 +1155,21 @@ impl MemoryMap {
                 }
                 Choix::Flux(index, at) => {
                     self.consume_irq_deadline(at);
-                    if index < flux.len() {
-                        let (_, bit) = flux.swap_remove(index);
-                        self.set_interrupt_flag_at(bit, at);
+                    if index < flux_len {
+                        if let Some(&(_, bit)) = flux.get(index) {
+                            // Retrait sans allocation, équivalent à
+                            // `swap_remove` : l'entrée vivante de fin prend
+                            // la place libérée (l'ordre des levées restantes
+                            // n'importe pas — la recherche du minimum repart
+                            // de zéro à chaque tour et les égalités sont
+                            // idempotentes).
+                            flux_len -= 1;
+                            let deplace = flux.get(flux_len).copied().unwrap_or((at, bit));
+                            if let Some(slot) = flux.get_mut(index) {
+                                *slot = deplace;
+                            }
+                            self.set_interrupt_flag_at(bit, at);
+                        }
                     }
                 }
             }
