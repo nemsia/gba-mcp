@@ -3,9 +3,11 @@
 //! (ii) et granularité exacte »).
 //!
 //! Périmètre `@qa-reviewer`. Spec exécutable (étape 2 du pipeline, branche
-//! `test/mem-irq-granularity`) : les contrats ci-dessous sont **RED** sur
-//! cette base et restent `#[ignore = "WIP"]` jusqu'à l'implémentation
-//! `feat/*` (`docs/workflow/git-workflow.md` §3).
+//! `test/mem-irq-granularity`) : **G1-G5 ont été activés** par la PR
+//! d'implémentation `feat/mem-irq-granularity` (§3 de
+//! `docs/workflow/git-workflow.md`). **G6 est ajouté actif** par la revue de
+//! la PR #53 (finding A) : il reste **RED** sur cette branche tant que
+//! `@dev-core` n'a pas recalé la phase à la fin de l'instruction.
 //!
 //! ## Origine matérielle (mGBA)
 //!
@@ -51,11 +53,34 @@
 //! | **G3** `prescaler_64_est_aligne_sur_les_frontieres_absolues` | alignement absolu mGBA | activation à 5, `TM0CNT_L == 1` à 64 (phase relative actuelle : 0) |
 //! | **G4** `deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee` | consommation intercalée | `tick(3000)` : HBlanks à 960/2192, `irq_dispatchable()` vrai |
 //! | **G5** `cascade_timer_irq_depassee_par_le_chunk_est_due` | cascade + `at + 7` | `tick(400)` : 128ᵉ débordement de TM0 au cycle 256, `irq_dispatchable()` vrai |
+//! | **G6** `activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue` | phase calée sur la **fin** d'instruction (finding A, PR #53) | `STRH` d'activation en `/64` : `TM0CNT_L == 1` à la frontière absolue 64 (RED actuel : 0, phase prise au **début** de l'instruction) |
 //!
-//! Exécution : `cargo test --test mem_irq_granularity -- --ignored --nocapture`,
-//! puis `#[ignore = "WIP"]` retiré par la PR d'implémentation `feat/*`.
+//! ## G6 — finding A de l'audit PR #53
+//!
+//! Le recalage absolu du préscaleur est pris à `scheduler.now()` **pendant**
+//! l'exécution de l'instruction d'activation : `now` vaut alors le **début**
+//! de l'instruction, alors que l'écriture est le **dernier temps** de celle-ci
+//! (`timer_recharge_pending`). La phase doit être recalée sur la **fin** de
+//! l'instruction (au moment où `timer_recharge_pending` est consommé) :
+//! `timer_fraction = scheduler.now() % prescaler`, avec `now` = fin.
+//!
+//! Montage mesuré (instructions ARM en ROM, coûts `MOV = 6`, `STRH = 9`) :
+//! `MOV`/`ADD`/`MOV`/`STRH`/`MOV` amènent `now = 33` au début de la `STRH`
+//! d'activation ; celle-ci coûte **9** cycles et se termine à
+//! **`t_activation = 42`**. En `/64`, la prochaine frontière **absolue** est
+//! **64** : la phase attendue est `42 % 64 = 42` (premier incrément 22 cycles
+//! après 42 → **64**), d'où `TM0CNT_L == 1` à 64. La phase actuelle
+//! (`now = 33` au début) donne `33 % 64 = 33` (premier incrément 31 cycles
+//! après 42 → **73**) : `TM0CNT_L == 0` à 64 — c'est le RED.
+//!
+//! Exécution : `cargo test --test mem_irq_granularity` (G1-G5 verts, G6 RED
+//! actif sur cette branche — aucun `#[ignore]`).
 
-use gba_core::{Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, VISIBLE_SCANLINES};
+mod common;
+
+use common::FlatBus;
+use gba_core::{Bus, Machine, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, VISIBLE_SCANLINES};
+use gba_cpu::Cpu;
 use gba_mem::MemoryMap;
 
 // Registres I/O (même repère que `tests/mem_irq_delay.rs`, `tests/mem_timers.rs`).
@@ -323,5 +348,95 @@ fn cascade_timer_irq_depassee_par_le_chunk_est_due() {
         "TM1 déborde au cycle {overflow_t1} -> échéance spec {} <= 400 : \
          consommée DANS le chunk. RED actuel : fin de chunk + 7 = 407 -> faux",
         overflow_t1 + 7
+    );
+}
+
+// ============================================================================
+// G6 — phase absolue prise à la FIN de l'instruction d'activation (finding A)
+// ============================================================================
+
+/// Machine ARM chargée avec `code` en tête de ROM (style
+/// `tests/mem_timer_granularity.rs` / `tests/cpu_swi.rs`).
+fn machine(code: &[u32]) -> Cpu<FlatBus> {
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + code.len() * 4];
+    for (index, word) in code.iter().enumerate() {
+        let bytes = word.to_le_bytes();
+        let start = index * 4;
+        rom[start..start + 4].copy_from_slice(&bytes);
+    }
+    let mut cpu = Cpu::new(FlatBus::new());
+    assert_eq!(cpu.load_rom(&rom), Ok(()));
+    cpu
+}
+
+/// **G6** (finding A de l'audit PR #53) : l'alignement absolu du préscaleur
+/// doit être pris à la **fin** de l'instruction d'activation, pas à son début.
+///
+/// `TM0CNT_L = 0x0000`, activation en préscaleur **/64** par une instruction
+/// `STRH` (écriture = dernier temps de l'instruction, contrat C1). Le
+/// préambule amène `now = 33` au **début** de la `STRH` d'activation ; son
+/// coût (9 cycles) la termine à **`t_activation = 42`**. La frontière
+/// absolue suivante est **64**.
+///
+/// Dérivation : la phase est l'écart au dernier front absolu du préscaleur,
+/// prise à la **fin** de l'instruction ⇒ `42 % 64 = 42`, premier incrément
+/// `64 − 42 = 22` cycles plus tard, donc **à 64** → `TM0CNT_L == 1`.
+/// Le RED actuel prend `now = 33` (début) ⇒ `33 % 64 = 33`, premier
+/// incrément `64 − 33 = 31` cycles plus tard, donc à **73** → `TM0CNT_L == 0`
+/// à 64 (phase décalée de tout le coût de l'instruction).
+#[test]
+fn activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue() {
+    let mut cpu = machine(&[
+        0xE3A0_0301, // mov r0, #0x04000000
+        0xE280_0C01, // add r0, r0, #0x100    -> r0 = 0x04000100 (TM0CNT_L)
+        0xE3A0_1000, // mov r1, #0
+        0xE1C0_10B0, // strh r1, [r0]        -> TM0CNT_L = 0x0000 (éteint)
+        0xE3A0_2041, // mov r2, #0x41        -> ENABLE | préscaleur /64
+        0xE1C0_20B2, // strh r2, [r0, #2]    -> activation (front montant)
+        0xE1A0_5005, // mov r5, r5           -> instruction suivante
+    ]);
+
+    // Préambule : 5 instructions (6 + 6 + 6 + 9 + 6 = 33 cycles) -> now = 33.
+    for _ in 0..5 {
+        cpu.step_instruction();
+    }
+    assert_eq!(
+        cpu.bus().scheduler().now(),
+        33,
+        "prérequis : la STRH d'activation DÉBUTE à now = 33 \
+         (coût cumulé du préambule)"
+    );
+
+    cpu.step_instruction(); // la STRH d'activation : 9 cycles.
+    let t_activation = cpu.bus().scheduler().now();
+    assert_eq!(
+        t_activation, 42,
+        "prérequis : la STRH d'activation se TERMINE à 42 (33 + 9) — c'est \
+         cette fin d'instruction, et non son début (33), qui fixe la phase"
+    );
+
+    // Avance jusqu'à la frontière absolue 64 (22 cycles après 42).
+    cpu.bus_mut().tick(64 - t_activation);
+    assert_eq!(
+        cpu.bus().scheduler().now(),
+        64,
+        "prérequis : now = 64, frontière absolue du préscaleur /64"
+    );
+    assert_eq!(
+        cpu.bus_mut().read16(T0_L),
+        1,
+        "phase recalculée à la FIN de l'instruction (42 % 64 = 42) : le \
+         premier incrément tombe sur la frontière ABSOLUE 64. RED actuel \
+         (phase prise au début, 33 % 64 = 33) : incrément à 73 -> 0 à 64"
+    );
+
+    // Contrôle de la frontière suivante : 128 -> 2 (fronts à 64 puis 128).
+    // RED (phase 33) : fronts à 73 puis 137 -> 1 seul incrément avant 128.
+    cpu.bus_mut().tick(64); // now = 128
+    assert_eq!(
+        cpu.bus_mut().read16(T0_L),
+        2,
+        "frontière absolue 128 : 2 fronts (64 puis 128) -> 2 ; RED : \
+         premiers fronts à 73/137 -> 1"
     );
 }
