@@ -35,6 +35,12 @@ const IF_TIMER0: u16 = 0x0008;
 /// `Serialize`/`Deserialize` (règle projet « sérialisation universelle ») :
 /// requis pour que `Cpu<TraceBus<MemoryMap>>` satisfasse `Machine` (donc
 /// `Cpu::load_rom`), sans quoi le wrapper ne serait pas substituable.
+///
+/// ⚠️ **Complétude de la délégation** : les 27 méthodes **actuelles** du
+/// trait [`Bus`] sont déléguées ci-dessous, sans exception. Une **nouvelle**
+/// méthode du trait (même à défaut) doit être ajoutée ici : un défaut hérité
+/// contournerait `MemoryMap` et modifierait silencieusement le scénario —
+/// aucun test ne détecte cette omission (le code compilerait).
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct TraceBus<B> {
     inner: B,

@@ -2,9 +2,10 @@
 //! ADR-004 §3, bullet « latence de dispatch IRQ »).
 //!
 //! Périmètre `@qa-reviewer`. Spec exécutable (étape 2 du pipeline, branche
-//! `test/mem-irq-delay`) : les quatre contrats ci-dessous sont **RED** sur
-//! cette base et restent `#[ignore = "WIP"]` tant que l'implémentation
-//! `feat/*` n'existe pas. Ils ne verrouillent que du **comportement
+//! `test/mem-irq-delay`) : les quatre contrats ci-dessous étaient **RED** sur
+//! cette base (livrés en PR #49) et sont restés `#[ignore = "WIP"]` jusqu'à
+//! l'implémentation `feat/mem-irq-delay` (PR #51), qui les a activés. Ils ne
+//! verrouillent que du **comportement
 //! observable** via les deux prédicats **ajoutés au contrat** (défaut neutre
 //! = délégation immédiate) :
 //!
