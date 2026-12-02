@@ -1,7 +1,7 @@
 # ADR-004 : Propriété du `Scheduler`, *open bus* et *waitstates* (Sprint 2)
 
 - **Date :** 2026-11-28
-- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**
+- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**, **§3 complété le 2026-12-02 (S2-18 lot A, latence de dispatch IRQ)**
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-mem`, `gba-core` (trait `Bus`), `gba-cpu` (comptage des cycles)
 
@@ -238,6 +238,112 @@ pub trait Bus {
     `TestBus`, `BusReveil` → aucun comportement ne bouge tant que `feat/*`
     n'appelle pas la paire ; `cargo test --workspace` 273/273, `gate.sh`
     code 0.
+- **latence de dispatch IRQ (S2-18 lot A — cadrage `arch/irq-delay`)** :
+  mGBA ne dispatche **pas** une IRQ au cycle où `IE & IF` devient non nul.
+  `GBATestIRQ` (`src/gba/gba.c` L591-597) programme l'événement `irqEvent`
+  à `GBA_IRQ_DELAY − cyclesLate` (`GBA_IRQ_DELAY = 7`, L28) **seulement
+  s'il n'est pas déjà programmé** (`mTimingIsScheduled`) ; à l'échéance,
+  `_triggerIRQ` (L1035-1047) pose `halted = 0` (**réveil de Halt**) puis
+  re-teste `IE & IF` et n'entre en IRQ que si `IME && !CPSR.i`
+  (`ARMRaiseIRQ`, `src/arm/arm.c` L124-141).
+  - **Décision : option (B) — le différé vit dans le bus, pas dans la
+    ligne.** `Bus::irq_pending` / `Bus::wake_pending` **gardent** leur
+    sémantique de *latch* (immédiat), et le trait gagne deux méthodes à
+    **défaut neutre** (ajout pur, aucune rupture de signature) :
+    - `irq_dispatchable(&self) -> bool` — défaut `irq_pending()` : le CPU
+      peut consommer l'instruction courante (ligne **et** échéance dues) ;
+    - `wake_dispatchable(&self) -> bool` — défaut `wake_pending()` : la
+      boucle de fast-forward doit rendre la main (échéance due, ligne
+      indifférente).
+    En `feat/*`, `Cpu::step_instruction` (garde d'entrée),
+    `attente_reveil` (boucle + réplication `simule`), `hle_intr_wait`
+    (condition de fenêtre) basculent sur ces prédicats ; les **4 impls**
+    (`MemoryMap`, `StubBus`, `TestBus`, `BusReveil`) sont inchangées sur
+    cette branche (défauts).
+  - **Pourquoi (B) plutôt que (A) « différé dans `irq_pending` »** :
+    1. **fidélité mGBA** — `IF` est un latch immédiat ; le différé est un
+       événement du *board* (`mTiming`), séparé du test de ligne ;
+    2. **stabilité des contrats** — changer la sémantique de
+       `irq_pending`/`wake_pending` romprait des assertions **GREEN** de la
+       couche bus (`mem_irq.rs` ×6, `mem_dispstat` L114/L118, `mem_dma`
+       L172, `mem_timers` L121, `mem_timer_granularity::C3`, et
+       `cpu_swi_halt::wake_pending_reflete_...` L118-141), qui décrivent
+       légitimement le latch et devraient toutes être réécrites (+7) ;
+       (B) n'en réécrit **qu'une** (C3, contrat de *dispatch*) ;
+    3. **testabilité** — ligne et dispatch sont observables séparément
+       (contrats A1-A4 ci-dessous) ;
+    4. **coût** — deux méthodes à défaut, quatre impls intactes, aucune
+       régression de test sur la branche de cadrage.
+    La variante (A) n'est pas retenue : elle couple le contrôleur à une
+    latence qui ne concerne que le point de dispatch, et déplace ~10
+    assertions sans preuve matérielle supplémentaire.
+  - **Règles d'armement** (implementables telles quelles dans
+    `MemoryMap`) :
+    - état `irq_deadline: Option<u64>` — cycle **absolu** du `Scheduler`,
+      sérialisé avec la carte (`#[serde(default)]` pour les snapshots
+      antérieurs) ;
+    - **levée matérielle** (`set_interrupt_flag`, point unique
+      Timer/HBlank/VBlank/VCount/DMA) : si `IE & IF ≠ 0` **après** la pose
+      du bit, `deadline = scheduler.now() + 7` (`GBATestIRQ(gba, 0)`) ;
+    - **écriture `IE`/`IF`/`IME`** (`04000200h-04000209h`, toutes largeurs)
+      : si `IE & IF ≠ 0` après l'écriture, `deadline = scheduler.now() + 6`
+      (`GBATestIRQ(gba, 1)` : `7 − 1`, le cycle du store déjà consommé) ;
+    - **pas de ré-armement** tant que `now < deadline` (mGBA
+      `!mTimingIsScheduled`) : deux levées à 3 cycles d'intervalle
+      conservent la **première** échéance ;
+    - une **échéance expirée** (`now >= deadline`) vaut « événement
+      consommé » : la levée/écriture suivante ré-arme (mGBA a retiré
+      l'événement de la file) ; elle n'est pas effacée activement — les
+      prédicats la considèrent due ;
+    - une **extinction** de `IE & IF` **n'annule pas** l'échéance : si la
+      ligne redevient non nulle avant l'échéance, l'entrée survient à
+      l'échéance d'origine ; si elle est encore nulle à l'échéance, le
+      **réveil** a quand même lieu (`_triggerIRQ` pose `halted = 0` avant
+      le re-test) mais **pas** l'entrée IRQ (`irq_dispatchable` exige
+      `irq_pending()` ; `wake_dispatchable` n'exige que l'échéance) ;
+    - **sans échéance armée**, les deux prédicats retombent sur la ligne
+      (défauts du trait) : une ligne déjà haute avant la halte/le pas reste
+      dispatchable. Écart assumé avec mGBA (`GBAHalt` ne reprogramme pas un
+      événement consommé, ce qui bloquerait la halte), nécessaire pour ne
+      pas suspendre les bus de test et préserver les contrats bus.
+  - **Cycle de référence — granularité S2-16** : `set_interrupt_flag`
+    appelé depuis `record()`/`advance_time` ne connaît que la **fin de
+    chunk** (`scheduler.now()` = fin du chunk, pas le cycle exact de
+    l'événement HBlank/VBlank/VCount, ni le sous-cycle Timer). **Décision
+    (i) : assumer `fin de chunk + 7`**, documenté. La prescription (ii)
+    « `record()` fournit le cycle exact » est **hors périmètre du lot A**
+    (elle exigerait de propager `next_event().at` dans `record` pour
+    HBlank/VBlank/VCount et d'étendre `update_timers` — périmètre S2-16) ;
+    à rouvrir si la sonde Timer IRQ ne converge pas à ±1 cycle.
+  - **Réveil Halt / IntrWait** : `attente_reveil` teste
+    `wake_dispatchable` → le budget de réveil gagne **+7** (échéance après
+    la levée). Les 7 contrats de `tests/cpu_swi_halt.rs` (assertions `≥`)
+    et les contrats de `cpu_swi_nested.rs` restent **compatibles** ;
+    `cpu_swi_nested_depth.rs` est le seul test sensible au chronométrage
+    (fragilité déjà documentée, +365-520 cycles) : à **re-mesurer**, jamais
+    à assouplir.
+  - **Coût d'entrée IRQ 3 → 2** : `ARMRaiseIRQ` (arm.c L124-141) facture
+    `ARMWritePC` (`include/mgba/internal/arm/isa-inlines.h` L73-81) =
+    `2 + activeNonseqCycles32 + activeSeqCycles32` ; pour la BIOS les
+    tables valent `0`/`0` (`src/gba/memory.c` L36/L38 :
+    `GBA_BASE_WAITSTATES_32[0]`, `GBA_BASE_WAITSTATES_SEQ_32[0]`) → **2
+    cycles**. Aujourd'hui `step_instruction` facture
+    `CYCLES_PER_INSTRUCTION + branch_refill_cycles(0x18)` = `1 + 2`
+    (`crates/gba-cpu/src/exec.rs` L144-145), et `execution_imbriquee` de
+    même (L1934-1935) : **retirer `CYCLES_PER_INSTRUCTION` aux deux sites**
+    — le `2` d'`ARMWritePC` est le coût total de l'entrée.
+  - **Portée mesurée** : sonde fraîche S2-18 (PR #46) — plateau `Timer IRQ`
+    `Got 76/77` vs attendu `81/82` (−5/−6 systématique). Le lot A doit
+    ramener le plateau dans la tolérance ; l'acceptation de bout en bout
+    reste `tests/ref_mgba_suite.rs` (14 suites, `5729/7002` au départ).
+  - **Contrats de test** (livrable du cadrage, `@qa-reviewer`) :
+    nouveau `tests/mem_irq_delay.rs` — **A1** levée matérielle dispatchable
+    à `+7` seulement, **A2** non-ré-armement, **A3** écriture `IE` à `+6`,
+    **A4** réveil lié à l'échéance (delta exact de 7) ; réécriture de
+    `mem_timer_granularity::C3` **dans la PR d'implémentation**
+    (`feat/*`, jamais `#[ignore]`). `mem_irq::hblank_renvoie_le_bit1`
+    reste **inchangé** (contrat de latch, réécriture nécessaire seulement
+    si (A) avait été retenu).
 
 ### 4. Cible de trame
 
