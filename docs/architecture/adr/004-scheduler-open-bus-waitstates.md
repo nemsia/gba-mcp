@@ -1,7 +1,7 @@
 # ADR-004 : Propriété du `Scheduler`, *open bus* et *waitstates* (Sprint 2)
 
 - **Date :** 2026-11-28
-- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**, **§3 complété le 2026-12-02 (S2-18 lot A, latence de dispatch IRQ)**
+- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**, **§3 complété le 2026-12-02 (S2-18 lot A, latence de dispatch IRQ)**, **§3 révisé le 2026-12-02 sur mesure (lot A : décision (ii), cible et observable du repli — `arch/irq-granularity`)**
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-mem`, `gba-core` (trait `Bus`), `gba-cpu` (comptage des cycles)
 
@@ -321,7 +321,11 @@ pub trait Bus {
     et les contrats de `cpu_swi_nested.rs` restent **compatibles** ;
     `cpu_swi_nested_depth.rs` est le seul test sensible au chronométrage
     (fragilité déjà documentée, +365-520 cycles) : à **re-mesurer**, jamais
-    à assouplir.
+    à assouplir. **Mesure du lot A** : l'observable de fin `IF3 == 0` devient
+    faux sans que la garde soit en cause — la dernière échéance de Timer tombe
+    à la borne anti-hang, avec `IME = 0` posé par le handler ; il est remplacé
+    par un observable de trace (voir la révision post-mesure ci-dessous),
+    **pas** par un assouplissement.
   - **Coût d'entrée IRQ 3 → 2** : `ARMRaiseIRQ` (arm.c L124-141) facture
     `ARMWritePC` (`include/mgba/internal/arm/isa-inlines.h` L73-81) =
     `2 + activeNonseqCycles32 + activeSeqCycles32` ; pour la BIOS les
@@ -333,8 +337,12 @@ pub trait Bus {
     même (L1934-1935) : **retirer `CYCLES_PER_INSTRUCTION` aux deux sites**
     — le `2` d'`ARMWritePC` est le coût total de l'entrée.
   - **Portée mesurée** : sonde fraîche S2-18 (PR #46) — plateau `Timer IRQ`
-    `Got 76/77` vs attendu `81/82` (−5/−6 systématique). Le lot A doit
-    ramener le plateau dans la tolérance ; l'acceptation de bout en bout
+    `Got 76/77` vs attendu `81/82` (−5/−6 systématique). Le lot A **livré**
+    (`26a1ea9` + `4519bc1`) mesure **`5857/7002` (+128)** : `Timer IRQ`
+    `28 → 71/90` (+43), count-up `349 → 434/936` (+85), autres suites
+    inchangées (`Timing` 1508, `BIOS math` 615, `DMA` 1244, `Memory` 1552),
+    PC final `0x0800298A` identique. Le plateau ne converge **pas** à ±1
+    (voir la révision post-mesure ci-dessous) ; l'acceptation de bout en bout
     reste `tests/ref_mgba_suite.rs` (14 suites, `5729/7002` au départ).
   - **Contrats de test** (livrable du cadrage, `@qa-reviewer`) :
     nouveau `tests/mem_irq_delay.rs` — **A1** levée matérielle dispatchable
@@ -344,6 +352,157 @@ pub trait Bus {
     (`feat/*`, jamais `#[ignore]`). `mem_irq::hblank_renvoie_le_bit1`
     reste **inchangé** (contrat de latch, réécriture nécessaire seulement
     si (A) avait été retenu).
+  - **Révision post-mesure du lot A — décision (ii) et granularité exacte
+    (2026-12-02, `arch/irq-granularity`)** : la décision (i) était « à
+    rouvrir si la sonde Timer IRQ ne converge pas à ±1 ». **Elle ne converge
+    pas** : plateau `83-85` au lieu de `81-82` (3 × `0x53` + 12 lectures
+    `5/6/7` avant le stop). La prescription (ii) a donc été **prototypée et
+    mesurée** (branche de travail locale depuis `26a1ea9`, aucun commit
+    livré) avant d'être tranchée.
+    - **Décision : (ii) n'est pas retenue comme correctif du lot A.** Le lot
+      A reste sur (i) (`fin de chunk + 7`) et fusionne avec `+128`. La
+      granularité exacte devient le ticket **S2-16b**, avec la sémantique
+      ci-dessous. Motif : sur le prototype exact (événements HBlank/VBlank
+      au cycle `at` + débordements Timer au cycle exact, échéances consommées
+      chronologiquement), le bilan est **`5884/7002` (+27 vs lot A)**,
+      `count-up 434 → 461/936`, **`Timer IRQ 71/90 inchangé`**, toutes les
+      autres suites identiques (`Timing` 1508, `DMA` 1244, `Memory` 1552) et
+      PC final identique. Autrement dit : **0 des 19 échecs Timer IRQ** et
+      **+27 count-up** (16xv 96 → 75, 1xv 117 → 111 ; les 16xs et 1xs ne
+      bougent pas). La granularité n'explique donc ni le plateau, ni les
+      502 count-up résiduels.
+    - **Pourquoi le plateau ne converge pas même à cycle exact** : les 19
+      échecs restants se répartissent en **4 rampes à Δ +1** et **15
+      plateaux**. Le prototype exact fait passer 4 lectures (3 × `0x53` et
+      un `0x07`) à `0x52` (−1 cycle, cohérent avec `at + 7`) mais **aucun
+      test ne change** : (a) `FFFF` attend `0x51` : les 4 lectures devenues
+      `0x52` restent rouges — le dernier cycle est imputable à la **lecture
+      de compteur pré-comptée** (S2-16, `advance_timer_read`), pas à
+      l'échéance ; (b) les lectures `5/6/7`
+      arrivent **avant** l'entrée du handler, car le nombre de cycles
+      écoulés entre deux colonnes du test est plus court que la latence
+      d'entrée (~82 cycles) — c'est le **coût par instruction / accès I/O**
+      qui est en cause, pas le cycle de l'événement.
+    - **Sémantique exacte spécifiée pour S2-16b** (aucun contrat `gba-core`
+      modifié ; helpers internes `gba-mem`, périmètre `@dev-core`) :
+      - **Ordre des opérations dans `advance_time`** : `chunk_start = now` ;
+        `scheduler.advance(cycles)` ; calculer les levées Timer (offsets
+        exacts) et les événements PPU dus (`at`) ; les fusionner par `at`
+        croissant ; pour chaque levée `at` : **consommer d'abord** toute
+        échéance `deadline <= at` (`deadline = None`, `irq_wake = true`),
+        puis poser `IF` et armer `at + 7` si la ligne est haute et qu'aucune
+        échéance n'est programmée ; appliquer les effets de bord PPU
+        (`record` : DMA, `frame_base`, `hblank_index`) au même `at` ; à la
+        fin, consommer `deadline <= now`.
+      - **Pourquoi l'ordre importe** : propager `at` en gardant la
+        consommation en fin de chunk est **faux** sur les gros chunks. Ex.
+        `tick(197_120)` : le premier HBlank (960) armerait 967 ; le VBlank
+        (197 120) verrait encore `deadline = Some` et ne ré-armerait pas ;
+        après consommation finale, l'IRQ serait dispatchable à 197 120 au
+        lieu de 197 127 (contrat A1 cassé). La consommation doit être
+        intercalée.
+      - **HBlank/VBlank** : `at = frame_base + hblank_index × 1232 + 960`
+        (HBlank) / `frame_base + 160 × 1232` (VBlank) — les formules
+        existantes de `next_event()`, simplement propagées à `record()`.
+        Sûr : aucune signature publique, aucun ordre I/O modifié.
+      - **VCount** : `at = frame_base + line × 1232`, uniquement si
+        `line == DISPSTAT[15:8]` et bit 5 armé ; **itérer les transitions
+        de ligne** d'un chunk (l'implémentation actuelle ne compare que la
+        dernière ligne et peut manquer une IRQ intermédiaire sur un gros
+        chunk). À traiter avec S2-08, pas dans S2-16b si le coût le sort du
+        lot.
+      - **Timers (faisable en O(1) par timer et par chunk, zéro contrat)** :
+        pour un timer non-cascade, premier incrément à
+        `(prescaler − fraction) % prescaler` (ou `prescaler` si
+        `fraction == 0`), période `prescaler` ; premier débordement à
+        `premier_incrément + (0x1_0000 − compteur − 1) × période` ; période
+        de débordement suivante `(0x1_0000 − reload) × période`. En
+        **cascade**, les incréments du timer `n` sont les débordements du
+        timer `n−1` : premier incrément = premier débordement du parent,
+        période = période de débordement du parent (récursion sur les 4
+        timers, parent traité avant l'enfant). C'est exactement ce que le
+        prototype a implémenté sans toucher au trait `Bus`.
+        **Précision mGBA (`GBATimerUpdateRegister`)** : l'horloge est
+        **alignée sur des frontières absolues** (`currentTime &= ~((1 <<
+        prescaleBits) − 1)`, `lastEvent` réinitialisé à la frontière courante
+        à l'activation) — le premier tick tombe sur la **prochaine frontière
+        absolue**, pas `prescaler` cycles après l'activation. Le prototype
+        (+27) utilisait une phase relative, **équivalent pour prescaler 1**
+        (tous les tests count-up concernés) ; S2-16b doit adopter
+        l'alignement absolu et le tester en prescaler 64/1024. À noter aussi
+        (`GBATimerWriteTMCNT_LO`) : écrire `TMxCNT_L` **ne touche pas** le
+        compteur courant — le +1 de rampe observé n'est donc pas une
+        sémantique de recharge, mais la lecture pré-comptée de S2-16.
+        **Preuve du `at + 7`** : `GBATimerUpdate` passe son `cyclesLate` à
+        `GBARaiseIRQ` → `GBATestIRQ(cyclesLate)`, qui programme
+        `GBA_IRQ_DELAY − cyclesLate` — soit exactement `at + 7` avec
+        `at = now − cyclesLate`, et non `fin de chunk + 7`.
+      - **Écritures `IE`/`IF`/`IME`** : inchangées, `at = now + 6` (le store
+        est déjà consommé) ; une écriture qui **efface** `IE & IF` n'annule
+        pas l'échéance (déjà spécifié).
+      - **DMA** : l'IRQ est levée au cycle de fin de transfert, donc `now`
+        est déjà le bon cycle ; `set_interrupt_flag_at(bit, now)` ne change
+        rien. La granularité intra-transfert reste hors périmètre.
+      - **Gros chunks — sémantique retenue** : mGBA ne garde qu'un seul
+        `irqEvent`. Sans écriture CPU ni dispatch inside chunk, `IE`/`IF`
+        sont invariants ; les expirations intermédiaires sont idempotentes
+        (`irq_wake` booléen, `IF` latché). L'état de fin est donc déterminé
+        par la **dernière levée** `r_last <= now` : si la ligne est haute et
+        qu'aucune échéance n'est survivante, `deadline = r_last + 7` ; si
+        `deadline <= now`, elle est consommée. On ne retient **ni la
+        première ni la dernière levée « par principe »** : on consomme
+        chronologiquement, ce qui revient à la première levée non consommée
+        avant chaque expiration, puis à la dernière levée après la dernière
+        expiration. Les effets de bord PPU (DMA, compteurs de trame) doivent
+        néanmoins être rejoués **tous**, dans l'ordre.
+      - **Attendu chiffré** : `Timer IRQ` **0** (fourchette 0-2),
+        `count-up` **+20 à +35** (mesuré +27) ; total de la branche lot A +
+        granularité : **`5884/7002`**, fourchette `5877..5895`. Les
+        `16xs +112/+128` (67 cas, 22 + 45) sont **structurels et
+        préexistants** (16 incréments × 7/8 cycles) et ne bougent pas.
+    - **Cible révisée** : le `+365..+520` du cadrage venait de la sonde
+      périmée (49 lignes) et de l'hypothèse « un seul défaut ». La cible du
+      lot A est **`+128` mesuré, acceptance `+120..+135`**, avec
+      `Timer IRQ ≥ 71/90`, `count-up ≥ 434/936`, aucune régression de suite
+      et PC final inchangé. Ne pas promettre davantage : les 1145 échecs
+      résiduels de `5857/7002` sont **19 Timer IRQ + 502 count-up + 512
+      Timing + 20 Multiply long + 65 SIO R/W + 8 SIO timing + 8 Carry + 11
+      Misc** — dominés par S2-16 (lecture/coût par instruction), S2-15b
+      (prefetch `S=1`), SIO et MUL long, indépendants de la latence.
+    - **Count-up hors lot A** : oui. Le gain `+85` déjà acquis reste dans le
+      lot A (il est vert et non régressif) ; les 502 restants (dont 67
+      structurels) vont au ticket **S2-16b** avec la granularité exacte. Le
+      lot A ne doit pas être bloqué sur `count-up 936/936`.
+  - **Observable du repli `simule` — révision de `cpu_swi_nested_depth`
+    (2026-12-02)** : l'assertion de fin `IF3 == 0` n'est **pas** un invariant
+    d'émulation sous latence. Instrumentation du scénario adversarial :
+    la garde atteint bien `depth = 8` et `simule_dispatch_irq` acquitte
+    `IF3` de nombreuses fois ; le **dernier** retour de `hle_intr_wait` a
+    `attente == BORNE_ATTENTE_SWI` (1 122 560), `IF = 0008`, `IME = 0`,
+    `flag = 0`. Le Timer relève `IF3` à 1 122 304 et son échéance est
+    consommée à 1 122 311 (donc **avant** la borne), mais aucune nouvelle
+    fenêtre n'est ouverte : la dernière fenêtre s'est refermée avec
+    `IME = 0`, et l'attente atteint sa borne. Sur matériel
+    réel, `IME = 0` + handler qui n'acquitte jamais `IF` = *lock-up* GBATEK ;
+    la borne est notre écart de conception, pas la latence. **Tranche : (b)
+    ré-dérivation QA seule, aucun correctif `@dev-core` bloquant.** Le test
+    doit remplacer l'observable de fin par une **trace** possédée par la QA
+    (`TraceBus<MemoryMap>` dans `tests/common`, qui délègue tous les appels
+    `Bus` et enregistre les `write16` sur `IF`) : le handler du scénario
+    n'écrit **jamais** `IF`, donc **tout effacement de `IF3` prouve
+    `simule_dispatch_irq`**. Assertions conservées : plafond
+    `compteur >= PROFONDEUR_MAX_IMBRIQUEE`, `if3_efface_au_moins_une_fois`,
+    retour sain (`PC`/mode/drapeau), bornage `< 5 trames`, comptabilité
+    `t1 − t0 == cycles`. L'assertion `IF3 == 0` en fin de scénario est
+    **retirée** (elle teste la borne, pas la garde). La condition d'arrêt
+    `PC == pc_retour` de `execution_imbriquee` est un **artefact de la
+    récursion HLE** (`pc_retour = 0x03000138` est aussi la cible de boucle
+    du handler) et non un défaut d'émulation : durcissement optionnel
+    `PC == pc_retour && CPSR == cpsr_externe`, non bloquant, à ne pas mêler
+    au lot A. `mem_timer_granularity::C3` est réécrit de la même façon :
+    latch `IF` immédiat, `irq_dispatchable` faux jusqu'à `+7`, entrée à la
+    **première frontière d'instruction où le prédicat est vrai** (pas
+    « l'instruction suivante » à l'octet près, qui dépend de S2-16).
 
 ### 4. Cible de trame
 
@@ -361,3 +520,24 @@ le nombre d'instructions par trame diminue, le temps total reste identique.
   (S2-03) avant que les suites *Timing* (1560 tests, `mgba-emu/suite`) soient
   envisageables ; l'*open bus* hors région I/O reste un écart connu
   documenté (révision §2 livrée en S2-10 pour la région I/O).
+
+## Suites (plan d'exécution, 2026-12-02)
+
+1. **QA — `test/mem-irq-delay-v2`** (depuis `feat/mem-irq-delay`) :
+   réécrire `mem_timer_granularity::C3` (latch immédiat, `irq_dispatchable`
+   faux jusqu'à `+7`, entrée à la première frontière dispatchable) et
+   ré-dériver `cpu_swi_nested_depth` avec `TraceBus<MemoryMap>` (effacement
+   de `IF3` au moins une fois, plafond, retour sain, bornage). Aucun
+   `#[ignore]`.
+2. **`@dev-core` — `feat/mem-irq-delay`** : fusionner la branche QA
+   ci-dessus, vérifier `cargo test --workspace`, `scripts/gate.sh`,
+   `scripts/check-perimeter.sh`, puis PR → `main`. Le lot A fusionne avec
+   `+128`, **sans** (ii).
+3. **S2-16b — granularité exacte** : nouvelle branche
+   `test/mem-irq-granularity` (contrats HBlank/VBlank/Timer exacts, cascade,
+   gros chunks) puis `feat/mem-irq-granularity` (sémantique §3 ci-dessus) —
+   noms distincts de `feat/mem-timer-granularity` (S2-16, déjà livré).
+   Ticket séparé : il ne bloque pas le lot A, n'ajoute que `+20..+35`
+   count-up et ne prétend pas fermer `Timer IRQ`.
+4. **`@qa-reviewer`** : revue des deux PR ; vérifier que `main` reste vert à
+   chaque fusion et qu'aucun contrat vivant ne passe par `#[ignore]`.
