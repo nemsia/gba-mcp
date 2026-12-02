@@ -2931,4 +2931,87 @@ mod tests {
             "compteur transitoire retombé à zéro à la fermeture"
         );
     }
+
+    // ========================================================================
+    // Helpers `biosStall` (S2-18 lot B) — ancrages mGBA `src/gba/bios.c`
+    // ========================================================================
+
+    /// B1 : `stall = 4 + 13×loops + 7`, `loops = max(1, clz(denom)−clz(num))`
+    /// — les deux ancrages du cadrage et leur Δ (« BIOS Division » 398 −
+    /// « BIOS Division 2 » 138 = 260).
+    #[test]
+    fn stall_div_reproduit_les_ancrages_mgba() {
+        assert_eq!(
+            stall_div(0x1234_5678, 0xFF),
+            284,
+            "clz(0xFF) − clz(0x12345678) = 24 − 3 = 21 boucles"
+        );
+        assert_eq!(
+            stall_div(0xFF, 0x1234_5678),
+            24,
+            "clz négatif → borné à 1 boucle (mGBA `if (loops < 1)`)"
+        );
+        assert_eq!(
+            stall_div(0x1234_5678, 0xFF) - stall_div(0xFF, 0x1234_5678),
+            260,
+            "Δ = 13 × Δloops = 13 × 20 (contrat B1)"
+        );
+        // Garde diviseur nul : `clz(0) = 32`, au moins une boucle — les
+        // *valeurs* (S2-14) ne dépendent pas de cette fonction.
+        assert_eq!(stall_div(0, 0), 24, "diviseur nul : 1 boucle");
+        assert_eq!(stall_div(0x1234_5678, 0), 4 + 13 * 29 + 7, "clz(0) = 32");
+    }
+
+    /// B2 : `_Sqrt` — portage fidèle du Newton entier de mGBA.
+    #[test]
+    fn stall_sqrt_reproduit_les_ancrages_mgba() {
+        assert_eq!(stall_sqrt(0), 53, "retour immédiat mGBA `*cycles = 53`");
+        assert_eq!(stall_sqrt(0xFF), 168, "ancrage « BIOS Sqrt 2 »");
+        assert_eq!(
+            stall_sqrt(0x1234_5678),
+            1084,
+            "ancrage « BIOS Sqrt 3 » (Δ 1084 − 53 = 1031, contrat B2)"
+        );
+        assert_eq!(stall_sqrt(0x1234_5678) - stall_sqrt(0), 1031, "B2");
+    }
+
+    /// B2 : `_ArcTan(0xFF) = 53` partage le stall de `_Sqrt(0)` — l'égalité
+    /// est un ancrage du cadrage (« BIOS ArcTan » = « BIOS Sqrt » = 150),
+    /// pas un accident.
+    #[test]
+    fn stall_arctan_partage_le_stall_de_sqrt_nul() {
+        assert_eq!(stall_arctan(0xFF), 53, "37 + 8 × _mulWait = 37 + 16");
+        assert_eq!(stall_arctan(0xFF), stall_sqrt(0), "53 = 53");
+    }
+
+    /// `_mulWait` : longueur du mot signé (1 / 2 / 3 / 4).
+    #[test]
+    fn mul_wait_suit_la_longueur_du_mot_signe() {
+        assert_eq!(mul_wait(0), 1, "0 sur 32 bits");
+        assert_eq!(mul_wait(-1), 1, "−1 sur 32 bits");
+        assert_eq!(mul_wait(0x0000_FE01), 2, "zéro sur les poids forts 16");
+        assert_eq!(mul_wait(-507), 2, "idem, signé (0xFFFFFE05)");
+        assert_eq!(mul_wait(0x00FF_0000), 3, "zéro sur le poids fort 8");
+        assert_eq!(mul_wait(0x1234_5678), 4, "aucune coïncidence");
+    }
+
+    /// `_ArcTan2` : **11** cycles sur les axes (le rapport n'est pas
+    /// calculé), sinon report du stall du rapport.
+    #[test]
+    fn arctan2_bios_facture_11_sur_les_axes() {
+        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            assert_eq!(
+                arctan2_bios(x, y).2,
+                11,
+                "axe (x = {x}, y = {y}) : stall 11 (mGBA `_ArcTan2`)"
+            );
+        }
+        // Hors axe : le stall est celui du `_ArcTan` du rapport.
+        let (_, _, stall) = arctan2_bios(0x4000, 0x1000);
+        assert_eq!(
+            stall,
+            stall_arctan(arctan_ratio(0x1000 << 14, 0x4000)),
+            "le stall hors axe est bien celui du rapport y/x"
+        );
+    }
 }
