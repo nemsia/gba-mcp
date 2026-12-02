@@ -37,6 +37,26 @@
 //!
 //! Exécution : `cargo test --test cpu_swi_nested_depth` — **GREEN** dès
 //! la livraison du correctif (aucun retrait de `#[ignore]`).
+//!
+//! # Sensibilité au chronométrage (revue `@qa-reviewer`, audit PR #47)
+//!
+//! Ce scénario est **sensible au comptage exact des cycles** : la cascade
+//! de fenêtres n'atteint le plafond `PROFONDEUR_MAX_IMBRIQUEE` que si le
+//! **dernier événement avant la coupure de budget** (`BORNE_ATTENTE_SWI`)
+//! est le repli `simule` et non l'**overflow TM0** (réveil global à
+//! +2048 : recharge `0xFFFE`, préscaleur 1024 — le réveil referme toutes
+//! les fenêtres ouvertes sans en ouvrir de nouvelle). Si un décalage du
+//! chronométrage faisait arriver le réveil avant le plafond,
+//! `compteur >= 8` et la preuve `IF3` échoueraient **sans** que la garde
+//! soit en cause.
+//!
+//! Invariants **contractuels** (à préserver quelle que soit la
+//! chronologie) : plafond atteint, `IF3` acquitté par la seule
+//! réplication `simule`, retour sain (`PC`/mode/drapeau) et
+//! `t1 − t0 == cycles`. Les bornes de cycles (4 à 5 trames) sont
+//! **dérivées** du chronométrage : à re-vérifier à chaque évolution du
+//! coût des entrées (prochain chantier : lot A « latence IRQ »,
+//! +365-520 cycles).
 
 use gba_core::{Bus, Machine};
 use gba_cpu::exec::PROFONDEUR_MAX_IMBRIQUEE;

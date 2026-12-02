@@ -29,6 +29,18 @@ use crate::registers::{CpuMode, FLAG_C, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z};
 /// Cycles par instruction en mémoire plate (placeholder Sprint 1).
 const CYCLES_PER_INSTRUCTION: u64 = 1;
 
+/// **Base HLE d'un SWI** (S2-18 lot B) — mGBA `src/gba/bios.c`,
+/// `GBASwi16`, bloc `if (!useStall)` : `cycles += 45 +
+/// activeNonseqCycles16`. La constante `45` approxime le prologue, le
+/// dispatch et l'épilogue de `hle-bios.s` (`swiBase`) ; le `N16` est
+/// compté à part par [`Cpu::nonseq16`].
+///
+/// Ancrages `roms/mgba-suite/src/timing.c` (colonnes ARM/IWRAM, où tout
+/// waitstate vaut 0 et la base est donc isolée) : « BIOS Sqrt »
+/// **104** = 5 × 1 + (1 + 45 + 53), « BIOS Division 2 » **78** = 5 + 3 +
+/// (1 + 45 + 24), « BIOS Sqrt 3 » **1137** = 4 + 3 + (1 + 45 + 1084).
+const BASE_HLE_SWI: u64 = 45;
+
 /// Limite haute de la région BIOS (16 Ko) pour le suivi de la région
 /// d'exécution (protection BIOS — ADR-004 §2).
 const BIOS_EXEC_LIMIT: u32 = 0x4000;
@@ -404,9 +416,9 @@ impl<B: Bus> Cpu<B> {
                 }
                 CYCLES_PER_INSTRUCTION
             }
-            // HLE BIOS au Sprint 2 : pour l'instant l'instruction est ignorée
-            // (le PC a déjà avancé), ce qui laisse l'appelant continuer.
-            ArmKind::SoftwareInterrupt { comment } => self.exec_swi(comment),
+            // HLE BIOS (S2-07/S2-10/S2-14/S2-18) : le PC a déjà avancé,
+            // l'appelant continue au-delà du SWI.
+            ArmKind::SoftwareInterrupt { comment } => self.exec_swi(comment, fetch, false),
         }
     }
 
@@ -1223,8 +1235,10 @@ impl<B: Bus> Cpu<B> {
                 CYCLES_PER_INSTRUCTION
             }
 
-            // HLE BIOS au Sprint 2 : ignorée, le PC a déjà avancé.
-            ThumbKind::SoftwareInterrupt { comment } => self.exec_swi(u32::from(comment)),
+            // HLE BIOS (S2-18) : ignorée, le PC a déjà avancé.
+            ThumbKind::SoftwareInterrupt { comment } => {
+                self.exec_swi(u32::from(comment), fetch, true)
+            }
         }
     }
 
@@ -1431,10 +1445,65 @@ impl<B: Bus> Cpu<B> {
         CYCLES_PER_INSTRUCTION
     }
 
-    /// HLE BIOS (tickets S2-07/S2-10/S2-14) : `Halt` (0x02), `IntrWait`
-    /// (0x04), `VBlankIntrWait` (0x05), `Div` (0x06), `DivArm` (0x07),
-    /// `Sqrt` (0x08), `ArcTan` (0x09), `ArcTan2` (0x0A), `CpuSet` (0x0B),
-    /// `CpuFastSet` (0x0C) — les autres appels restent des no-op explicites.
+    /// HLE BIOS (tickets S2-07/S2-10/S2-14/S2-18) : `Halt` (0x02),
+    /// `IntrWait` (0x04), `VBlankIntrWait` (0x05), `Div` (0x06), `DivArm`
+    /// (0x07), `Sqrt` (0x08), `ArcTan` (0x09), `ArcTan2` (0x0A), `CpuSet`
+    /// (0x0B), `CpuFastSet` (0x0C) — les autres appels restent des no-op
+    /// explicites.
+    ///
+    /// # Modèle de cycles (S2-18 lot B) — **ratifié ici**
+    ///
+    /// Oracle : `GBASwi16` de mGBA (`src/gba/bios.c`). Chaque SWI est
+    /// facturé **cycles = 1 (interne) + S du fetch + corps**, avec
+    ///
+    /// ```text
+    /// corps = fixe + N16(région programme) + refill retour + stall + copie
+    /// ```
+    ///
+    /// - **`fixe`** : la constante **`45`** du bloc `if (!useStall)` de
+    ///   `GBASwi16` (« 8 bit load for SWI # ») — elle approxime le
+    ///   prologue/épilogue du dispatch BIOS. **Exception 02/04/05** :
+    ///   `GBASwi16` y fait `ARMRaiseSWI(cpu); return;` et n'atteint **jamais**
+    ///   ce bloc ; on retient donc le seul rechargement d'entrée
+    ///   `ARMWritePC` = 2 (vecteur `08h`), le corps réel de la routine étant
+    ///   remplacé par le fast-forward S2-07 ;
+    /// - **`N16`** : `activeNonseqCycles16` de la **région du programme**
+    ///   (le `ldrb r12, [lr, #-2]` du prologue lit le commentaire du SWI
+    ///   *côté application*) ;
+    /// - **refill de retour** : `movs pc, lr` = `N + S` de la région du
+    ///   programme, dans le **mode de l'instruction** (ARM : `N32+S32`,
+    ///   Thumb : `N16+S16`) ;
+    /// - **`stall`** : `biosStall` des SWI mathématiques (voir
+    ///   [`crate::exec::stall_div`] / `stall_sqrt` / `stall_arctan`) ;
+    /// - **`copie`** : waitstates de `bus_copy`, mesurés sous **contexte
+    ///   BIOS** (le vrai `CpuSet` tourne depuis la BIOS — cf.
+    ///   [`Cpu::bus_copy`]).
+    ///
+    /// **Entrée (ancrage `+1` du cadrage §2.3, vérifié)** : le chemin sans
+    /// stall de mGBA **n'appelle pas** `ARMRaiseSWI` — il ne facture donc
+    /// *aucun* rechargement de pipeline vers le vecteur `08h`. Notre
+    /// ancien `CYCLES_PER_INSTRUCTION + branch_refill_cycles(0x08)` (= 3)
+    /// était donc de trop : le refill d'entrée est **retiré**, la base `45`
+    /// prend le relais. (Sur le chemin *à stall*, mGBA facture bien
+    /// `ARMRaiseSWI = 2`, mais ce `2` est déjà absorbé par l'égalité
+    /// `45 + stall ≡ (stall−18)&3 + 2 + <vrai BIOS> + StallCall`, vérifiée
+    /// cycle près sur les 120 colonnes SWI de `timing.c`.)
+    ///
+    /// **Ancrages** (`roms/mgba-suite/src/timing.c`) : « BIOS Sqrt »
+    /// ARM/ROM `0000` = **150**, ARM/WRAM = 146, ARM/IWRAM = **104** ;
+    /// « BIOS Division » ARM/IWRAM = **338**, « BIOS Division 2 » = **78**
+    /// (Δ 260) ; « BIOS Sqrt 3 » ARM/ROM = **1192** ; Thumb/IWRAM « BIOS
+    /// Sqrt » = **104**.
+    ///
+    /// **Résidu connu et documenté** : `CpuSet`/`CpuFastSet` prennent chez
+    /// mGBA le chemin `ARMRaiseSWI` + **vrai** routine BIOS (61 cycles
+    /// fixes, mesurés) là où la base `45` est une approximation du chemin
+    /// sans stall : la colonne « CpuSet » reste **16 cycles courte** (3437
+    /// au lieu de 3453, 3381 au lieu de 3397…), **uniformément** sur les 20
+    /// colonnes et les deux modes. Les contrats B3 ne pinçant que des
+    /// **deltas**, ce résidu est assumé : le couvrir exigerait une seconde
+    /// constante dérivée d'un comptage d'instructions `hle-bios.s`, non
+    /// d'un ajustement empirique (règle du projet).
     ///
     /// Les trois attentes (02/04/05) sont un **fast-forward en une
     /// instruction** (ADR-004 §3) : le temps est sauté par
@@ -1452,7 +1521,7 @@ impl<B: Bus> Cpu<B> {
     /// fenêtre entrent dans `attente` et le total retourné, comptés une
     /// seule fois. Le Halt (0x02) conserve la simple réplication du
     /// dispatch (contrat 5 de `tests/cpu_swi_halt.rs`).
-    fn exec_swi(&mut self, comment: u32) -> u64 {
+    fn exec_swi(&mut self, comment: u32, fetch: u32, thumb: bool) -> u64 {
         // Deux conventions de numéro : bits 16:23 (GBATEK, `swi 0x060000`)
         // et commentaire direct (< 0x100, certains assembleurs).
         let number = if comment < 0x100 {
@@ -1464,6 +1533,10 @@ impl<B: Bus> Cpu<B> {
         // Cycles d'attente fast-forward éventuels (S2-07) : inclus dans le
         // total retourné ci-dessous.
         let mut attente = 0_u64;
+        // `biosStall` des SWI mathématiques (S2-18 lot B) — cf. doc ci-dessus.
+        let mut stall = 0_u64;
+        // Waitstates de `bus_copy`, mesurés sous contexte BIOS (S2-18 lot B).
+        let mut copie = 0_u64;
 
         match number {
             // Halt (0x02) : suspend l'exécution jusqu'à `IE & IF ≠ 0`
@@ -1492,6 +1565,10 @@ impl<B: Bus> Cpu<B> {
             0x06 => {
                 let dividend = self.registers.get(0).unwrap_or(0);
                 let divisor = self.registers.get(1).unwrap_or(0);
+                // `biosStall` mGBA (`_Div`) : calculé sur les opérandes
+                // **bruts**, y compris diviseur nul (`clz(0) = 32`) — la
+                // sémantique *valeurs* de S2-14 reste intacte.
+                stall = stall_div(dividend, divisor);
                 let (quotient, remainder) = signed_div_mod(dividend, divisor);
                 let _ = self.registers.set(0, quotient);
                 let _ = self.registers.set(1, remainder);
@@ -1501,6 +1578,7 @@ impl<B: Bus> Cpu<B> {
             0x07 => {
                 let dividend = self.registers.get(1).unwrap_or(0);
                 let divisor = self.registers.get(0).unwrap_or(0);
+                stall = stall_div(dividend, divisor);
                 let (quotient, remainder) = signed_div_mod(dividend, divisor);
                 let _ = self.registers.set(0, quotient);
                 let _ = self.registers.set(1, remainder);
@@ -1508,14 +1586,17 @@ impl<B: Bus> Cpu<B> {
             }
             // Sqrt : racine carrée entière de r0 (Newton entier, déterministe).
             0x08 => {
-                let value = isqrt(self.registers.get(0).unwrap_or(0));
-                let _ = self.registers.set(0, value);
+                let value = self.registers.get(0).unwrap_or(0);
+                stall = stall_sqrt(value);
+                let root = isqrt(value);
+                let _ = self.registers.set(0, root);
             }
             // ArcTan (0x09) : r0 = tangente Q2.14 -> angle signé Q16,
             // r1 = rapport `t`, r3 = accumulateur du polynôme (mGBA
             // `_ArcTan` — GBATEK « BIOS Functions »).
             0x09 => {
                 let tangent = self.registers.get(0).unwrap_or(0) as i32;
+                stall = stall_arctan(tangent);
                 let (angle, ratio, accumulator) = arctan_polynomial(tangent);
                 let _ = self.registers.set(0, bits_of(angle));
                 let _ = self.registers.set(1, bits_of(ratio));
@@ -1527,7 +1608,8 @@ impl<B: Bus> Cpu<B> {
             0x0A => {
                 let x = self.registers.get(0).unwrap_or(0) as i32;
                 let y = self.registers.get(1).unwrap_or(0) as i32;
-                let (angle, ratio) = arctan2_bios(x, y);
+                let (angle, ratio, arctan_stall) = arctan2_bios(x, y);
+                stall = arctan_stall;
                 let _ = self.registers.set(0, angle);
                 if let Some(ratio) = ratio {
                     let _ = self.registers.set(1, bits_of(ratio));
@@ -1543,7 +1625,7 @@ impl<B: Bus> Cpu<B> {
                 let count = params & 0x001F_FFFF;
                 let fill = params & 0x0100_0000 != 0;
                 let wide = params & 0x0400_0000 != 0;
-                self.bus_copy(src, dst, count, fill, wide);
+                copie = self.bus_copy(src, dst, count, fill, wide);
             }
             // CpuFastSet (0x0C) : 32 bits uniquement — le GBA arrondit la
             // longueur AU-DESSUS au multiple de 8 mots (GBATEK).
@@ -1553,7 +1635,7 @@ impl<B: Bus> Cpu<B> {
                 let params = self.registers.get(2).unwrap_or(0);
                 let count = (params & 0x001F_FFFF).wrapping_add(7) & !7;
                 let fill = params & 0x0100_0000 != 0;
-                self.bus_copy(src, dst, count, fill, true);
+                copie = self.bus_copy(src, dst, count, fill, true);
             }
             _ => {}
         }
@@ -1568,17 +1650,61 @@ impl<B: Bus> Cpu<B> {
         // cette ligne, qui pose alors la valeur du retour à l'application.
         self.bus.note_swi();
 
-        // Entrée SWI = rechargement de pipeline vers le vecteur `08h`
-        // (mGBA `ARMRaiseSWI` : `ARMWritePC` = 2 + N + S du BIOS), **plus**
-        // le fast-forward d'attente S2-07 **et** les cycles de la fenêtre
-        // imbriquée éventuelle (04/05) : ces cycles sont avancés une fois
-        // par la fenêtre et **pré-billés** dans `pre_ticked` à la sortie —
-        // ce total est passé tel quel au `tick` de fin d'instruction, qui
-        // ne recompte que `total − pre_ticked` (ADR-004 §3, contrat 2 de
+        // Coût fixe du chemin BIOS (S2-18 lot B, cf. la tête de la fonction) :
+        // - **02/04/05** : `GBASwi16` y fait `ARMRaiseSWI(cpu); return;` —
+        //   il **n'atteint jamais** le bloc `45`. On retient donc le seul
+        //   rechargement d'entrée `ARMWritePC` (= 2 sur la région BIOS,
+        //   cf. [`Bus::branch_refill_cycles`] vecteur `08h`) ; le corps
+        //   réel de la routine (dont la boucle d'attente) est remplacé par
+        //   le fast-forward S2-07 ;
+        // - **tous les autres** (dont CpuSet/CpuFastSet, `_ => {}` et les
+        //   SWI mathématiques) : la constante `45` du bloc
+        //   `if (!useStall)` de mGBA. Le rechargement d'entrée vers le
+        //   vecteur `08h` n'y est **plus** facturé (ancrage « entrée » du
+        //   cadrage §2.3, vérifié : mGBA ne l'applique qu'au chemin à
+        //   stall, où il est déjà absorbé par `45 + stall`).
+        let fixe = if matches!(number, 0x02 | 0x04 | 0x05) {
+            self.bus.branch_refill_cycles(0x0000_0008, false)
+        } else {
+            BASE_HLE_SWI
+        };
+        // Corps HLE : coût fixe + `N16` (prologue) + refill de retour
+        // `movs pc, lr` + `biosStall` + copie, **plus** le fast-forward
+        // d'attente S2-07 et les cycles de la fenêtre imbriquée éventuelle
+        // (04/05) : ces cycles sont avancés une fois par la fenêtre et
+        // **pré-billés** dans `pre_ticked` à la sortie — ce total est passé
+        // tel quel au `tick` de fin d'instruction, qui ne recompte que
+        // `total − pre_ticked` (ADR-004 §3, contrat 2 de
         // `tests/cpu_swi_nested.rs`).
         CYCLES_PER_INSTRUCTION
-            .saturating_add(self.bus.branch_refill_cycles(0x0000_0008, false))
+            .saturating_add(fixe)
+            .saturating_add(self.nonseq16(fetch))
+            .saturating_add(self.refill_retour(fetch, thumb))
+            .saturating_add(stall)
+            .saturating_add(copie)
             .saturating_add(attente)
+    }
+
+    /// `activeNonseqCycles16` (**N16**) de la région d'exécution `fetch` —
+    /// le second terme du corps HLE (« 8 bit load for SWI # » de mGBA,
+    /// `GBASwi16`). Dérivé sans nouveau contrat de trait : la pénalité
+    /// `N − S` en 16 bits ([`Bus::access_penalty_cycles`]) plus le `S` 16
+    /// bits du fetch ([`Bus::fetch_cycles`]) donnent exactement `N16`.
+    fn nonseq16(&mut self, fetch: u32) -> u64 {
+        self.bus
+            .access_penalty_cycles(fetch, true)
+            .saturating_add(self.bus.fetch_cycles(fetch, true))
+    }
+
+    /// Refill de retour `movs pc, lr` : `N + S` de la **région du
+    /// programme**, dans le mode de l'instruction (mGBA, fin de
+    /// `GBASwi16` : `activeNonseq/SeqCycles32` en ARM, `…16` en Thumb).
+    /// [`Bus::branch_refill_cycles`] rend `2 + N + S` (les deux mots du
+    /// pipeline) : le `2` appartient au branchement, pas au retour.
+    fn refill_retour(&mut self, fetch: u32, thumb: bool) -> u64 {
+        self.bus
+            .branch_refill_cycles(fetch, thumb)
+            .saturating_sub(2)
     }
 
     /// **Fast-forward d'attente** (S2-07, ADR-004 §3) : fait avancer le
@@ -1847,10 +1973,10 @@ impl<B: Bus> Cpu<B> {
         compte
     }
 
-    /// Exécute le HLE `CpuSet`/`CpuFastSet` (ticket S2-10) : `count` unités
-    /// de 4 octets (`wide`) ou de 2 octets, `fill` répète la première unité
-    /// source (bit 24). Les registres `r0..r2` sont inchangés (GBATEK : « no
-    /// return value »).
+    /// Exécute le HLE `CpuSet`/`CpuFastSet` (ticket S2-10, cycles S2-18 lot
+    /// B) : `count` unités de 4 octets (`wide`) ou de 2 octets, `fill`
+    /// répète la première unité source (bit 24). Les registres `r0..r2` sont
+    /// inchangés (GBATEK : « no return value »).
     ///
     /// Sémantique matérielle (GBATEK « BIOS Memory Copy » + « ARM CPU Memory
     /// Alignments ») :
@@ -1861,8 +1987,36 @@ impl<B: Bus> Cpu<B> {
     /// - **source atteignant le BIOS area** (`00000000h-01FFFFFFh`) :
     ///   rejet silencieux (GBATEK « BIOS Memory Copy », cf. `bus_copy`).
     ///
-    /// Le coût en cycles n'est pas modélisé (waitstates : S2-12).
-    fn bus_copy(&mut self, src: u32, dst: u32, count: u32, fill: bool, wide: bool) {
+    /// # Coûts sous **contexte BIOS** (B3, S2-18 lot B)
+    ///
+    /// Chez mGBA, `CpuSet`/`CpuFastSet` ne passent pas par le bloc HLE :
+    /// `GBASwi16` appelle `ARMRaiseSWI()` et le **vrai** `hle-bios.s`
+    /// exécute la routine depuis la région BIOS. Conséquences matérielles,
+    /// toutes reproduites ici :
+    ///
+    /// - **aucun crédit du buffer de prefetch** — `GBAMemoryStall` teste
+    ///   `activeRegion >= GBA_REGION_ROM0`, et l'active region est le BIOS
+    ///   (contrat B3a : les colonnes `...` et `P..` de `timing.c` sont
+    ///   identiques, 3453 = 3453) ;
+    /// - **pénalité `N − S` nulle** — `*_POST_BODY` se calcule sur la région
+    ///   *active* (BIOS : 0), pas sur la région du programme (contrat B3b :
+    ///   Δ ROM−IWRAM = 21, EWRAM−IWRAM = 17, ROM−EWRAM = 4) ;
+    /// - les attentes des accès restent celles de la **zone touchée**
+    ///   (`region_waits(addr)`), donc la linéarité en la longueur (B3c :
+    ///   0x100 demi-mots EWRAM = 0x100 × 7).
+    ///
+    /// **Mécanisme + savestate** : la bascule de contexte est enfermée dans
+    /// la paire LIFO [`Bus::enter_nested_execution`] /
+    /// [`Bus::exit_nested_execution`] — `exec_pc`, le fil d'eau prefetch,
+    /// l'état BIOS, le compteur d'accès et la fenêtre S2-16 sont
+    /// restaurés **avant** le retour au scheduler ; aucun état transitoire
+    /// ne survit à l'instruction (pile vide en frontière d'instruction,
+    /// contrat Time-Travel). Les cycles d'accès de la copie sont consommés
+    /// **à l'intérieur** de la fenêtre (c'est là que le contexte BIOS
+    /// s'applique) et rendus au total de l'appelant.
+    ///
+    /// Renvoie les cycles d'accès de la copie (0 si rejetée).
+    fn bus_copy(&mut self, src: u32, dst: u32, count: u32, fill: bool, wide: bool) -> u64 {
         // GBATEK « BIOS Memory Copy » : « silently reject to do anything if
         // the source start or end addresses are reaching into the BIOS
         // area » — la *BIOS area* couvre le slot complet
@@ -1872,11 +2026,21 @@ impl<B: Bus> Cpu<B> {
         // (`GBALoadBad` ≠ 0 chez mGBA). Le débordement (fin < début)
         // recule jusqu'à l'adresse 0 : rejet aussi.
         const BIOS_AREA_END: u32 = 0x0200_0000;
+        // Adresse-symbole du contexte d'exécution « la routine `CpuSet`
+        // tourne en BIOS » : toute adresse `00000000h-01FFFFFFh` donne les
+        // waitstates BIOS (0/0/0/0) et disqualifie le prefetch — on retient
+        // le vecteur `08h`, position matérielle du dispatch SWI.
+        const CONTEXTE_BIOS: u32 = 0x0000_0008;
         let unit = if wide { 4_u32 } else { 2_u32 };
         let end = src.wrapping_add(count.wrapping_mul(unit));
         if src < BIOS_AREA_END || (end < src && end > 0) {
-            return;
+            return 0;
         }
+
+        // Bascule de contexte (paire LIFO — cf. la doc de la fonction).
+        self.bus.enter_nested_execution();
+        self.bus.set_exec_context(CONTEXTE_BIOS, false);
+        self.bus.set_bios_exec(true, 0);
 
         if wide {
             // 32 bits : LDMIA/STMIA — alignement forcé vers le bas.
@@ -1910,6 +2074,14 @@ impl<B: Bus> Cpu<B> {
                 to = to.wrapping_add(2);
             }
         }
+
+        // Consommation des accès **sous contexte BIOS** (pas de prefetch,
+        // pénalité nulle), puis fermeture de la fenêtre : le compteur est
+        // re-mis à l'état d'entrée, ces cycles ne sont donc plus comptés
+        // nulle part ailleurs — on les rend au total de l'appelant.
+        let cout = self.bus.take_access_cycles();
+        self.bus.exit_nested_execution();
+        cout
     }
 
     /// Lecture `LDRH` du HLE `CpuSet` : adresse paire = `read16` ; adresse
@@ -2038,6 +2210,137 @@ fn isqrt(value: u32) -> u32 {
     current
 }
 
+// ============================================================================
+// `biosStall` des SWI mathématiques (S2-18 lot B) — portage de mGBA
+// `src/gba/bios.c` : ces routines sont facturées **données-dépendantes**,
+// jamais par une constante plate. Aucun effet de bord : fonctions pures.
+// ============================================================================
+
+/// Attente `_Div` / `_DivArm` (mGBA `bios.c`, `_Div`) :
+/// `stall = 4 /* prologue */ + 13×loops + 7 /* epilogue */` avec
+/// `loops = max(1, clz32(denom) − clz32(num))`.
+///
+/// `clz` = [`u32::leading_zeros`] (standard, déterministe). La soustraction
+/// est **saturante** : `clz(denom) − clz(num)` négatif (diviseur de poids
+/// fort) retombe à 0 puis `max(1)` garantit au moins une boucle, exactement
+/// comme le `if (loops < 1) loops = 1;` de mGBA. Diviseur nul :
+/// `clz(0) = 32` — la sémantique *valeurs* de S2-14 (`+1`/`−1`, reste =
+/// dividende) est **inchangée**, seuls les cycles varient (BIOS math
+/// 615/615 conservé).
+///
+/// Ancrages : `(num, denom) = (0x12345678, 0xFF)` → `24 − 3 = 21` boucles →
+/// stall **284** ; `(0xFF, 0x12345678)` → `3 − 24 < 1` → 1 boucle → stall
+/// **24** ; Δ = `13 × 20` = **260** (contrat B1, « BIOS Division » 398 −
+/// « BIOS Division 2 » 138).
+fn stall_div(dividend: u32, divisor: u32) -> u64 {
+    let boucles = divisor
+        .leading_zeros()
+        .saturating_sub(dividend.leading_zeros())
+        .max(1);
+    4_u64
+        .saturating_add(13_u64.saturating_mul(u64::from(boucles)))
+        .saturating_add(7)
+}
+
+/// Attente `_Sqrt` (mGBA `bios.c`, `_Sqrt`) — portage fidèle, entiers seuls.
+///
+/// - `x = 0` → retour immédiat **53** ;
+/// - sinon `15`, puis `+6` par itération de la phase de bornage (poids
+///   fort), puis par tour : `+6` (ouverture), `+5` (doublement de `lower`),
+///   `+8` (soustraction de `upper`).
+///
+/// Ancrages : `Sqrt(0) = 53`, `Sqrt(0xFF) = 168`,
+/// `Sqrt(0x12345678) = 1084` — Δ B2 = `1084 − 53` = **1031**.
+fn stall_sqrt(value: u32) -> u64 {
+    if value == 0 {
+        return 53;
+    }
+    let mut cycles: u64 = 15;
+    let mut upper = value;
+    let mut bound: u32 = 1;
+    // Phase de bornage : `bound` double, `upper` se divise — `bound` atteint
+    // au plus `2^17` avant la rencontre (x < 2^32), aucun débordement.
+    while bound < upper {
+        upper >>= 1;
+        bound = bound.wrapping_shl(1);
+        cycles = cycles.saturating_add(6);
+    }
+    loop {
+        cycles = cycles.saturating_add(6);
+        upper = value;
+        let mut accum: u32 = 0;
+        let mut lower = bound;
+        loop {
+            cycles = cycles.saturating_add(5);
+            let precedent = lower;
+            if lower <= upper >> 1 {
+                lower = lower.wrapping_shl(1);
+            }
+            if precedent >= upper >> 1 {
+                break;
+            }
+        }
+        loop {
+            cycles = cycles.saturating_add(8);
+            accum = accum.wrapping_shl(1);
+            if upper >= lower {
+                accum = accum.wrapping_add(1);
+                upper -= lower;
+            }
+            if lower == bound {
+                break;
+            }
+            lower >>= 1;
+        }
+        let precedent = bound;
+        bound = bound.wrapping_add(accum) >> 1;
+        if bound >= precedent {
+            break;
+        }
+    }
+    cycles
+}
+
+/// Attente d'une multiplication (`_mulWait` de mGBA `bios.c`) : 1, 2, 3 ou
+/// 4 cycles selon la longueur du **mot signé** — 1 si les poids forts sont
+/// tous identiques (0 ou −1 sur 8 bits), 2 sur 16, 3 sur 24, sinon 4.
+fn mul_wait(produit: i32) -> u64 {
+    let bits = u32::from_ne_bytes(produit.to_ne_bytes());
+    if bits & 0xFFFF_FF00 == 0xFFFF_FF00 || bits & 0xFFFF_FF00 == 0 {
+        1
+    } else if bits & 0xFFFF_0000 == 0xFFFF_0000 || bits & 0xFFFF_0000 == 0 {
+        2
+    } else if bits & 0xFF00_0000 == 0xFF00_0000 || bits & 0xFF00_0000 == 0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Attente `_ArcTan` (mGBA `bios.c`, `_ArcTan`) : `37 + Σ` des huit
+/// `_mulWait` du polynôme de Horner Q14 — le premier sur `i*i`, le second
+/// sur `0xA9 * a`, les six suivants sur `b*a` (le septième coefficient
+/// `0xA2F9` est calculé mais **plus** multiplié, comme en C).
+///
+/// Ancrage : `_ArcTan(0xFF)` = **53** — même stall que `_Sqrt(0)` (B2 :
+/// l'égalité `coût(Sqrt(0)) == coût(ArcTan(0xFF))` est un ancrage, pas un
+/// accident).
+fn stall_arctan(tangent: i32) -> u64 {
+    let mut cycles: u64 = 37;
+    let carre = tangent.wrapping_mul(tangent);
+    cycles = cycles.saturating_add(mul_wait(carre));
+    let a = -(carre >> 14);
+    let produit = 0xA9_i32.wrapping_mul(a);
+    cycles = cycles.saturating_add(mul_wait(produit));
+    let mut b = (produit >> 14).wrapping_add(0x390);
+    for coefficient in [0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9] {
+        let suivant = b.wrapping_mul(a);
+        cycles = cycles.saturating_add(mul_wait(suivant));
+        b = (suivant >> 14).wrapping_add(coefficient);
+    }
+    cycles
+}
+
 /// Coefficients du polynôme de Horner Q14 de la routine BIOS `ArcTan`
 /// (mGBA `_ArcTan`, `src/gba/bios.c`) : les 7 ajouts successifs après le
 /// terme de départ `0xA9`.
@@ -2085,20 +2388,22 @@ fn arctan_ratio(numerator: i32, denominator: i32) -> i32 {
 }
 
 /// Évalue la routine BIOS `ArcTan2` (SWI 0x0A) et renvoie
-/// `(r0, Some(r1))` — l'angle **non signé sur 16 bits** (mGBA tronque le
-/// retour `int16_t` puis étend vers le haut : `0x0000AD1C` et non
-/// `0xFFFFAD1C`) et le rapport `r1`, qui n'est **jamais modifié sur les
-/// axes** (mGBA ne passe à `_ArcTan` que les secteurs à rapport).
+/// `(r0, Some(r1), stall)` — l'angle **non signé sur 16 bits** (mGBA tronque
+/// le retour `int16_t` puis étend vers le haut : `0x0000AD1C` et non
+/// `0xFFFFAD1C`), le rapport `r1`, qui n'est **jamais modifié sur les axes**
+/// (mGBA ne passe à `_ArcTan` que les secteurs à rapport), et l'attente
+/// `biosStall` (S2-18 lot B) : **11** sur les axes, sinon le stall du
+/// `_ArcTan` du rapport (mGBA `_ArcTan2`).
 ///
 /// Secteurs (mGBA `_ArcTan2`) : le rapport se fait sur `y/x` quand `|x|` est
 /// le plus grand, sinon sur `x/y` ; `offset`/`subtract` portent la
 /// correction de quadrant (`+0x8000`, `+0x10000`, `0x4000-`, `0xC000-`).
-fn arctan2_bios(x: i32, y: i32) -> (u32, Option<i32>) {
+fn arctan2_bios(x: i32, y: i32) -> (u32, Option<i32>, u64) {
     if y == 0 {
-        return (if x >= 0 { 0 } else { 0x8000 }, None);
+        return (if x >= 0 { 0 } else { 0x8000 }, None, 11);
     }
     if x == 0 {
-        return (if y >= 0 { 0x4000 } else { 0xC000 }, None);
+        return (if y >= 0 { 0x4000 } else { 0xC000 }, None, 11);
     }
 
     let (numerator, denominator, offset, subtract): (i32, i32, i32, bool) = if y >= 0 {
@@ -2125,7 +2430,9 @@ fn arctan2_bios(x: i32, y: i32) -> (u32, Option<i32>) {
         (x << 14, y, 0xC000, true)
     };
 
-    let (angle, ratio, _) = arctan_polynomial(arctan_ratio(numerator, denominator));
+    let rapport = arctan_ratio(numerator, denominator);
+    let (angle, ratio, _) = arctan_polynomial(rapport);
+    let stall = stall_arctan(rapport);
     let value = if subtract {
         offset.wrapping_sub(angle)
     } else {
@@ -2133,7 +2440,7 @@ fn arctan2_bios(x: i32, y: i32) -> (u32, Option<i32>) {
     };
     // mGBA renvoie un `int16_t` (troncature) étendu vers le haut : masque
     // sur les 16 bits de poids faible, sans conversion de signe.
-    (bits_of(value) & 0xFFFF, Some(ratio))
+    (bits_of(value) & 0xFFFF, Some(ratio), stall)
 }
 
 /// Additionne un offset signé à une base sans conversion de signe.
@@ -2622,6 +2929,89 @@ mod tests {
         assert_eq!(
             frais.profondeur_imbriquee, 0,
             "compteur transitoire retombé à zéro à la fermeture"
+        );
+    }
+
+    // ========================================================================
+    // Helpers `biosStall` (S2-18 lot B) — ancrages mGBA `src/gba/bios.c`
+    // ========================================================================
+
+    /// B1 : `stall = 4 + 13×loops + 7`, `loops = max(1, clz(denom)−clz(num))`
+    /// — les deux ancrages du cadrage et leur Δ (« BIOS Division » 398 −
+    /// « BIOS Division 2 » 138 = 260).
+    #[test]
+    fn stall_div_reproduit_les_ancrages_mgba() {
+        assert_eq!(
+            stall_div(0x1234_5678, 0xFF),
+            284,
+            "clz(0xFF) − clz(0x12345678) = 24 − 3 = 21 boucles"
+        );
+        assert_eq!(
+            stall_div(0xFF, 0x1234_5678),
+            24,
+            "clz négatif → borné à 1 boucle (mGBA `if (loops < 1)`)"
+        );
+        assert_eq!(
+            stall_div(0x1234_5678, 0xFF) - stall_div(0xFF, 0x1234_5678),
+            260,
+            "Δ = 13 × Δloops = 13 × 20 (contrat B1)"
+        );
+        // Garde diviseur nul : `clz(0) = 32`, au moins une boucle — les
+        // *valeurs* (S2-14) ne dépendent pas de cette fonction.
+        assert_eq!(stall_div(0, 0), 24, "diviseur nul : 1 boucle");
+        assert_eq!(stall_div(0x1234_5678, 0), 4 + 13 * 29 + 7, "clz(0) = 32");
+    }
+
+    /// B2 : `_Sqrt` — portage fidèle du Newton entier de mGBA.
+    #[test]
+    fn stall_sqrt_reproduit_les_ancrages_mgba() {
+        assert_eq!(stall_sqrt(0), 53, "retour immédiat mGBA `*cycles = 53`");
+        assert_eq!(stall_sqrt(0xFF), 168, "ancrage « BIOS Sqrt 2 »");
+        assert_eq!(
+            stall_sqrt(0x1234_5678),
+            1084,
+            "ancrage « BIOS Sqrt 3 » (Δ 1084 − 53 = 1031, contrat B2)"
+        );
+        assert_eq!(stall_sqrt(0x1234_5678) - stall_sqrt(0), 1031, "B2");
+    }
+
+    /// B2 : `_ArcTan(0xFF) = 53` partage le stall de `_Sqrt(0)` — l'égalité
+    /// est un ancrage du cadrage (« BIOS ArcTan » = « BIOS Sqrt » = 150),
+    /// pas un accident.
+    #[test]
+    fn stall_arctan_partage_le_stall_de_sqrt_nul() {
+        assert_eq!(stall_arctan(0xFF), 53, "37 + 8 × _mulWait = 37 + 16");
+        assert_eq!(stall_arctan(0xFF), stall_sqrt(0), "53 = 53");
+    }
+
+    /// `_mulWait` : longueur du mot signé (1 / 2 / 3 / 4).
+    #[test]
+    fn mul_wait_suit_la_longueur_du_mot_signe() {
+        assert_eq!(mul_wait(0), 1, "0 sur 32 bits");
+        assert_eq!(mul_wait(-1), 1, "−1 sur 32 bits");
+        assert_eq!(mul_wait(0x0000_FE01), 2, "zéro sur les poids forts 16");
+        assert_eq!(mul_wait(-507), 2, "idem, signé (0xFFFFFE05)");
+        assert_eq!(mul_wait(0x00FF_0000), 3, "zéro sur le poids fort 8");
+        assert_eq!(mul_wait(0x1234_5678), 4, "aucune coïncidence");
+    }
+
+    /// `_ArcTan2` : **11** cycles sur les axes (le rapport n'est pas
+    /// calculé), sinon report du stall du rapport.
+    #[test]
+    fn arctan2_bios_facture_11_sur_les_axes() {
+        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            assert_eq!(
+                arctan2_bios(x, y).2,
+                11,
+                "axe (x = {x}, y = {y}) : stall 11 (mGBA `_ArcTan2`)"
+            );
+        }
+        // Hors axe : le stall est celui du `_ArcTan` du rapport.
+        let (_, _, stall) = arctan2_bios(0x4000, 0x1000);
+        assert_eq!(
+            stall,
+            stall_arctan(arctan_ratio(0x1000 << 14, 0x4000)),
+            "le stall hors axe est bien celui du rapport y/x"
         );
     }
 }

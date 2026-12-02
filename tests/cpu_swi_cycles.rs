@@ -17,8 +17,12 @@
 //!
 //! Fichier **nouveau** (et non extension de `cpu_swi.rs`) : ce dernier verrouille
 //! la sémantique *valeurs* du HLE en **15 tests verts** — les contrats de
-//! *cycles* sont des specs `#[ignore = "WIP"]` qui doivent rester isolées
-//! (aucun test vert existant n'est touché, cf. `tests/README.md` §règles).
+//! *cycles* étaient des specs `#[ignore = "WIP"]` isolées (aucun test vert
+//! existant n'est touché, cf. `tests/README.md` §règles).
+//!
+//! **Statut (audit PR #47)** : **GREEN 7/7** — les 7 `#[ignore = "WIP"]`
+//! ont été retirés par la PR d'implémentation `feat/mem-swi-cycles`
+//! (`tests/README.md` §règles 3, retrait autorisé après livraison).
 //!
 //! # Contrats (7 tests, 4 familles)
 //!
@@ -37,11 +41,12 @@
 //! - **B4** (2 tests) `swi_sans_stall_*` : base HLE + refill de retour —
 //!   delta ROM − IWRAM = **21** (ARM) / **12** (Thumb).
 //!
-//! Exécution : `cargo test --test cpu_swi_cycles -- --ignored --nocapture`
-//! (**RED 7/7** constaté sur la base `d9e26a9` — messages `left`/`right`
-//! rapportés dans l'audit ; l'égalité B2 point 1 est déjà verte par accident
-//! — un coût constant satisfait l'égalité, c'est le Δ du point 2 qui tue la
-//! constante, d'où le couple des deux assertions).
+//! Exécution : `cargo test --test cpu_swi_cycles` (**GREEN 7/7** à la
+//! livraison, PR #47). Historique **RED 7/7** constaté sur la base
+//! `d9e26a9` — messages `left`/`right` rapportés dans l'audit ; l'égalité
+//! B2 point 1 était déjà verte par accident — un coût constant satisfait
+//! l'égalité, c'est le Δ du point 2 qui tue la constante, d'où le couple
+//! des deux assertions.
 
 mod common;
 
@@ -159,7 +164,6 @@ fn cout_premiere_instruction(cpu: &mut Cpu<FlatBus>) -> u64 {
 /// **RED** : aujourd'hui `exec_swi` rend `1 + refill(08h)` quel que soit le
 /// diviseur → les deux séquences coûtent identique (Δ mesuré 0).
 #[test]
-#[ignore = "WIP"]
 fn div_couts_sont_lineaires_en_13_fois_le_nombre_de_boucles() {
     // ldr r0, [pc, #8] ; ldr r1, [pc, #8] ; swi 0x060000 ; boucle ; pool.
     const LDR_R0: u32 = 0xE59F_0008; // -> word 4 (num)
@@ -222,7 +226,6 @@ fn div_couts_sont_lineaires_en_13_fois_le_nombre_de_boucles() {
 ///
 /// **RED** : coût constant aujourd'hui → Δ du point 2 mesuré à 0.
 #[test]
-#[ignore = "WIP"]
 fn sqrt_et_arctan_partagent_leur_cout_mais_pas_de_constante() {
     // Sqrt(0) : retour immédiat, stall = 53 (mGBA `_Sqrt`).
     let mut sqrt_nul = machine_rom(&[0xE3A0_0000, 0xEF08_0000]); // mov r0,#0 ; swi 0x080000
@@ -269,7 +272,6 @@ fn sqrt_et_arctan_partagent_leur_cout_mais_pas_de_constante() {
 /// BIOS** (prérequis technique du ticket — aujourd'hui `prefetch_stall`
 /// crédite le gros total d'accès, Δ mesuré **−19**).
 #[test]
-#[ignore = "WIP"]
 fn cpuset_couts_sont_independants_du_bit_prefetch() {
     let mut sans = machine_copie(ROM_BASE, SWI_CPUFASTSET_ARM, 0x100, 0x0000);
     let mut avec = machine_copie(ROM_BASE, SWI_CPUFASTSET_ARM, 0x100, 0x4000);
@@ -306,7 +308,6 @@ fn cpuset_couts_sont_independants_du_bit_prefetch() {
 /// **RED** aujourd'hui : Δ ROM−IWRAM mesuré 7 (corps constant + pénalité
 /// `N − S` de la région programme au lieu d'un contexte BIOS).
 #[test]
-#[ignore = "WIP"]
 fn cpuset_couts_varient_par_region() {
     let mut rom = machine_copie(ROM_BASE, SWI_CPUFASTSET_ARM, 0x100, 0x0000);
     let mut ewram = machine_copie(BASE_EWRAM, SWI_CPUFASTSET_ARM, 0x100, 0x0000);
@@ -354,7 +355,6 @@ fn cpuset_couts_varient_par_region() {
 /// ajoutée **une fois** dès qu'il y a accès → la marge du premier bloc
 /// (1794) excède celle du second (1792) de 2 cycles.
 #[test]
-#[ignore = "WIP"]
 fn cpuset_couts_sont_lineaires_en_la_longueur() {
     let mut nul = machine_copie(ROM_BASE, SWI_CPUSET_ARM, 0, 0x0000);
     let mut court = machine_copie(ROM_BASE, SWI_CPUSET_ARM, 0x100, 0x0000);
@@ -399,7 +399,6 @@ fn cpuset_couts_sont_lineaires_en_la_longueur() {
 /// IWRAM : tout vaut 0 → delta attendu **21** (aujourd'hui : delta = fetch
 /// seul = **5**).
 #[test]
-#[ignore = "WIP"]
 fn swi_sans_stall_facture_la_base_hle_et_le_refill_de_retour() {
     let mut rom = machine_rom(&[SWI_NEUTRE_ARM]);
     let mut iwram = machine_en(BASE_IWRAM, &[SWI_NEUTRE_ARM], false);
@@ -421,7 +420,6 @@ fn swi_sans_stall_facture_la_base_hle_et_le_refill_de_retour() {
 /// delta ROM − IWRAM = `N16(4) + N16 + S16(4 + 2) + fetch S16(2) = 12`
 /// (aujourd'hui : delta = fetch S16 seul = **2**).
 #[test]
-#[ignore = "WIP"]
 fn swi_sans_stall_thumb_facture_le_refill_de_retour_en_n16_s16() {
     let mut rom = machine_rom(&[SWI_NEUTRE_THUMB]);
     rom.registers_mut().set_flag(FLAG_T, true);
