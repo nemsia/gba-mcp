@@ -72,8 +72,9 @@ pub trait Bus {
     ///
     /// # Réveil associé
     ///
-    /// La boucle d'attente couple cet appel avec [`Bus::wake_pending`]
-    /// (GBATEK : « IE AND IF ≠ 0, IME don't care »).
+    /// La boucle d'attente couple cet appel avec [`Bus::wake_dispatchable`]
+    /// (S2-18 lot A : échéance de dispatch due ; sans échéance, délègue à
+    /// [`Bus::wake_pending`] — GBATEK : « IE AND IF ≠ 0, IME don't care »).
     ///
     /// Implémentation par défaut : [`Bus::tick`] — comportement exact pour
     /// les bus **sans fenêtre** d'exécution (bus de test : `tick` y est un
@@ -331,7 +332,14 @@ pub trait Bus {
     /// inchangés.
     fn note_swi(&mut self) {}
 
-    /// Ligne d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
+    /// **Ligne** d'interruption matérielle (`IME && (IE & IF)`, ticket S2-04).
+    ///
+    /// Sémantique de **latch** : `IF` est posé au cycle de la levée et cette
+    /// méthode le reflète **immédiatement**, sans appliquer la latence de
+    /// dispatch (S2-18 lot A : mGBA `GBATestIRQ` programme un événement
+    /// différé de 7 cycles, `GBA_IRQ_DELAY`). C'est le prédicat de *ligne*,
+    /// pas de *dispatch* : pour savoir si le CPU peut consommer l'instruction
+    /// courante pour entrer en IRQ, utiliser [`Bus::irq_dispatchable`].
     ///
     /// Implémentation par défaut : `false` — les bus sans contrôleur
     /// d'interruptions (`FlatBus`, bus de test) ne déclenchent jamais d'IRQ.
@@ -346,10 +354,11 @@ pub trait Bus {
     /// [`Bus::irq_pending`] (`IME && (IE & IF)`), l'état de `IME` est donc
     /// **indifférent** au réveil.
     ///
-    /// Retourne `true` quand l'attente doit prendre fin, c.-à-d. dès que
-    /// `IE & IF ≠ 0`. La boucle d'attente (`Cpu::exec_swi`) fait alors
-    /// avancer le temps par [`Bus::tick_during_instruction`] **sans
-    /// exécuter d'instruction** (fast-forward).
+    /// Sémantique de **ligne** : retourne `true` dès que `IE & IF ≠ 0`, sans
+    /// latence. Depuis S2-18 lot A, la boucle d'attente teste
+    /// [`Bus::wake_dispatchable`] (échéance de l'événement IRQ) ; ce prédicat
+    /// reste le repli quand aucune échéance n'est armée (bus de test, ligne
+    /// déjà haute).
     ///
     /// Implémentation par défaut : `true` — un bus sans contrôleur
     /// d'interruptions (bus de test) n'a aucune attente possible : le
@@ -364,5 +373,54 @@ pub trait Bus {
     /// d'attente est du ressort de l'appelant.
     fn wake_pending(&self) -> bool {
         true
+    }
+
+    /// **Dispatch d'IRQ dû** (S2-18 lot A, ADR-004 §3) : `true` quand le CPU
+    /// peut consommer l'instruction courante pour entrer en IRQ.
+    ///
+    /// mGBA ne dispatche pas une IRQ au cycle de la levée : `GBATestIRQ`
+    /// (`src/gba/gba.c` L591-597) programme l'événement `irqEvent` à
+    /// `GBA_IRQ_DELAY − cyclesLate` (`GBA_IRQ_DELAY = 7`, L28), et
+    /// `_triggerIRQ` (L1035-1047) ne lève l'IRQ qu'à l'échéance. Ce prédicat
+    /// est le point de décision du CPU (`Cpu::step_instruction`) : il exige
+    /// la **ligne** ([`Bus::irq_pending`]) **et** que l'échéance programmée
+    /// par la dernière levée soit atteinte — levée matérielle : `+7` cycles ;
+    /// écriture `IE`/`IF`/`IME` : `+6` cycles (`GBATestIRQ(gba, 1)`, le
+    /// cycle du store déjà consommé). Le latch `IF` reste immédiat.
+    ///
+    /// Sans échéance armée, le prédicat retombe sur la ligne : une ligne
+    /// déjà haute reste dispatchable (les bus sans timing et les bus de test
+    /// gardent leur comportement, et une ligne acquittée après l'échéance ne
+    /// bloque pas le CPU). Le masque `CPSR.I` reste du ressort du CPU.
+    ///
+    /// Implémentation par défaut : [`Bus::irq_pending`] — aucune latence
+    /// modélisée (bus sans contrôleur ou sans horloge). `MemoryMap` surcharge
+    /// avec l'échéance (implémentation `feat/*`) ; les quatre impls
+    /// existantes restent inchangées tant que le CPU n'appelle pas ce
+    /// prédicat.
+    fn irq_dispatchable(&self) -> bool {
+        self.irq_pending()
+    }
+
+    /// **Réveil d'attente dû** (S2-18 lot A, ADR-004 §3) : `true` quand la
+    /// boucle de fast-forward `Halt` / `IntrWait` / `VBlankIntrWait`
+    /// ([`Bus::tick_during_instruction`]) doit rendre la main.
+    ///
+    /// mGBA `_triggerIRQ` (`src/gba/gba.c` L1035-1047) réveille
+    /// (`halted = 0`) **à l'échéance** de l'événement IRQ, **avant** de
+    /// re-tester `IE & IF` : le réveil dépend donc de l'échéance, pas de
+    /// l'état de la ligne à cet instant. Une extinction de `IE & IF`
+    /// survenue entre la levée et l'échéance n'annule pas le réveil (elle
+    /// annule seulement l'entrée en IRQ, qui exige
+    /// [`Bus::irq_dispatchable`]).
+    ///
+    /// Sans échéance armée, le prédicat retombe sur la ligne
+    /// ([`Bus::wake_pending`]).
+    ///
+    /// Implémentation par défaut : [`Bus::wake_pending`] — les bus de test
+    /// gardent leur réveil immédiat. `MemoryMap` surcharge avec l'échéance
+    /// (implémentation `feat/*`).
+    fn wake_dispatchable(&self) -> bool {
+        self.wake_pending()
     }
 }
