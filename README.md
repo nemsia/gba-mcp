@@ -48,6 +48,7 @@ cargo bench --workspace
 | [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
 | [`.opencode/agents/`](./.opencode/agents/) | Agents OpenCode des 5 rôles (`@architect`, `@dev-core`, `@dev-media`, `@dev-mcp`, `@qa-reviewer`) : prompt système + périmètre appliqué par l'outil — `@architect`. | ✅ |
 | [`.opencode/commands/`](./.opencode/commands/) | Commande **`/ticket <id>`** : orchestre les 5 étapes du pipeline (profile `build`, fusion humaine) — `@architect`. | ✅ |
+| `opencode.json` | Config projet OpenCode : autorise l'orchestrateur à appeler `opencode api …` (`build`) pour créer la session dev et armer son `/goal` — `@architect`. | ✅ |
 | `Cargo.toml` | Racine du workspace : lints, dépendances partagées, membres — `@architect`. | ✅ |
 | `src/` | Crate racine `gba-emu` : conteneur de `tests/` et `benches/`, aucune logique d'émulation — `@qa-reviewer`, ADR-002. | ✅ |
 | `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)) — `@architect`. | ✅ |
@@ -67,6 +68,8 @@ cargo bench --workspace
 ## Workflow en 5 étapes
 
 Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & *squash and merge*.
+
+Aux étapes 3-4, une **variante `/goal`** (OpenCode ≥ 2.2.1) fait tourner une session dev dédiée jusqu'à `gate.sh` = 0 : l'orchestrateur crée le worktree, ouvre la session et arme le goal via l'API. Les portes de merge restent humaines et `/goal` n'est pas disponible dans `opencode run`.
 
 Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md).
 

@@ -48,6 +48,12 @@ cargo test --workspace -- --nocapture
 echo "SUCCÈS : Tous les garde-fous sont validés."
 ```
 
+> **Note — boucle `/goal` (étapes 3-4) :** `gate.sh` et la CI restent la
+> **seule vérité**. Le verdict du reviewer de goal (`done` / `continue` /
+> `blocked`) n'est qu'un **pilote de boucle** : il ne remplace aucun garde-fou
+> et ne vaut jamais validation d'une PR. En particulier, `done` ne remplace pas
+> le re-run indépendant de `gate.sh` par l'orchestrateur.
+
 ---
 
 ## 3. Contrôle d'intégrité des périmètres en CI

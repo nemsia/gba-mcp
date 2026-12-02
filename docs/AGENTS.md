@@ -51,3 +51,73 @@ Si une erreur de compilation, un avertissement Clippy ou un échec de test persi
 1. Arrête immédiatement de modifier le code.
 2. Documente le symptôme exact, l'hypothèse d'origine et le blocage rencontré dans un commentaire sur la tâche ou la Pull Request.
 3. Escalade vers `@architect` (si le blocage vient d'un contrat dans `gba-core`) ou vers le Chef de Projet.
+
+## Boucle goal (étapes 3-4 du pipeline)
+
+La commande native **`/goal`** (OpenCode **≥ 2.2.1**) fait tourner une session
+jusqu'à ce qu'un reviewer juge l'objectif atteint. L'orchestrateur `/ticket`
+l'arme via l'API : `POST /api/session/<ID>/command` avec
+`{"name":"goal","text":"<objectif court>"}` — le nom est **`goal`**, sans slash.
+`/goal` n'existe pas dans `opencode run` (mode non interactif) ; l'API est le
+chemin scriptable.
+
+### Cadre d'exécution
+
+L'orchestrateur crée une session `@dev-*` **dans le worktree** de la branche
+`feat/<crate>-<sujet>` (ou `fix/…`) et y arme le goal. La session ne change ni
+de branche ni de worktree ; elle **commite** sur sa branche (Conventional
+Commits) mais ne pousse pas, n'ouvre pas de PR et ne merge pas — c'est
+l'orchestrateur qui s'en charge à l'étape 5.
+
+### Critère done
+
+`./scripts/gate.sh` = 0 (fmt, clippy `-D warnings`, check
+`--no-default-features`, tests). Le verdict du reviewer ne suffit **jamais** :
+il pilote la boucle, il ne valide pas la livraison.
+
+### Pilotage
+
+Le reviewer du goal rend `done`, `continue` ou `blocked`. `done` ne vaut que si
+les preuves (sorties de commandes, diffs) montrent `gate.sh` = 0 ; `blocked`
+met le goal en pause et déclenche l'escalade. `gate.sh` et la CI restent les
+**seuls juges** ; le reviewer n'est qu'un pilote.
+
+### Interdictions
+
+- Ne modifier, supprimer ou reformuler **aucune assertion** dans `tests/` ; seul
+  le retrait d'un `#[ignore]` des tests ciblés est autorisé.
+- Aucun fichier hors du périmètre du rôle (voir « Équipe et cloisonnement »).
+- `crates/gba-core/` intouchable (évolution par `@architect` sur `arch/*`).
+- Zéro `.unwrap()` / `.expect()` / `panic!()` dans `crates/*`.
+- GBATEK reste la source de vérité matérielle.
+
+### Escalade (3 échecs identiques)
+
+Si le **même** échec de `gate.sh` persiste **3 fois de suite** :
+
+1. Arrête-toi (pas de 4ᵉ contournement).
+2. Documente le symptôme exact, l'hypothèse d'origine et le blocage.
+3. Conclus pour que le reviewer rende `blocked` → le goal passe en **pause**.
+4. Escalade vers `@architect` (contrat `gba-core`) ou vers le Chef de Projet.
+
+### Fin de boucle
+
+Quand `gate.sh` = 0, rédige un **résumé final visible** : tentatives, échecs,
+décisions, fichiers touchés. Les continuations du goal n'apparaissent pas dans
+la timeline ; ce résumé est la trace laissée à l'audit.
+
+### Portes humaines
+
+Un goal ne franchit **jamais** une étape à merge humain :
+
+- étape 2 (validation et fusion des tests TDD sur `main`) ;
+- étape 5 (*squash and merge* de la PR).
+
+Il s'arrête ou se met en pause **avant** la porte ; la reprise est humaine.
+`gate.sh` vert ne vaut pas autorisation de merge.
+
+### Reprise après redémarrage
+
+Un redémarrage du service met les goals actifs en **pause**. Reprendre avec
+`/goal resume` (ou `{"name":"goal","text":"resume"}` via l'API) ; ne pas
+relancer un nouvel objectif par-dessus.

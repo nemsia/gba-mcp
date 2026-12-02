@@ -1,0 +1,58 @@
+# ADR-005 : Boucle `/goal` pour les étapes 3-4 du pipeline
+
+- **Date :** 2026-12-02
+- **Statut :** Accepté
+- **Auteur :** `@architect`
+- **Périmètre :** `.opencode/commands/ticket.md`, `.opencode/agents/qa-reviewer.md`,
+  `docs/AGENTS.md`, `docs/workflow/`, `README.md`, `opencode.json` — **aucun
+  crate Rust**.
+
+## Contexte
+
+OpenCode **≥ 2.2.1** fournit une commande native **`/goal`** qui fait tourner une
+session jusqu'à ce qu'un reviewer juge l'objectif atteint (`done` / `continue` /
+`blocked`). Le pipeline en 5 étapes ([`git-workflow.md`](../../workflow/git-workflow.md) §3)
+impose que l'humain ne lance que **`/ticket <id>`** ; l'orchestrateur doit créer
+le worktree, la session dev et armer le goal **sans copier-coller**.
+
+## Décision
+
+1. **Option A — l'orchestrateur arme le goal via l'API.** À l'étape 3, `build`
+   crée le worktree, ouvre une session `@dev-*` dans ce worktree puis appelle
+   `POST /api/session/<ID>/command` avec
+   `{"name":"goal","text":"<objectif court>"}`. L'humain ne fait que lire l'ID
+   de session et dire « gate vert ».
+2. **Nom de commande : `goal`, sans slash.** Vérifié sur OpenCode v2.4.2 :
+   `GET /api/command` renvoie `name: "goal"` ; l'UI Desktop envoie elle aussi
+   `name: "goal"`. La variante `/goal` n'est qu'un affichage.
+3. **Kickoff sur session neuve : oui.** Vérifié sur v2.4.2 : la commande écrit
+   un message `synthetic` (`metadata.source = "goal"`), ce qui démarre
+   l'exécution sans message préalable. Le `GET /api/session/<ID>/context` sert
+   de contrôle ; si la `location` est encore froide, la commande peut être
+   acceptée sans effet — renvoyer **une fois** le goal.
+4. **Worktree : `worktree_create` ne crée pas de branche.** Vérifié sur v2.4.2 :
+   l'outil natif crée un worktree en **HEAD détaché** (il ne passe que `name` à
+   `POST /api/worktree`, jamais `branch`). Pour respecter
+   `feat/<crate>-<sujet>`, matérialiser la branche avec
+   `git -C <dir> switch -c …`, ou utiliser le fallback
+   `git worktree add -b feat/<crate>-<sujet> <dir> main`.
+5. **Invariant : un goal ne franchit jamais une porte humaine.** Les merges des
+   étapes 2 et 5 restent humains ; un goal s'arrête ou se met en pause avant.
+6. **Le reviewer n'est qu'un pilote.** `gate.sh` (re-run indépendant par
+   l'orchestrateur à l'étape 4) et la CI restent les seuls juges.
+7. **Escalade :** même échec gate **3 fois de suite** → `blocked` → goal en
+   pause → escalade `@architect` (contrat `gba-core`) ou Chef de Projet. Un
+   redémarrage du service met les goals actifs en pause ; `/goal resume`.
+
+## Conséquences
+
+- **Prérequis :** OpenCode ≥ 2.2.1. `/goal` n'est **pas** disponible dans
+  `opencode run` (mode non interactif) ; l'API est le chemin scriptable.
+- **Permission :** `opencode.json` autorise la ressource shell brute
+  `opencode api *` pour `build`. Les appels API doivent rester des commandes
+  **isolées** (pas de `cd … &&`, pas de pipe), sinon la règle ne matche pas.
+- **Traçabilité :** les continuations du goal sont cachées de la timeline ; le
+  protocole impose un **résumé final visible** (tentatives, échecs, décisions,
+  fichiers touchés).
+- **Aucun impact Rust :** contrats, crates et CI inchangés ; `gate.sh` reste
+  vert par construction (éditions docs/config).
