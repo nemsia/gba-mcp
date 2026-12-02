@@ -230,6 +230,69 @@ pub struct MemoryMap {
     /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
     /// tests *I/O read*).
     open_bus: u16,
+    /// **Pile de fenêtres d'exécution imbriquées** (ticket count-up, contrat
+    /// PR #41, ADR-004 §3) : instantanés LIFO posés par
+    /// [`Bus::enter_nested_execution`] et consommés par
+    /// [`Bus::exit_nested_execution`]. Vide à toute frontière de
+    /// sérialisation (la fenêtre est toujours restaurée avant le retour au
+    /// scheduler) — le champ n'est donc transitoire comme l'est son
+    /// contenu, mais dérive serde au cas où un état déséquilibré serait
+    /// capturé (règle du dépôt : tout champ sérialisable).
+    fenetres: Vec<FenetreImbree>,
+}
+
+/// Instantané d'une **fenêtre d'exécution imbriquée** (PR #41, ADR-004 §3).
+///
+/// Inventaire complet (audit PR #40 §3 + revue des champs de
+/// [`MemoryMap`] — au-delà de la liste du contrat) :
+///
+/// - **fenêtre S2-16** : `in_instruction` / `pre_ticked` ;
+/// - **compteur d'accès** : `access_cycles` + `access_stall` +
+///   `access_depth` (sinon les waitstates du SWI externe sont perdus au
+///   premier `reset_access_cycles` d'une instruction imbriquée) ;
+/// - **fenêtre spéculative** : `speculative` (fetch open bus) ;
+/// - **contexte d'exécution S2-15** : `exec_pc` / `exec_thumb` /
+///   `last_exec` / `last_prefetched_pc` (fil d'eau du buffer de prefetch) ;
+/// - **état BIOS** : `bios_exec` / `bios_prefetch` — critique pour la
+///   protection BIOS (suite Memory, 1552 tests) ;
+/// - **`entree`** : cycle d'ouverture du scheduler — à la fermeture,
+///   l'écart `now − entree` est le temps **réellement écoulé** dans la
+///   fenêtre, pré-billé dans `pre_ticked` (voir
+///   [`Bus::exit_nested_execution`]).
+///
+/// **Tout le reste fluxe** : contenus mémoire (les écritures du handler —
+/// marqueur IWRAM, `IF`, drapeau — doivent persister), Timers, DMA,
+/// événements, `open_bus` (documenté hors inventaire dans
+/// `tests/cpu_swi_nested.rs`) — le temps matériel avance pendant la
+/// fenêtre, c'est le principe.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FenetreImbree {
+    /// Cycle d'ouverture (scheduler) — voir ci-dessus.
+    entree: CycleCount,
+    /// Instruction externe en cours (S2-16).
+    in_instruction: bool,
+    /// Cycles déjà avancés par l'instruction externe (S2-16).
+    pre_ticked: u64,
+    /// Waitstates cumulés par l'instruction externe (ADR-004 §3).
+    access_cycles: u64,
+    /// Profondeur d'imbrication des accès de l'instruction externe.
+    access_depth: u32,
+    /// Ajustement prefetch de l'instruction externe (`GBAMemoryStall`).
+    access_stall: bool,
+    /// Fenêtre spéculative de l'instruction externe (open bus).
+    speculative: bool,
+    /// Fetch de l'instruction externe (S2-15).
+    exec_pc: u32,
+    /// Mode de l'instruction externe (S2-15).
+    exec_thumb: bool,
+    /// Dernier fetch connu de l'externe (détection de discontinuité).
+    last_exec: Option<(u32, bool)>,
+    /// Fil d'eau `lastPrefetchedPc` de l'externe (S2-15).
+    last_prefetched_pc: u32,
+    /// Région d'exécution BIOS de l'externe (protection BIOS).
+    bios_exec: bool,
+    /// Dernier opcode fetché de l'externe (protection BIOS).
+    bios_prefetch: u32,
 }
 
 /// Dispatch IRQ du BIOS, **documenté par GBATEK** (« BIOS Interrupt
@@ -313,6 +376,7 @@ impl MemoryMap {
             last_exec: None,
             last_prefetched_pc: 0,
             access_stall: false,
+            fenetres: Vec::new(),
         }
     }
 
@@ -1449,6 +1513,93 @@ impl Bus for MemoryMap {
         MemoryMap::tick_during_instruction(self, cycles);
     }
 
+    /// **Fenêtre d'exécution imbriquée** (ticket count-up, contrat PR #41,
+    /// ADR-004 §3) : sauvegarde LIFO de l'état de l'instruction externe dans
+    /// [`MemoryMap::fenetres`], puis remise de la fenêtre de travail à
+    /// l'état d'une instruction **fraîche** — les instructions imbriquées
+    /// (entrée IRQ + stub BIOS + handler) font leur propre cycle sans
+    /// détruire la comptabilité de l'externe.
+    ///
+    /// L'instantané couvre l'inventaire complet de [`FenetreImbree`] (audit
+    /// PR #40 §3) ; le temps, les contenus mémoire, les Timers, le DMA et
+    /// `open_bus` **fluxent** (les effets du handler doivent persister).
+    /// Ni l'entrée ni la sortie n'avancent le scheduler (contrat) : pendant
+    /// la fenêtre, le temps ne passe que par les `tick` des instructions
+    /// imbriquées.
+    ///
+    /// Réentrable en **LIFO** (un handler peut lui-même déclencher un SWI) ;
+    /// zéro panique — voir le contrat du trait pour l'imbalance.
+    fn enter_nested_execution(&mut self) {
+        let entree = self.scheduler.now();
+        self.fenetres.push(FenetreImbree {
+            entree,
+            in_instruction: self.in_instruction,
+            pre_ticked: self.pre_ticked,
+            access_cycles: self.access_cycles,
+            access_depth: self.access_depth,
+            access_stall: self.access_stall,
+            speculative: self.speculative,
+            exec_pc: self.exec_pc,
+            exec_thumb: self.exec_thumb,
+            last_exec: self.last_exec,
+            last_prefetched_pc: self.last_prefetched_pc,
+            bios_exec: self.bios_exec,
+            bios_prefetch: self.bios_prefetch,
+        });
+        // Fenêtre de travail = instruction fraîche (le premier
+        // `reset_access_cycles`/`set_exec_context` d'une instruction
+        // imbriquée trouvera cet état, pas celui de l'externe).
+        self.in_instruction = false;
+        self.pre_ticked = 0;
+        self.access_cycles = 0;
+        self.access_depth = 0;
+        self.access_stall = false;
+        self.speculative = false;
+    }
+
+    /// Ferme la fenêtre ouverte par [`Bus::enter_nested_execution`] :
+    /// restaure l'instantané au sommet de la pile (LIFO) — voir le contrat
+    /// du trait. Sans fenêtre ouverte : **no-op** (zéro panique).
+    ///
+    /// # Pré-billing du temps imbriqué (comptabilité ADR-004 §3)
+    ///
+    /// La restauration n'est pas strictement « à l'identique » pour
+    /// `pre_ticked` : le temps **réellement écoulé** pendant la fenêtre
+    /// (`now − entree`, avancé par les `tick` des instructions imbriquées)
+    /// est **ajouté** au pré-tick restauré. C'est la sémantique même de
+    /// `pre_ticked` (« cycles déjà avancés pendant l'instruction en
+    /// cours ») : le `tick` de fin d'instruction externe décompte alors
+    /// `total − pre_ticked` et **ne re-bille pas** la fenêtre, tandis que
+    /// son total la facture une seule fois (via `attente` de `exec_swi`).
+    /// Sans cet ajout, `t1 − t0` dépasserait `cycles` du temps de la
+    /// fenêtre (contrat 2 de `tests/cpu_swi_nested.rs`) ; avec un total
+    /// externe qui l'exclurait, le `saturating_sub` du `tick` s'écrêterait
+    /// et le temps de la fenêtre serait perdu. Les deux invariants
+    /// (« aucun cycle perdu, aucun double comptage ») tiennent ainsi :
+    ///
+    /// ```text
+    /// t1 − t0 = réveil (pre_ticked) + fenêtre (ticks imbriqués)
+    ///         + (total − pre_ticked restauré+fenêtre) = total = cycles
+    /// ```
+    fn exit_nested_execution(&mut self) {
+        let Some(snap) = self.fenetres.pop() else {
+            return; // sans fenêtre ouverte : no-op (contrat)
+        };
+        let ecoule = self.scheduler.now().saturating_sub(snap.entree);
+        self.in_instruction = snap.in_instruction;
+        self.pre_ticked = snap.pre_ticked.saturating_add(ecoule);
+        self.access_cycles = snap.access_cycles;
+        self.access_depth = snap.access_depth;
+        self.access_stall = snap.access_stall;
+        self.speculative = snap.speculative;
+        self.exec_pc = snap.exec_pc;
+        self.exec_thumb = snap.exec_thumb;
+        self.last_exec = snap.last_exec;
+        self.last_prefetched_pc = snap.last_prefetched_pc;
+        self.bios_exec = snap.bios_exec;
+        self.bios_prefetch = snap.bios_prefetch;
+    }
+
     /// `IME && (IE & IF)` — ticket S2-04.
     fn irq_pending(&self) -> bool {
         let enabled = self
@@ -1672,5 +1823,93 @@ impl Bus for MemoryMap {
         }
         self.write32_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gba_core::Bus;
+
+    use super::MemoryMap;
+
+    /// Contrat PR #41 : la fenêtre imbriquée sauve/restore l'état S2-16 et
+    /// **pré-bille** le temps écoulé dans la fenêtre — invariant
+    /// `t1 − t0 == cycles` (contrat 2 de `tests/cpu_swi_nested.rs`), zéro
+    /// cycle perdu, zéro double comptage.
+    #[test]
+    fn fenetre_imbriquee_restaur_sans_perdre_le_temps() {
+        let mut map = MemoryMap::new();
+        // Instruction externe ouverte avec un pré-tick d'attente S2-07.
+        map.set_exec_context(0x0800_0000, false);
+        map.tick_during_instruction(7); // réveil fast-forward : pre_ticked = 7
+        let avant = map.scheduler().now();
+
+        map.enter_nested_execution();
+        // Une instruction imbriquée facturée par son propre tick.
+        map.tick_during_instruction(5);
+        map.exit_nested_execution();
+
+        assert_eq!(
+            map.scheduler().now() - avant,
+            5,
+            "le temps de la fenêtre est avancé exactement une fois"
+        );
+        assert_eq!(
+            map.pre_ticked, 12,
+            "pré-tick restauré + temps réellement écoulé dans la fenêtre"
+        );
+        assert!(
+            map.in_instruction,
+            "l'instruction externe redevient active à la fermeture"
+        );
+    }
+
+    /// LIFO (un handler peut lui-même déclencher un SWI) + **zéro panique**
+    /// sur imbalance : `exit` sans fenêtre = no-op ; un `enter` non
+    /// refermé laisse son instantané en pile (comportement documenté).
+    #[test]
+    fn fenetres_imbriquees_sont_lifo_sans_panique() {
+        let mut map = MemoryMap::new();
+        map.set_exec_context(0x0800_0000, false);
+        map.tick_during_instruction(3);
+        let avant = map.scheduler().now();
+
+        map.enter_nested_execution();
+        map.tick_during_instruction(2);
+        map.enter_nested_execution(); // SWI pris dans le handler
+        map.tick_during_instruction(4);
+        map.exit_nested_execution();
+        map.exit_nested_execution();
+
+        assert_eq!(
+            map.scheduler().now() - avant,
+            6,
+            "temps des deux fenêtres emboîtées"
+        );
+        assert_eq!(
+            map.pre_ticked, 9,
+            "pré-tick externe + temps des deux fenêtres (LIFO)"
+        );
+        assert!(
+            map.in_instruction,
+            "restauration depuis le plus ancien état"
+        );
+
+        // `exit` sans fenêtre ouverte : no-op (zéro panique).
+        map.exit_nested_execution();
+        assert_eq!(map.pre_ticked, 9);
+
+        // `enter` non refermé : l'instantané reste en pile, les paires
+        // suivantes continuent en LIFO au-dessus — état résiduel documenté,
+        // aucune panique.
+        map.enter_nested_execution();
+        map.enter_nested_execution();
+        map.exit_nested_execution();
+        map.exit_nested_execution();
+        assert_eq!(
+            map.pre_ticked, 9,
+            "la pile résiduelle ne casse pas les paires suivantes"
+        );
+        assert!(map.in_instruction);
     }
 }
