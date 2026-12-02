@@ -1,7 +1,7 @@
 # ADR-004 : Propriété du `Scheduler`, *open bus* et *waitstates* (Sprint 2)
 
 - **Date :** 2026-11-28
-- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**, **§3 complété le 2026-12-02 (S2-18 lot A, latence de dispatch IRQ)**, **§3 révisé le 2026-12-02 sur mesure (lot A : décision (ii), cible et observable du repli — `arch/irq-granularity`)**
+- **Statut :** Accepté — **§2 révisé le 2026-11-29 sur preuve (S2-10, 3 canaux)**, **§3 complété le 2026-12-02 (S2-18 lot A, latence de dispatch IRQ)**, **§3 révisé le 2026-12-02 sur mesure (lot A : décision (ii), cible et observable du repli — `arch/irq-granularity`)**, **§3 entériné le 2026-12-02 après mesure de S2-16b (cible `+94`, DMA événementielle `at + 7`, consommation d'échéance — `arch/irq-granularity-adr`)**
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-mem`, `gba-core` (trait `Bus`), `gba-cpu` (comptage des cycles)
 
@@ -291,10 +291,15 @@ pub trait Bus {
     - **pas de ré-armement** tant que `now < deadline` (mGBA
       `!mTimingIsScheduled`) : deux levées à 3 cycles d'intervalle
       conservent la **première** échéance ;
-    - une **échéance expirée** (`now >= deadline`) vaut « événement
-      consommé » : la levée/écriture suivante ré-arme (mGBA a retiré
-      l'événement de la file) ; elle n'est pas effacée activement — les
-      prédicats la considèrent due ;
+    - une **échéance expirée** (`now >= deadline`) est **consommée** par
+      `advance_time` (`deadline = None` + `irq_wake = true`), comme mGBA
+      retire l'événement de la file `mTiming` (`_triggerIRQ`) ; elle n'est
+      **pas** conservée « due en permanence ». La levée/écriture suivante
+      ré-arme (mGBA `!mTimingIsScheduled`). **Motif de la consommation** :
+      une échéance expirée laissée en place resterait due pour les
+      prédicats, et toute `swi Halt` ultérieure rendrait la main
+      immédiatement (`Halt` collant) — la consommation est à la fois le
+      comportement fidèle et le moins surprenant ;
     - une **extinction** de `IE & IF` **n'annule pas** l'échéance : si la
       ligne redevient non nulle avant l'échéance, l'entrée survient à
       l'échéance d'origine ; si elle est encore nulle à l'échéance, le
@@ -383,8 +388,8 @@ pub trait Bus {
       écoulés entre deux colonnes du test est plus court que la latence
       d'entrée (~82 cycles) — c'est le **coût par instruction / accès I/O**
       qui est en cause, pas le cycle de l'événement.
-    - **Sémantique exacte spécifiée pour S2-16b** (aucun contrat `gba-core`
-      modifié ; helpers internes `gba-mem`, périmètre `@dev-core`) :
+    - **Sémantique exacte spécifiée pour S2-16b puis livrée** (aucun contrat
+      `gba-core` modifié ; helpers internes `gba-mem`, périmètre `@dev-core`) :
       - **Ordre des opérations dans `advance_time`** : `chunk_start = now` ;
         `scheduler.advance(cycles)` ; calculer les levées Timer (offsets
         exacts) et les événements PPU dus (`at`) ; les fusionner par `at`
@@ -410,7 +415,11 @@ pub trait Bus {
         de ligne** d'un chunk (l'implémentation actuelle ne compare que la
         dernière ligne et peut manquer une IRQ intermédiaire sur un gros
         chunk). À traiter avec S2-08, pas dans S2-16b si le coût le sort du
-        lot.
+        lot. **Interaction mineure (finding D, S2-16b)** : une échéance
+        antérieure expirée peut être consommée en fin de chunk avant la
+        propagation VCount (`at = now`), d'où un dispatch pouvant survenir
+        **≤ 7 cycles tôt** ; écart borné, sans impact observable mesuré,
+        à traiter avec S2-08.
       - **Timers (faisable en O(1) par timer et par chunk, zéro contrat)** :
         pour un timer non-cascade, premier incrément à
         `(prescaler − fraction) % prescaler` (ou `prescaler` si
@@ -440,39 +449,72 @@ pub trait Bus {
       - **Écritures `IE`/`IF`/`IME`** : inchangées, `at = now + 6` (le store
         est déjà consommé) ; une écriture qui **efface** `IE & IF` n'annule
         pas l'échéance (déjà spécifié).
-      - **DMA** : l'IRQ est levée au cycle de fin de transfert, donc `now`
-        est déjà le bon cycle ; `set_interrupt_flag_at(bit, now)` ne change
-        rien. La granularité intra-transfert reste hors périmètre.
-      - **Gros chunks — sémantique retenue** : mGBA ne garde qu'un seul
-        `irqEvent`. Sans écriture CPU ni dispatch inside chunk, `IE`/`IF`
-        sont invariants ; les expirations intermédiaires sont idempotentes
-        (`irq_wake` booléen, `IF` latché). L'état de fin est donc déterminé
-        par la **dernière levée** `r_last <= now` : si la ligne est haute et
-        qu'aucune échéance n'est survivante, `deadline = r_last + 7` ; si
-        `deadline <= now`, elle est consommée. On ne retient **ni la
-        première ni la dernière levée « par principe »** : on consomme
-        chronologiquement, ce qui revient à la première levée non consommée
-        avant chaque expiration, puis à la dernière levée après la dernière
-        expiration. Les effets de bord PPU (DMA, compteurs de trame) doivent
-        néanmoins être rejoués **tous**, dans l'ordre.
-      - **Attendu chiffré** : `Timer IRQ` **0** (fourchette 0-2),
-        `count-up` **+20 à +35** (mesuré +27) ; total de la branche lot A +
-        granularité : **`5884/7002`**, fourchette `5877..5895`. Les
-        `16xs +112/+128` (67 cas, 22 + 45) sont **structurels et
-        préexistants** (16 incréments × 7/8 cycles) et ne bougent pas.
-    - **Cible révisée** : le `+365..+520` du cadrage venait de la sonde
-      périmée (49 lignes) et de l'hypothèse « un seul défaut ». La cible du
-      lot A est **`+128` mesuré, acceptance `+120..+135`**, avec
+      - **DMA — IRQ événementielle `at + 7`, immédiate `now`** : `record_at`
+        rejoue la DMA déclenchée par un événement PPU **au cycle `at` de
+        l'événement** ; l'IRQ de fin de transfert est donc armée à
+        **`at + 7`**, pas à `now` (fin de chunk). C'est la fidélité mGBA :
+        `GBARaiseIRQ(dma, cyclesLate)` → `GBATestIRQ(cyclesLate)` →
+        `GBA_IRQ_DELAY − cyclesLate`, avec `cyclesLate` = retard du callback,
+        d'où `at + 7` quand `at = now − cyclesLate`. `now` ne vaut que pour
+        une **DMA immédiate** (déclenchée par une écriture de registre, le
+        store étant déjà consommé). Le test `mem_dma` ne vérifie que le latch
+        `IF` : aucune suite ne change. La granularité intra-transfert reste
+        hors périmètre.
+      - **Gros chunks — sémantique retenue (approximation assumée)** : mGBA
+        ne garde qu'un seul `irqEvent`. Sans écriture CPU ni dispatch inside
+        chunk, `IE`/`IF` sont invariants ; les expirations intermédiaires sont
+        idempotentes (`irq_wake` booléen, `IF` latché). L'état de fin est donc
+        déterminé par la **dernière levée** `r_last <= now` : si la ligne est
+        haute et qu'aucune échéance n'est survivante, `deadline = r_last + 7` ;
+        si `deadline <= now`, elle est consommée. **Simplification actée** :
+        seul le **premier débordement de chaque Timer** dans le chunk arme une
+        échéance (`premier + 7`) ; les débordements suivants latchnt `IF` sans
+        reprogrammer (mGBA `mTimingIsScheduled`). Les **valeurs finales**
+        (compteur, nombre de débordements, cascade) restent **exactes** —
+        modèle O(1) validé par un fuzz différentiel (**2 000 728 cas**) contre
+        l'ancienne simulation incrément par incrément — et aucun événement
+        observable n'est perdu, `IF` étant latché. L'écart maximal est borné à
+        **≤ 7 cycles** dans le cas étroit « plusieurs débordements encadrent
+        `now − 7` avec un événement PPU intercalé ». La « consommation
+        chronologique » du texte initial est donc **approximée** par ce
+        modèle : on ne rejoue pas chaque levée, on retient la première non
+        consommée avant chaque expiration puis la dernière levée après la
+        dernière expiration. La variante « toutes les levées » a été
+        **écartée** (mesurée) : elle masque **durablement** l'échéance en
+        rafale `/1` et fait boucler la suite au budget de **2×10⁹** cycles.
+        Les effets de bord PPU (DMA, compteurs de trame) restent néanmoins
+        rejoués **tous**, dans l'ordre.
+      - **Résultat mesuré et cible révisée (S2-16b, 2026-12-02)** : la
+        prédiction `+20..+35` (total `5877..5895`) venait du prototype à
+        **phase relative**. L'implémentation livrée applique l'**alignement
+        absolu** du préscaleur (mGBA `GBATimerUpdateRegister`, prescrit
+        ci-dessus) et mesure **`count-up` 434 → 528/936 (+94)**,
+        **`Timer IRQ` 71/90 stable**, toutes les autres suites et le PC final
+        inchangés → **`5951/7002`**. Expérience contrôlée du dev sur la seule
+        phase : relative → **461/936**, absolue → **528/936** ; les **67
+        tests supplémentaires** sont les groupes **`/64` (`8b`)** et
+        **`/1024` (`10b`)**. **`+94` est acté comme résultat de référence
+        S2-16b** — **plancher, pas plafond** : la fourchette de l'ADR est
+        corrigée en conséquence. Les `16xs +112/+128` (67 cas, 22 + 45)
+        restent **structurels et préexistants** (16 incréments × 7/8 cycles)
+        et ne bougent pas.
+    - **Cible révisée (lot A)** : le `+365..+520` du cadrage venait de la
+      sonde périmée (49 lignes) et de l'hypothèse « un seul défaut ». La cible
+      du lot A est **`+128` mesuré, acceptance `+120..+135`**, avec
       `Timer IRQ ≥ 71/90`, `count-up ≥ 434/936`, aucune régression de suite
       et PC final inchangé. Ne pas promettre davantage : les 1145 échecs
       résiduels de `5857/7002` sont **19 Timer IRQ + 502 count-up + 512
       Timing + 20 Multiply long + 65 SIO R/W + 8 SIO timing + 8 Carry + 11
       Misc** — dominés par S2-16 (lecture/coût par instruction), S2-15b
       (prefetch `S=1`), SIO et MUL long, indépendants de la latence.
+      **Après S2-16b** : `5951/7002`, résiduels **19 Timer IRQ + 408
+      count-up + 512 Timing + 20 Multiply long + 65 SIO R/W + 8 SIO timing
+      + 8 Carry + 11 Misc = 1051** (cf. résultat mesuré ci-dessus).
     - **Count-up hors lot A** : oui. Le gain `+85` déjà acquis reste dans le
       lot A (il est vert et non régressif) ; les 502 restants (dont 67
-      structurels) vont au ticket **S2-16b** avec la granularité exacte. Le
-      lot A ne doit pas être bloqué sur `count-up 936/936`.
+      structurels) allaient au ticket **S2-16b** avec la granularité exacte,
+      qui en a livré **+94** (528/936 ; 408 résiduels, dont les 67
+      structurels). Le lot A n'a pas été bloqué sur `count-up 936/936`.
   - **Observable du repli `simule` — révision de `cpu_swi_nested_depth`
     (2026-12-02)** : l'assertion de fin `IF3 == 0` n'est **pas** un invariant
     d'émulation sous latence. Instrumentation du scénario adversarial :
@@ -503,6 +545,47 @@ pub trait Bus {
     latch `IF` immédiat, `irq_dispatchable` faux jusqu'à `+7`, entrée à la
     **première frontière d'instruction où le prédicat est vrai** (pas
     « l'instruction suivante » à l'octet près, qui dépend de S2-16).
+
+  - **Révision post-mesure S2-16b — décisions entérinées (2026-12-02,
+    `arch/irq-granularity-adr`)** : la PR #53
+    (`feat/mem-irq-granularity`) implémente la sémantique ci-dessus. L'audit
+    a relevé deux écarts à la lettre de l'ADR et un finding de gouvernance
+    (cible) ; ils sont actés ici, **doc-only**, sans modifier les crates :
+    1. **Cible `+94`, plancher** : `count-up` 434 → **528/936**, `Timer IRQ`
+       71/90 stable, autres suites et PC final inchangés → **`5951/7002`**.
+       La fourchette `+20..+35` / `5877..5895` est **corrigée** : elle venait
+       du prototype à phase relative, alors que l'implémentation applique
+       l'alignement absolu prescrit. Expérience contrôlée sur la seule phase :
+       relative → **461/936**, absolue → **528/936** (les 67 tests d'écart =
+       groupes `/64` `8b` et `/1024` `10b`). `+94` est le résultat de
+       référence S2-16b, **pas un plafond**.
+    2. **DMA événementielle `at + 7`, immédiate `now`** : cf. bullet DMA
+       amendé. `record_at` rejoue la DMA au cycle `at` de l'événement PPU ;
+       l'IRQ est armée à `at + 7` (`GBARaiseIRQ(dma, cyclesLate)` →
+       `GBATestIRQ(cyclesLate)` → `GBA_IRQ_DELAY − cyclesLate`). `now` ne
+       vaut que pour une DMA immédiate (écriture de registre). `mem_dma` ne
+       vérifie que le latch `IF` : aucune suite ne bouge.
+    3. **Premier débordement seulement** : simplification actée (cf. bullet
+       gros chunks). Valeurs finales exactes (fuzz différentiel **2 000 728
+       cas**), `IF` latché, aucun événement observable perdu ; écart maximal
+       borné à **≤ 7 cycles** dans le cas étroit « plusieurs débordements
+       encadrent `now − 7` avec un événement PPU intercalé ». La
+       « consommation chronologique » initiale est **approximée** par ce
+       modèle ; la variante « toutes les levées » est **écartée** (masquage
+       permanent de l'échéance en rafale `/1`, bouclage de la suite au budget
+       de 2×10⁹ cycles).
+    4. **Consommation d'échéance (R5)** : une échéance expirée est
+       **consommée** (`deadline = None`, `irq_wake = true`) dans
+       `advance_time`, pas laissée « due en permanence » ; c'est le
+       comportement mGBA et il évite un `Halt` collant. Le bullet « Règles
+       d'armement » est corrigé en conséquence.
+    5. **VCount exact — hors S2-16b** : reste rattaché à **S2-08**. Finding
+       D (une échéance antérieure expirée, consommée en fin de chunk, peut
+       faire dispatcher **≤ 7 cycles tôt**) est borné, sans impact observable
+       mesuré, et se traite avec S2-08.
+    6. **Dettes mineures (backlog)** : finding **E** (`Vec` du flux Timer →
+       tableau *stack* borné à 4) et finding **F** (bench du chemin chaud
+       `advance_time`) — aucune ne bloque S2-16b.
 
 ### 4. Cible de trame
 
@@ -537,7 +620,8 @@ le nombre d'instructions par trame diminue, le temps total reste identique.
    `test/mem-irq-granularity` (contrats HBlank/VBlank/Timer exacts, cascade,
    gros chunks) puis `feat/mem-irq-granularity` (sémantique §3 ci-dessus) —
    noms distincts de `feat/mem-timer-granularity` (S2-16, déjà livré).
-   Ticket séparé : il ne bloque pas le lot A, n'ajoute que `+20..+35`
-   count-up et ne prétend pas fermer `Timer IRQ`.
+   Ticket séparé : il n'a pas bloqué le lot A. **Livré et mesuré** :
+   **`+94`** count-up (`5951/7002`, cf. révision post-mesure), `Timer IRQ`
+   stable ; il ne prétend pas fermer `Timer IRQ` (S2-16/S2-08).
 4. **`@qa-reviewer`** : revue des deux PR ; vérifier que `main` reste vert à
    chaque fusion et qu'aucun contrat vivant ne passe par `#[ignore]`.
