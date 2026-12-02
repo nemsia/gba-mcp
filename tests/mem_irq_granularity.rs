@@ -6,8 +6,10 @@
 //! `test/mem-irq-granularity`) : **G1-G5 ont été activés** par la PR
 //! d'implémentation `feat/mem-irq-granularity` (§3 de
 //! `docs/workflow/git-workflow.md`). **G6 est ajouté actif** par la revue de
-//! la PR #53 (finding A) : il reste **RED** sur cette branche tant que
-//! `@dev-core` n'a pas recalé la phase à la fin de l'instruction.
+//! la PR #53 (finding A) : il était **RED** avant `fbb1298`, puis **GREEN**
+//! après le recalage de la phase à la fin de l'instruction par `@dev-core`.
+//! La revue a corrigé le montage lui-même (l'opcode d'activation valait
+//! `#0x41`, sans le bit `ENABLE` 0x80 : le timer n'était jamais activé).
 //!
 //! ## Origine matérielle (mGBA)
 //!
@@ -53,7 +55,7 @@
 //! | **G3** `prescaler_64_est_aligne_sur_les_frontieres_absolues` | alignement absolu mGBA | activation à 5, `TM0CNT_L == 1` à 64 (phase relative actuelle : 0) |
 //! | **G4** `deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee` | consommation intercalée | `tick(3000)` : HBlanks à 960/2192, `irq_dispatchable()` vrai |
 //! | **G5** `cascade_timer_irq_depassee_par_le_chunk_est_due` | cascade + `at + 7` | `tick(400)` : 128ᵉ débordement de TM0 au cycle 256, `irq_dispatchable()` vrai |
-//! | **G6** `activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue` | phase calée sur la **fin** d'instruction (finding A, PR #53) | `STRH` d'activation en `/64` : `TM0CNT_L == 1` à la frontière absolue 64 (RED actuel : 0, phase prise au **début** de l'instruction) |
+//! | **G6** `activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue` | phase calée sur la **fin** d'instruction (finding A, PR #53) | `STRH` d'activation en `/64` (`#0x81` = ENABLE | /64) : `TM0CNT_L == 1` à la frontière absolue 64 — GREEN sur `fbb1298` ; RED mesuré **0** à 64 et **1** à 128 sur `2f4ce92` (phase prise au **début** de l'instruction) |
 //!
 //! ## G6 — finding A de l'audit PR #53
 //!
@@ -69,17 +71,25 @@
 //! d'activation ; celle-ci coûte **9** cycles et se termine à
 //! **`t_activation = 42`**. En `/64`, la prochaine frontière **absolue** est
 //! **64** : la phase attendue est `42 % 64 = 42` (premier incrément 22 cycles
-//! après 42 → **64**), d'où `TM0CNT_L == 1` à 64. La phase actuelle
+//! après 42 → **64**), d'où `TM0CNT_L == 1` à 64. L'ancienne phase
 //! (`now = 33` au début) donne `33 % 64 = 33` (premier incrément 31 cycles
 //! après 42 → **73**) : `TM0CNT_L == 0` à 64 — c'est le RED.
 //!
-//! Exécution : `cargo test --test mem_irq_granularity` (G1-G5 verts, G6 RED
-//! actif sur cette branche — aucun `#[ignore]`).
+//! **Valeurs mesurées** (opcode d'activation corrigé en `#0x81`, sans quoi
+//! le bit `ENABLE` 0x80 manquait et le timer ne comptait jamais) :
+//!
+//! - **RED** sur `2f4ce92` (avant le correctif `fbb1298`) : `TM0CNT_L == 0`
+//!   à 64 et `== 1` à 128 (fronts à 73 puis 137) ;
+//! - **GREEN** sur `fbb1298` (+ correctif QA) : `TM0CNT_L == 1` à 64 et
+//!   `== 2` à 128 (fronts à 64 puis 128), **6/6** tests du fichier.
+//!
+//! Exécution : `cargo test --test mem_irq_granularity` (G1-G6 verts, aucun
+//! `#[ignore]`).
 
 mod common;
 
 use common::FlatBus;
-use gba_core::{Bus, Machine, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, VISIBLE_SCANLINES};
+use gba_core::{Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, Machine, VISIBLE_SCANLINES};
 use gba_cpu::Cpu;
 use gba_mem::MemoryMap;
 
@@ -376,14 +386,18 @@ fn machine(code: &[u32]) -> Cpu<FlatBus> {
 /// `STRH` (écriture = dernier temps de l'instruction, contrat C1). Le
 /// préambule amène `now = 33` au **début** de la `STRH` d'activation ; son
 /// coût (9 cycles) la termine à **`t_activation = 42`**. La frontière
-/// absolue suivante est **64**.
+/// absolue suivante est **64**. L'activation vaut `#0x81` (`ENABLE` 0x80 |
+/// préscaleur /64 0x01) : sans le bit `ENABLE`, le timer ne compte jamais et
+/// le test ne prouverait rien (finding A : l'ancien `#0x41` omettait 0x80).
 ///
 /// Dérivation : la phase est l'écart au dernier front absolu du préscaleur,
 /// prise à la **fin** de l'instruction ⇒ `42 % 64 = 42`, premier incrément
-/// `64 − 42 = 22` cycles plus tard, donc **à 64** → `TM0CNT_L == 1`.
-/// Le RED actuel prend `now = 33` (début) ⇒ `33 % 64 = 33`, premier
-/// incrément `64 − 33 = 31` cycles plus tard, donc à **73** → `TM0CNT_L == 0`
-/// à 64 (phase décalée de tout le coût de l'instruction).
+/// `64 − 42 = 22` cycles plus tard, donc **à 64** → `TM0CNT_L == 1` (GREEN
+/// mesuré sur `fbb1298`).
+/// L'ancienne implémentation (RED mesuré sur `2f4ce92`) prend `now = 33`
+/// (début) ⇒ `33 % 64 = 33`, premier incrément `64 − 33 = 31` cycles plus
+/// tard, donc à **73** → `TM0CNT_L == 0` à 64 (et **1** à 128, fronts 73/137,
+/// contre **2** en GREEN, fronts 64/128).
 #[test]
 fn activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue() {
     let mut cpu = machine(&[
@@ -391,7 +405,7 @@ fn activation_par_strh_en_prescaler_64_suit_la_frontiere_absolue() {
         0xE280_0C01, // add r0, r0, #0x100    -> r0 = 0x04000100 (TM0CNT_L)
         0xE3A0_1000, // mov r1, #0
         0xE1C0_10B0, // strh r1, [r0]        -> TM0CNT_L = 0x0000 (éteint)
-        0xE3A0_2041, // mov r2, #0x41        -> ENABLE | préscaleur /64
+        0xE3A0_2081, // mov r2, #0x81        -> ENABLE (0x80) | préscaleur /64 (0x01)
         0xE1C0_20B2, // strh r2, [r0, #2]    -> activation (front montant)
         0xE1A0_5005, // mov r5, r5           -> instruction suivante
     ]);
