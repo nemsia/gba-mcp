@@ -62,6 +62,25 @@ const IE_OFFSET: usize = 0x200;
 const IF_OFFSET: usize = 0x202;
 /// Offset `IME` (bit 0) — validation globale.
 const IME_OFFSET: usize = 0x208;
+/// **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) — mGBA
+/// `GBA_IRQ_DELAY = 7` (`src/gba/gba.c` L28).
+///
+/// mGBA ne dispatche pas une IRQ au cycle où `IE & IF` devient non nul :
+/// `GBATestIRQ` (`src/gba/gba.c` L591-597) programme l'événement `irqEvent`
+/// à `GBA_IRQ_DELAY − cyclesLate`, et seulement s'il n'est pas déjà
+/// programmé (`mTimingIsScheduled`). Levée **matérielle** (Timer/HBlank/
+/// VBlank/VCount/DMA) : `+7` (`GBATestIRQ(gba, 0)`) ; écriture
+/// `IE`/`IF`/`IME` : `+6` (`GBATestIRQ(gba, 1)` — le cycle du store est
+/// déjà consommé).
+const IRQ_DELAY_HARDWARE: u64 = 7;
+const IRQ_DELAY_WRITE: u64 = 6;
+/// Étendue `IE`/`IF`/`IME` (S2-18 lot A) : `IE`+`IF` forment un bloc de
+/// 4 octets (`04000200h-04000203h`), `IME` un demi-mot (`04000208h-04000209h`).
+/// Une écriture dont l'étendue **recouvre** l'un de ces blocs ré-arme
+/// l'échéance à `+6` (mGBA : toute écriture du contrôleur passe par
+/// `GBATestIRQ(gba, 1)`).
+const IRQ_IE_IF_LEN: usize = 4;
+const IRQ_IME_LEN: usize = 2;
 /// DISPSTAT : enable IRQ VBlank (bit 3) / HBlank (bit 4) / VCount (bit 5).
 const DISPSTAT_VBLANK_IRQ: u8 = 0b0000_1000;
 const DISPSTAT_HBLANK_IRQ: u8 = 0b0001_0000;
@@ -230,6 +249,37 @@ pub struct MemoryMap {
     /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
     /// tests *I/O read*).
     open_bus: u16,
+    /// **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) : cycle
+    /// **absolu** du `Scheduler` auquel l'événement `irqEvent` de mGBA
+    /// (`GBATestIRQ`) doit sonner — `None` quand aucun événement n'est
+    /// programmé (`mTimingIsScheduled` faux).
+    ///
+    /// **Piège de conception — l'échéance expirée est CONSOMMÉE, jamais
+    /// conservée comme « due en permanence »** : à l'échéance,
+    /// `advance_time` la retire (`None`) et ne laisse que [`Self::irq_wake`]
+    /// témoigner du réveil (mGBA retire l'événement de la file `mTiming`).
+    /// Garder une échéance expirée rendrait toute `swi Halt` ultérieure
+    /// (après acquittement d'IRQ) immédiatement réveillée et casserait la
+    /// suite. `#[serde(default)]` : les instantanés antérieurs (Time-Travel)
+    /// relisent `None`.
+    #[serde(default)]
+    irq_deadline: Option<u64>,
+    /// L'événement IRQ a **sonné** (échéance consommée) : le réveil d'une
+    /// attente `Halt`/`IntrWait` est dû — mGBA `_triggerIRQ`
+    /// (`src/gba/gba.c` L1035-1047) pose `halted = 0` **avant** de re-tester
+    /// `IE & IF`.
+    ///
+    /// Ce drapeau **ne survit pas à une frontière d'instruction** : il est
+    /// remis à `false` par [`Bus::reset_access_cycles`] (début de chaque
+    /// instruction). Il doit en revanche être observable **pendant** une
+    /// boucle d'attente (`tick_during_instruction` + `wake_dispatchable`,
+    /// contrat A4b) et rester posé après un `tick` autonome précédant un
+    /// `swi Halt` (A4a, où le repli de ligne [`Self::wake_pending`] prend
+    /// ensuite le relais). Sans cette remise à zéro, un réveil dû resterait
+    /// vrai à jamais et toute halte ultérieure rendrait la main
+    /// immédiatement. `#[serde(default)]` : instantanés antérieurs = `false`.
+    #[serde(default)]
+    irq_wake: bool,
     /// **Pile de fenêtres d'exécution imbriquées** (ticket count-up, contrat
     /// PR #41, ADR-004 §3) : instantanés LIFO posés par
     /// [`Bus::enter_nested_execution`] et consommés par
@@ -364,6 +414,10 @@ impl MemoryMap {
             pre_ticked: 0,
             dma_bus: 0,
             open_bus: 0,
+            // Latence de dispatch IRQ (S2-18 lot A) : aucun événement
+            // programmé, aucun réveil dû au démarrage.
+            irq_deadline: None,
+            irq_wake: false,
             // Protection BIOS (GBATEK, ADR-004 §2) : pas de SWI ni de
             // sortie de région exécutée au démarrage → 0 (iso mGBA).
             bios_prefetch: 0,
@@ -894,6 +948,23 @@ impl MemoryMap {
             }
             self.last_line = line;
         }
+
+        // **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) : à
+        // l'échéance, l'événement est **consommé** — mGBA `_triggerIRQ`
+        // (`src/gba/gba.c` L1035-1047) retire l'événement de la file
+        // (`mTiming`), pose `halted = 0` (réveil) puis re-teste `IE & IF`
+        // pour l'entrée en IRQ. On ne conserve donc **jamais** une échéance
+        // expirée comme « due en permanence » : `deadline = None` +
+        // `irq_wake = true` (remis à `false` au début de chaque instruction
+        // — voir [`MemoryMap::irq_wake`]). Un balayage par `tick` d'un cycle
+        // suffit à observer exactement le budget de dispatch (contrat A4b) ;
+        // la granularité reste « fin de chunk » (décision (i)).
+        if let Some(deadline) = self.irq_deadline {
+            if self.scheduler.now() >= deadline {
+                self.irq_deadline = None;
+                self.irq_wake = true;
+            }
+        }
     }
 
     /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : la lecture
@@ -940,12 +1011,64 @@ impl MemoryMap {
         self.advance_time(cycles);
     }
 
-    /// Pose le bit `bit` dans `IF`.
+    /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé
+    /// (mGBA `GBATestIRQ(gba, 0)` — latence **matérielle** de 7 cycles).
+    ///
+    /// Point **unique** de levée matérielle : débordements de Timer
+    /// (`update_timers`), HBlank/VBlank (`record`) et IRQ VCount
+    /// (`advance_time`) passent tous par ici, comme les IRQ DMA. Le cycle de
+    /// référence est la **fin de chunk** du `Scheduler` (décision (i) de
+    /// l'ADR-004 §3) : le cycle exact de l'événement HBlank/VBlank/VCount ou
+    /// le sous-cycle Timer n'est pas propagé (périmètre S2-16).
     fn set_interrupt_flag(&mut self, bit: u8) {
         let offset = IF_OFFSET + usize::from(bit / 8);
         let mask = 1_u8 << (bit % 8);
         if let Some(slot) = self.io.get_mut(offset) {
             *slot |= mask;
+        }
+        self.arm_irq_event(IRQ_DELAY_HARDWARE);
+    }
+
+    /// Programme l'événement IRQ différé — mGBA `GBATestIRQ`
+    /// (`src/gba/gba.c` L591-597) : si la ligne `IE & IF` est haute **et**
+    /// qu'aucun événement n'est déjà programmé (`mTimingIsScheduled`),
+    /// l'échéance vaut `now + delay`.
+    ///
+    /// L'anti-ré-armement `deadline.is_some()` est essentiel : deux levées à
+    /// quelques cycles d'intervalle conservent la **première** échéance
+    /// (contrat A2), et les passes multiples d'une écriture 32 bits
+    /// assemblée en 16/8 (ADR-004 §3) sont inoffensives. Une échéance due
+    /// n'est jamais conservée ici : `advance_time` l'a déjà consommée
+    /// (`None`), donc la levée/écriture suivante ré-arme légitimement.
+    fn arm_irq_event(&mut self, delay: u64) {
+        if self.irq_deadline.is_some() {
+            return;
+        }
+        if self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) == 0 {
+            return;
+        }
+        self.irq_deadline = Some(self.scheduler.now().saturating_add(delay));
+    }
+
+    /// Écriture d'un registre de contrôle du contrôleur d'interruptions
+    /// (`IE`/`IF` à `04000200h-04000203h`, `IME` à `04000208h-04000209h`) :
+    /// mGBA `GBATestIRQ(gba, 1)` arme à **+6** (le cycle du store déjà
+    /// consommé). Appelé en fin d'entrée publique `write8`/`write16`/
+    /// `write32` — l'étendue tient compte de l'alignement du bus
+    /// (`write16` force `addr & !1`, `write32` `addr & !3`) et le
+    /// recouvrement d'un bloc suffit ; l'anti-ré-armement rend le passage
+    /// multiple (assemblage 32 → 16 → 8) inoffensif.
+    ///
+    /// Ne modifie **pas** l'ordre sémantique des écritures I/O : il est
+    /// appelé après le corps (donc après le *write-1-clear* d'`IF`).
+    fn arm_irq_on_io_write(&mut self, addr: u32, width: usize) {
+        let Some((Region::Io, offset)) = Self::locate(addr) else {
+            return;
+        };
+        let end = offset.saturating_add(width);
+        let overlaps = |start: usize, len: usize| offset < start.saturating_add(len) && start < end;
+        if overlaps(IE_OFFSET, IRQ_IE_IF_LEN) || overlaps(IME_OFFSET, IRQ_IME_LEN) {
+            self.arm_irq_event(IRQ_DELAY_WRITE);
         }
     }
 
@@ -1484,6 +1607,9 @@ impl Bus for MemoryMap {
         }
         self.write8_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
+        // Latence de dispatch IRQ (S2-18 lot A) : toute écriture qui touche
+        // `IE`/`IF`/`IME` ré-arme à +6 (mGBA `GBATestIRQ(gba, 1)`).
+        self.arm_irq_on_io_write(addr, 1);
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
@@ -1496,6 +1622,9 @@ impl Bus for MemoryMap {
         }
         self.write16_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
+        // Latence de dispatch IRQ (S2-18 lot A) : écriture `IE`/`IF`/`IME`
+        // (demi-mot forcé aligné par `write16_body`) → échéance à +6.
+        self.arm_irq_on_io_write(addr & !1, 2);
     }
 
     fn tick(&mut self, cycles: u64) {
@@ -1623,6 +1752,32 @@ impl Bus for MemoryMap {
         self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) != 0
     }
 
+    /// **Dispatch d'IRQ dû** (S2-18 lot A) : la ligne `IME && (IE & IF)`
+    /// **et** l'échéance de l'événement IRQ dues (mGBA `_triggerIRQ` re-teste
+    /// `IE & IF` et n'entre en IRQ qu'à l'échéance). Avant l'échéance, le
+    /// dispatch est faux même si `IF` est déjà posé ; à l'échéance,
+    /// `advance_time` a consommé `irq_deadline` et la garde temporelle
+    /// `is_none()` est alors satisfaite — elle reste en **ceinture-bretelles**
+    /// pour tout appelant qui interrogerait le prédicat sans avoir avancé le
+    /// temps jusqu'à l'échéance. Sans échéance armée, le prédicat retombe sur
+    /// la ligne (comportement du défaut du trait : bus de test, ligne déjà
+    /// haute).
+    fn irq_dispatchable(&self) -> bool {
+        self.irq_pending() && self.irq_deadline.is_none()
+    }
+
+    /// **Réveil d'attente dû** (S2-18 lot A) : mGBA `_triggerIRQ`
+    /// (`src/gba/gba.c` L1035-1047) réveille (`halted = 0`) **à l'échéance**,
+    /// **avant** de re-tester `IE & IF` — le réveil dépend donc de l'échéance,
+    /// pas de l'état de la ligne à cet instant. `irq_wake` est le témoin de
+    /// cette échéance consommée (posé dans `advance_time`, remis à `false`
+    /// au début de chaque instruction) ; sans échéance en cours et sans
+    /// réveil dû, le prédicat retombe sur la ligne
+    /// ([`Bus::wake_pending`], `IME` indifférent).
+    fn wake_dispatchable(&self) -> bool {
+        self.irq_wake || (self.irq_deadline.is_none() && self.wake_pending())
+    }
+
     /// **Open bus** (ADR-004 §2) : valeur poussée par le CPU avant chaque
     /// instruction (dernière instruction pré-fetchée) — restituée par les
     /// lectures I/O *write-only* et la zone `04000400h-0FFFFFFFh`.
@@ -1653,6 +1808,17 @@ impl Bus for MemoryMap {
 
     /// **Waitstates** (ADR-004 §3) : remise à zéro du compteur d'accès
     /// avant chaque instruction (`Cpu::step_instruction`).
+    ///
+    /// **Latence de dispatch IRQ** (S2-18 lot A) : c'est aussi la
+    /// **frontière d'instruction** qui remet [`MemoryMap::irq_wake`] à
+    /// `false`. Un réveil dû ne doit pas survivre d'une instruction à
+    /// l'autre (sinon toute `swi Halt` ultérieure rendrait la main
+    /// immédiatement, même après acquittement) : il n'est consommé que
+    /// **pendant** une boucle d'attente ([`Bus::wake_dispatchable`] entre
+    /// deux `tick_during_instruction`) ou avant l'instruction par le repli
+    /// de ligne ([`MemoryMap::wake_pending`]). L'**échéance**
+    /// ([`MemoryMap::irq_deadline`]) n'est en revanche pas touchée : elle
+    /// est absolue et se consomme dans `advance_time`.
     fn reset_access_cycles(&mut self) {
         self.access_cycles = 0;
         self.access_stall = false;
@@ -1660,6 +1826,9 @@ impl Bus for MemoryMap {
         // d'instruction a déjà consommé les cycles pré-comptés.
         self.in_instruction = false;
         self.pre_ticked = 0;
+        // S2-18 lot A : le réveil IRQ ne franchit pas la frontière
+        // d'instruction (voir la doc ci-dessus).
+        self.irq_wake = false;
     }
 
     /// Consomme et retourne les cycles d'accès de l'instruction en cours.
@@ -1823,6 +1992,10 @@ impl Bus for MemoryMap {
         }
         self.write32_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
+        // Latence de dispatch IRQ (S2-18 lot A) : écriture 32 bits à cheval
+        // sur `IE`/`IF` (04000200h-04000203h) ou `IME` → échéance à +6
+        // (mGBA `GBATestIRQ(gba, 1)`).
+        self.arm_irq_on_io_write(addr & !3, 4);
     }
 }
 

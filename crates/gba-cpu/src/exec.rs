@@ -130,19 +130,27 @@ impl<B: Bus> Cpu<B> {
         // instruction — consommé juste avant le tick ci-dessous.
         self.bus.reset_access_cycles();
 
-        // Entrée IRQ (ticket S2-04) : ligne du bus + masque CPSR.I.
+        // Entrée IRQ (ticket S2-04, latence S2-18 lot A) : ligne du bus ET
+        // échéance de dispatch dues (`irq_dispatchable` — mGBA progresse
+        // `irqEvent` de `GBA_IRQ_DELAY = 7` cycles après la levée), plus le
+        // masque CPSR.I.
         // L'entrée CONSOMME l'instruction : le handler (vecteur 0x18)
         // s'exécute à l'appel suivant, LR = adresse de l'instruction NON
         // exécutée (`fetch`) + 4 — `SUBS PC, LR, #4` la ré-exécute au retour
         // (ARM7TDMI TRM DDI 0029, Table 2-3).
-        if !self.registers.flag(FLAG_I) && self.bus.irq_pending() {
+        if !self.registers.flag(FLAG_I) && self.bus.irq_dispatchable() {
             self.enter_irq(fetch);
             // Entrée d'exception = rechargement de pipeline vers le
-            // vecteur `0x18` (mGBA : `ARMWritePC`) : `2 + N + S` de la
-            // région cible (BIOS interne = 2) — la latence d'IRQ mesurée
-            // par la suite « Timer IRQ » dépend de ce coût.
-            let refill = self.bus.branch_refill_cycles(0x0000_0018, false);
-            let cycles = CYCLES_PER_INSTRUCTION.saturating_add(refill);
+            // vecteur `0x18` (mGBA `ARMRaiseIRQ` → `ARMWritePC`) : le coût
+            // total est `2 + N + S` = 2 sur le BIOS interne, soit
+            // `branch_refill_cycles` seul — `ARMWritePC`
+            // (`include/mgba/internal/arm/isa-inlines.h` L73-81) facture
+            // `2 + activeNonseqCycles32 + activeSeqCycles32`, tables BIOS
+            // `0`/`0` (`src/gba/memory.c` L36/L38). Le `1` interne de
+            // `CYCLES_PER_INSTRUCTION` ne fait pas partie de ce coût
+            // (S2-18 lot A : entrée IRQ 3 → 2). La latence d'IRQ mesurée par
+            // la suite « Timer IRQ » dépend de ce coût.
+            let cycles = self.bus.branch_refill_cycles(0x0000_0018, false);
             self.bus.tick(cycles);
             self.cycles = self.cycles.saturating_add(cycles);
             return cycles;
@@ -1709,17 +1717,20 @@ impl<B: Bus> Cpu<B> {
 
     /// **Fast-forward d'attente** (S2-07, ADR-004 §3) : fait avancer le
     /// temps **sans exécuter d'instruction** jusqu'au réveil
-    /// [`Bus::wake_pending`] (GBATEK HALTCNT : « until IE AND IF becomes
-    /// nonzero, **IME don't care** »), au cycle près (les événements sont
-    /// émis à leur cycle exact dans `advance_time`).
+    /// [`Bus::wake_dispatchable`] — échéance de l'événement IRQ due
+    /// (`GBA_IRQ_DELAY = 7`, S2-18 lot A) ou, sans échéance, ligne
+    /// `IE & IF ≠ 0` (`GBATEK HALTCNT : « until IE AND IF becomes nonzero,
+    /// **IME don't care** »`), au cycle près (les événements sont émis à
+    /// leur cycle exact dans `advance_time`).
     ///
     /// **`simule` — réplication du dispatch IRQ** (BIOS officiel +
     /// libgba `IntrMain`) : au réveil, si `simule` est vrai **et** que
     /// l'IRQ serait *réellement* prise à la frontière suivante
-    /// ([`Bus::irq_pending`] et `CPSR.I` libre), les effets réseau du
-    /// dispatcher sont appliqués ici ([`Cpu::simule_dispatch_irq`]) —
-    /// c'est le chemin du **Halt (0x02)**, qui n'entraîne aucune entrée
-    /// en mode IRQ (contrat 5 de `tests/cpu_swi_halt.rs`).
+    /// ([`Bus::irq_dispatchable`] — ligne **et** échéance dues — et
+    /// `CPSR.I` libre), les effets réseau du dispatcher sont appliqués ici
+    /// ([`Cpu::simule_dispatch_irq`]) — c'est le chemin du **Halt (0x02)**,
+    /// qui n'entraîne aucune entrée en mode IRQ (contrat 5 de
+    /// `tests/cpu_swi_halt.rs`).
     ///
     /// Les chemins **IntrWait/VBlankIntrWait (0x04/0x05)** passent
     /// `simule = false` : acquitter `IF` ici, **avant** la fenêtre
@@ -1729,6 +1740,11 @@ impl<B: Bus> Cpu<B> {
     /// handler tournent alors réellement dans [`Cpu::execution_imbriquee`],
     /// qui se charge de l'acquittement.
     ///
+    /// Le budget de réveil inclut donc la **latence de dispatch** (+7
+    /// après la levée) : la boucle avance d'un cycle à la fois, si bien que
+    /// l'échéance est atteinte au cycle exact (contrat A4b de
+    /// `tests/mem_irq_delay.rs`).
+    ///
     /// Borné par `budget` (cf. [`crate::CYCLES_PER_FRAME`]) : le matériel
     /// réel reste bloqué (GBATEK « locks up »), l'émulateur rend la main —
     /// écart de conception documenté au ticket. Retourne le nombre de
@@ -1736,12 +1752,13 @@ impl<B: Bus> Cpu<B> {
     /// `tick` de fin ne les recompte pas, cf. [`Cpu::exec_swi`]).
     fn attente_reveil(&mut self, budget: u64, simule: bool) -> u64 {
         let mut attente = 0_u64;
-        while attente < budget && !self.bus.wake_pending() {
+        while attente < budget && !self.bus.wake_dispatchable() {
             self.bus.tick_during_instruction(1);
             attente = attente.saturating_add(1);
         }
         // Réveil atteint (hors borne) : dispatch réseau éventuel (Halt).
-        if simule && attente < budget && self.bus.irq_pending() && !self.registers.flag(FLAG_I) {
+        if simule && attente < budget && self.bus.irq_dispatchable() && !self.registers.flag(FLAG_I)
+        {
             self.simule_dispatch_irq();
         }
         attente
@@ -1787,8 +1804,8 @@ impl<B: Bus> Cpu<B> {
     /// - **au retour** : bits du masque *consommés* dans le drapeau.
     ///
     /// **Fenêtre imbriquée (ticket count-up)** : dès que l'IRQ est
-    /// dispatchable au réveil (`irq_pending`, c.-à-d. `IME` forcé et
-    /// `IE & IF ≠ 0` — le réveil lui-même), le dispatch **réel** est exécuté
+    /// dispatchable au réveil (`irq_dispatchable` — échéance due, `IME`
+    /// forcé et `IE & IF ≠ 0`), le dispatch **réel** est exécuté
     /// au sein du SWI ([`Cpu::execution_imbriquee`] : entrée IRQ, stub BIOS,
     /// handler utilisateur, puis retour `subs pc, lr, #4`). Le handler est
     /// ce qui pose le bit du drapeau (libgba `IntrMain`) et acquitte `IF` —
@@ -1817,11 +1834,13 @@ impl<B: Bus> Cpu<B> {
             let avant = attente;
             // Réveil **sans** réplication réseau : `IF` doit rester posé
             // pour que l'entrée IRQ imbriquée soit dispatchable (note
-            // d'implémentation PR #43).
+            // d'implémentation PR #43). L'échéance de dispatch est due à
+            // ce moment-là (S2-18 lot A) : `irq_dispatchable` exige en plus
+            // la ligne (`IME` forcé ci-dessus, `IE & IF ≠ 0`).
             attente = attente.saturating_add(
                 self.attente_reveil(BORNE_ATTENTE_SWI.saturating_sub(attente), false),
             );
-            if self.bus.irq_pending() && !self.registers.flag(FLAG_I) {
+            if self.bus.irq_dispatchable() && !self.registers.flag(FLAG_I) {
                 // IRQ dispatchable au sein du SWI : entrée IRQ + stub BIOS
                 // + handler utilisateur réels (ticket count-up). Les cycles
                 // de la fenêtre sont facturés une seule fois (voir
@@ -1928,11 +1947,12 @@ impl<B: Bus> Cpu<B> {
         self.bus.enter_nested_execution();
 
         // 1. Entrée IRQ matérielle (identique au chemin d'exception) puis
-        //    rechargement de pipeline vers le vecteur `0x18` (2 + N + S du
-        //    BIOS) — avancé ici comme le ferait le pas d'exception.
+        //    rechargement de pipeline vers le vecteur `0x18` : `ARMRaiseIRQ`
+        //    → `ARMWritePC` = `2 + N + S` = 2 sur le BIOS interne (tables
+        //    `0`/`0`, S2-18 lot A : entrée 3 → 2), avancé ici comme le
+        //    ferait le pas d'exception.
         self.enter_irq(pc_retour);
-        let entree = CYCLES_PER_INSTRUCTION
-            .saturating_add(self.bus.branch_refill_cycles(0x0000_0018, false));
+        let entree = self.bus.branch_refill_cycles(0x0000_0018, false);
         self.bus.tick(entree);
         self.cycles = self.cycles.saturating_add(entree);
 
