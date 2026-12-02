@@ -18,14 +18,14 @@
 //!   `TMxCNT_L` lu pendant une instruction inclut les cycles déjà écoulés de
 //!   CETTE instruction (RED : 0 cycle → compteur en retard), sans jamais
 //!   dépasser la frontière suivante (cumul exact, aucun cycle perdu).
-//! - **C3 — latence de dispatch de 7 cycles** (S2-18 lot A, ADR-004 §3) :
-//!   aucun débordement avant que les cycles ne soient écoulés (IF encore
-//!   vide juste après l'activation), et un débordement pendant une
-//!   instruction pose IF bit 3 dès la fin de CETTE instruction (latch
-//!   immédiat) — mais l'entrée en IRQ attend l'échéance de dispatch
-//!   (`fin de chunk + 7`) et survient à la **première frontière
-//!   d'instruction dispatchable**, pas « l'instruction suivante » à l'octet
-//!   près.
+//! - **C3 — latence de dispatch de 7 cycles** (S2-16b, ADR-004 §3
+//!   « granularité exacte ») : aucun débordement avant que les cycles ne
+//!   soient écoulés (IF encore vide juste après l'activation), et un
+//!   débordement pendant une instruction pose IF bit 3 dès la fin de CETTE
+//!   instruction (latch immédiat) — mais l'entrée en IRQ attend l'échéance
+//!   **`levée + 7`** (cycle exact de la levée, et non fin de chunk) et
+//!   survient à la **première frontière d'instruction dispatchable**, pas
+//!   « l'instruction suivante » à l'octet près.
 //!
 //! Preuves sur `main` (total 5166/7002, 786 échecs) : suite `Calibration`
 //! toutes les colonnes à **+2**, `Timer count-up` **676** échecs,
@@ -177,8 +177,9 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
     );
 }
 
-/// **C3** — Latence de dispatch d'IRQ (S2-18 lot A, ADR-004 §3) : latch
-/// immédiat, dispatch différé de 7 cycles.
+/// **C3** — Latence de dispatch d'IRQ (S2-16b, ADR-004 §3 « granularité
+/// exacte ») : latch immédiat, dispatch différé de 7 cycles **à partir du
+/// cycle exact de la levée** (`at + 7`), et non de la fin de chunk.
 ///
 /// - Avant : le débordement ne peut **pas** être levé pendant l'instruction
 ///   d'activation (sa propre écriture recharge en dernier temps : compteur
@@ -186,11 +187,43 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
 ///   encore être vides juste après elle.
 /// - Après : un débordement qui survient pendant une instruction pose IF bit
 ///   3 **dès la fin de cette instruction** — `irq_pending()` est immédiatement
-///   vrai — mais `irq_dispatchable()` reste faux jusqu'à l'échéance de
-///   dispatch (`fin de chunk + 7`). L'entrée en IRQ consomme la **première
-///   frontière d'instruction où le prédicat est vrai**, jamais une frontière
-///   antérieure (ni « l'instruction suivante » à l'octet près : la latence
-///   exacte dépend du coût des instructions, S2-16).
+///   vrai — mais `irq_dispatchable()` reste faux jusqu'à l'échéance
+///   **`levée + 7`**. L'entrée en IRQ consomme la **première frontière
+///   d'instruction où le prédicat est vrai**, jamais une frontière
+///   antérieure, jamais sans prédicat.
+///
+/// ## Dérivation du plancher exact (mesurée à l'audit S2-16b)
+///
+/// Valeurs mesurées par `@qa-reviewer` à l'audit S2-16b : `t_activation =
+/// 42`, levée `at = 43`, échéance `50` ; la frontière d'instruction suivante
+/// tombe à **54** (instruction suivante = 6 cycles).
+///
+/// - la `STRH` d'activation se termine à `t_activation` ; sa recharge
+///   `0xFFFF` est écrite au **dernier temps** de l'instruction (contrat C1),
+///   donc le compteur lit `0xFFFF` à cette frontière ;
+/// - préscaleur /1 et `fraction == 0` ⇒ le premier incrément tombe **1
+///   cycle** après la frontière (`at = t_activation + 1`) — et
+///   `0xFFFF + 1` déborde précisément là ;
+/// - mGBA `GBATestIRQ` (`GBA_IRQ_DELAY = 7`) programme `at + 7`, soit
+///   `échéance = t_activation + 1 + 7`.
+///
+/// Le plancher est **dérivé** de l'horloge observée (`scheduler.now()`) et
+/// non écrit en dur : le coût absolu des instructions peut évoluer (S2-15b,
+/// prefetch) sans que le contrat `latch immédiat + 7 cycles après la levée`
+/// ne change. L'exactitude `+7` au niveau bus est par ailleurs verrouillée
+/// par `mem_irq_delay::A1/A3` et `mem_irq_granularity::G1-G5`.
+///
+/// **Pourquoi ce test reste discriminant** : la fin de l'instruction du
+/// débordement est `t_overflow = 48` ; l'ancien plancher « fin de chunk + 7 »
+/// vaudrait donc **55**. La première frontière d'instruction après 48 est
+/// **54** (instruction suivante = 6 cycles) : elle est ≥ échéance exacte
+/// (50) et **< 55**. Une régression vers `fin de chunk + 7` laisserait donc
+/// le prédicat faux à 54, ce que la branche `else` de la boucle refuse
+/// (`!dispatchable ⇒ avant < échéance`). C'est cette borne qui matérialise
+/// le RED sur l'ancienne sémantique. Marge **1 cycle** (54 vs 55) : si le
+/// coût de l'instruction suivant le débordement évolue (S2-15b, prefetch),
+/// re-vérifier ce RED sur `main` au lieu de supposer la discrimination
+/// acquise.
 #[test]
 fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
     let mut cpu = machine(&[
@@ -211,6 +244,8 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
     }
 
     cpu.step_instruction(); // activation : recharge 0xFFFF, 0 cycle après
+    // Frontière d'activation : base du plancher exact (`at + 7`).
+    let t_activation = cpu.bus().scheduler().now();
     assert_eq!(
         cpu.bus_mut().read16(IF) & IF_TIMER0,
         0,
@@ -243,14 +278,25 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
          débordement (IF + IE3 + IME)"
     );
 
-    // **Dispatch différé de 7 cycles** (ADR-004 §3 lot A, décision (i)) :
-    // la levée a armé l'échéance à `fin de chunk + 7`, donc le prédicat de
-    // dispatch est faux juste après l'instruction du débordement.
+    // **Dispatch différé de 7 cycles à partir du cycle exact de la levée**
+    // (S2-16b, ADR-004 §3) : la levée est à `t_activation + 1` (premier
+    // incrément, cf. dérivation ci-dessus), l'échéance vaut donc
+    // `at + 7 = t_activation + 1 + 7`. Le prédicat de dispatch est faux
+    // juste après l'instruction du débordement.
     let t_overflow = cpu.bus().scheduler().now();
+    let echeance = t_activation + 1 + 7;
+    assert!(
+        t_overflow < echeance,
+        "C3 : l'échéance doit rester à venir à la fin de l'instruction du \
+         débordement (fin = {t_overflow}, échéance = {echeance}, \
+         activation = {t_activation})"
+    );
     assert!(
         !cpu.bus().irq_dispatchable(),
         "C3 : irq_dispatchable() faux immédiatement après le débordement — \
-         l'échéance de dispatch ({t_overflow} + 7) n'est pas encore due"
+         échéance de dispatch {echeance} (levée {} + 7) pas encore due \
+         (now = {t_overflow})",
+        t_activation + 1
     );
 
     // L'entrée n'a lieu qu'à la **première frontière d'instruction** où le
@@ -276,10 +322,19 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
                 "C3 : irq_pending() vrai avant l'entrée en IRQ"
             );
             assert!(
-                avant >= t_overflow + 7,
-                "C3 : prédicat vrai avant l'échéance (avant = {avant}, \
-                 échéance = {})",
-                t_overflow + 7
+                avant >= echeance,
+                "C3 : prédicat vrai avant l'échéance exacte (avant = \
+                 {avant}, échéance = {echeance} = levée {} + 7)",
+                t_activation + 1
+            );
+        } else {
+            // **Avant l'échéance, le prédicat est faux** : une échéance
+            // consommée rend la ligne dispatchable, donc un `false` à une
+            // frontière ≥ échéance serait un bug de consommation.
+            assert!(
+                avant < echeance,
+                "C3 : irq_dispatchable() faux alors que l'échéance est due \
+                 (avant = {avant}, échéance = {echeance})"
             );
         }
 
@@ -292,10 +347,10 @@ fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
                  était faux — entrée sans prédicat"
             );
             assert!(
-                avant >= t_overflow + 7,
-                "C3 : entrée en IRQ avant l'échéance de dispatch \
-                 (avant = {avant}, échéance = {})",
-                t_overflow + 7
+                avant >= echeance,
+                "C3 : entrée en IRQ avant l'échéance exacte de dispatch \
+                 (avant = {avant}, échéance = {echeance} = levée {} + 7)",
+                t_activation + 1
             );
             entre = true;
             break;
