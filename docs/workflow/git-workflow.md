@@ -38,9 +38,23 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
    Définition du besoin du ticket. Si de nouveaux traits sont nécessaires, `@architect` met à jour `crates/gba-core/` sur une branche `arch/...`, puis fusionne sur `main`.
 2. **Spécification exécutable (`@qa-reviewer`) :**
    `@qa-reviewer` crée une branche `test/<crate>-<ticket>`, écrit les tests d'intégration dans `tests/` et ouvre une PR. Le Chef de Projet valide que les tests reflètent le besoin, puis fusionne sur `main` (les tests sont annotés `#[ignore = "WIP"]` tant que l'implémentation n'est pas livrée).
-3. **Implémentation isolée (`@dev-*`) :**
-   L'agent développeur crée `feat/<crate>-<ticket>` depuis `main`, retire l'attribut `#[ignore]` des tests ciblés (seul retrait autorisé : **ajouter** un `#[ignore]` est bloqué en CI par `scripts/check-perimeter.sh`) et développe jusqu'à leur validation complète.
-4. **Vérification automatique (CI Gate) :**
-   L'agent exécute localement `scripts/gate.sh` (et la CI rejoue les contrôles sur la PR) avant de marquer la PR comme *Ready for Review*.
+3. **Implémentation isolée en boucle `/goal` (`@dev-*`) :**
+   L'orchestrateur `/ticket` crée `feat/<crate>-<ticket>` (ou `fix/…`) depuis `main`, dans un **worktree** dédié, puis ouvre une **session dev** dans ce worktree avec l'agent lu au backlog (`dev-core`, `dev-media` ou `dev-mcp`). Il arme la commande native `/goal` sur cette session via l'API (`POST /api/session/<ID>/command`, corps `{"name":"goal","text":"<objectif court>"}`) ; le protocole complet est dans [`AGENTS.md` §Boucle goal](../AGENTS.md#boucle-goal-étapes-3-4-du-pipeline).
+   L'objectif est court (crate, branche, tests ciblés du backlog) ; la session retire les `#[ignore]` des tests ciblés (seul retrait autorisé : **ajouter** un `#[ignore]` est bloqué en CI par `scripts/check-perimeter.sh`) et travaille jusqu'à `gate.sh` = 0. Le reviewer interne du goal (`done` / `continue` / `blocked`) ne fait que piloter la boucle.
+   L'orchestrateur rapporte l'ID de session à l'humain et s'arrête ; **il ne pousse pas, n'ouvre pas de PR et ne merge pas** à cette étape.
+   > **Prérequis :** OpenCode **≥ 2.2.1** pour `/goal`. La commande n'est **pas** disponible dans `opencode run` (mode non interactif) ; l'API est le chemin scriptable.
+4. **Vérification indépendante (CI Gate) :**
+   Quand l'humain annonce « gate vert », l'orchestrateur **relance lui-même** `scripts/gate.sh` dans le worktree (validation machine indépendante du verdict du reviewer) : code de sortie **0 exigé**. La CI rejoue ensuite les contrôles sur la PR.
+   Échec → retour en étape 3 avec un nouvel objectif goal court citant l'échec. **Après 3 échecs identiques** → le reviewer rend `blocked`, le goal passe en pause et l'escalade vers `@architect` ou le Chef de Projet est déclenchée (jamais un 4ᵉ contournement).
 5. **Audit & Merge (`@qa-reviewer` -> Chef de Projet) :**
    `@qa-reviewer` publie un rapport d'audit sur la PR. Le Chef de Projet effectue le **Squash and Merge** vers `main` et supprime la branche de travail.
+
+> **Règle d'or — un goal ne franchit jamais une porte humaine.**
+> Les portes de merge (étape 2 « tests TDD validés et fusionnés », étape 5
+> « squash and merge ») restent strictement humaines. Un goal s'arrête ou se met
+> en pause **avant** la porte ; `gate.sh` vert ne vaut pas autorisation de merge.
+>
+> **Mapping escalade :** même échec gate **3 fois de suite** → reviewer
+> `blocked` → goal en **pause** → escalade `@architect` (contrat `gba-core`) ou
+> Chef de Projet. Un redémarrage du service met aussi les goals en pause ;
+> reprendre avec `/goal resume`.

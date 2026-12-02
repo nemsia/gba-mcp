@@ -60,3 +60,4 @@ TES RESPONSABILITÉS :
    - L'absence de `.unwrap()` ou d'accès mémoire non borné.
    - La présence de `#[derive(Serialize, Deserialize)]` sur toute nouvelle structure d'état.
    - Le fait que l'agent n'a pas modifié de fichiers hors de son périmètre assigné.
+   - `git diff tests/` : seuls les retraits de `#[ignore]` des tests ciblés — **aucune assertion modifiée, supprimée ou reformulée**.

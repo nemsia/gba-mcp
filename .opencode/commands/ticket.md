@@ -29,21 +29,79 @@ cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulati
 - Fais **valider et fusionner cette PR par le Chef de Projet (humain)** avant
   d'ouvrir la branche d'implémentation — tu ne merges pas toi-même.
 
-## 3. Implémentation
+## 3. Implémentation — worktree + session dev + `/goal`
+
+Tu n'ouvres **pas** de sous-agent pour le développement : tu crées une session
+dédiée dans son propre worktree et tu l'armes avec la commande native `/goal`
+(OpenCode ≥ 2.2.1 ; indisponible dans `opencode run`). Le protocole complet est
+dans `docs/AGENTS.md` §Boucle goal.
+
+### 3.1. Worktree et branche conforme
 
 - Branche `feat/<crate>-<sujet>` (ou `fix/…`) depuis `main`, dans son propre
   **worktree** — c'est ce qui évite les collisions de branche.
-- Lance le sous-agent du rôle concerné : **`@dev-core`**, **`@dev-media`** ou
-  **`@dev-mcp`**. Il ne fait que retirer les `#[ignore]` des tests ciblés ; en
-  ajouter reste bloqué en CI.
+- L'outil natif `worktree_create({name:"feat/<crate>-<sujet>"})` crée le
+  répertoire (retourné dans `directory`) mais **pas de branche** (HEAD détaché,
+  vérifié sur OpenCode v2.4.2). Matérialise donc la branche :
 
-## 4. Vérification
+  ```bash
+  git -C <worktree> switch -c feat/<crate>-<sujet>
+  ```
 
-- `./scripts/gate.sh` (fmt, clippy, check, tests) : **code de sortie 0 exigé**
-  avant toute PR.
-- Échec → retour en étape 3. **Après 3 tentatives sans progrès**, applique le
-  protocole d'escalade de `docs/AGENTS.md` : tu documentes le symptôme et tu
-  remontes à `@architect`, tu n'essaies pas un quatrième contournement.
+  Fallback si l'outil natif échoue ou si le chemin ne convient pas :
+
+  ```bash
+  git worktree add -b feat/<crate>-<sujet> <worktree> main
+  ```
+
+### 3.2. Session dev au bon endroit
+
+Crée la session dans le worktree avec l'agent lu au backlog à l'étape 1
+(`dev-core`, `dev-media` ou `dev-mcp`) :
+
+```bash
+opencode api post /api/session --data '{"location":{"directory":"<worktree>"},"agent":"dev-core","title":"impl <id>"}'
+```
+
+Relève **`data.id`** dans la réponse : c'est l'ID de session (`ses_…`).
+
+### 3.3. Armer le goal
+
+L'objectif est **composé par toi** (crate, branche, tests ciblés du backlog) et
+reste **court** — les contraintes détaillées vivent dans `AGENTS.md §Boucle
+goal`. Le nom exact de la commande est **`goal`**, sans slash :
+
+```bash
+opencode api post /api/session/<ID>/command --data "{\"name\":\"goal\",\"text\":\"Implémenter <id> sur feat/<crate>-<sujet> jusqu'à ./scripts/gate.sh = 0. Protocole complet : AGENTS.md §Boucle goal. Quand gate = 0, rédige le résumé final.\"}"
+```
+
+- Utilise des **guillemets doubles** autour du JSON et échappe les guillemets
+  internes : l'objectif peut contenir une apostrophe (`jusqu'à`, `n'est`…).
+- Chaque appel `opencode api …` doit être une commande **isolée** : pas de
+  `cd … &&`, pas de pipe, sinon la permission shell `opencode api *` de
+  `opencode.json` ne matche pas le texte brut.
+- **Contrôle de démarrage :** lis `opencode api get /api/session/<ID>/context`.
+  La réponse doit contenir un message dont `metadata.source` vaut `goal`. Si
+  elle est vide (démarrage à froid de la location), renvoie **une fois** la
+  commande `goal` ; ne réessaie pas en boucle.
+
+### 3.4. Rapporter et s'arrêter
+
+Rapporte l'ID de session à l'humain (« ouvre-la via `/sessions` pour suivre »)
+et **arrête-toi**. La suite viendra quand l'humain dira **« gate vert »**.
+Ne pousse pas la branche, n'ouvre pas de PR, ne merge pas.
+
+## 4. Vérification indépendante
+
+- Quand l'humain annonce « gate vert », **relance toi-même** `./scripts/gate.sh`
+  dans le worktree (outil shell, répertoire de travail = `<worktree>`) :
+  **code de sortie 0 exigé**. Ce re-run est la validation machine ; le verdict
+  du reviewer du goal ne le remplace pas.
+- Échec → retour en étape 3 avec un **nouvel objectif goal court** citant
+  l'échec exact. **Après 3 échecs identiques**, applique le protocole
+  d'escalade de `docs/AGENTS.md` : documente le symptôme, laisse le reviewer
+  rendre `blocked` (goal en pause) et remonte à `@architect` ; tu n'essaies pas
+  un quatrième contournement.
 
 ## 5. Audit & fusion
 
