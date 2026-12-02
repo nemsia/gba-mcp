@@ -114,7 +114,6 @@ fn configure_source(cpu: &mut Cpu<MemoryMap>, source: u16, ie: u16, ime: u32) {
 /// `197 120 + 7 = 197 127`. Il reste faux à `+6` (197 126) et ne devient vrai
 /// qu'à `+7` (197 127).
 #[test]
-#[ignore = "WIP"]
 fn une_levee_materielle_nest_dispatchable_qu_a_sept_cycles() {
     let mut map = carte_pret_pour_vblank();
     map.tick(cycle_vblank()); // 197 120 : VBlank, échéance = 197 127
@@ -161,7 +160,6 @@ fn une_levee_materielle_nest_dispatchable_qu_a_sept_cycles() {
 /// `197 123 + 6 = 197 129`. Le dispatch est donc faux à 197 126 puis vrai à
 /// 197 127.
 #[test]
-#[ignore = "WIP"]
 fn aucun_re_armement_pendant_une_echeance_en_cours() {
     let mut map = carte_pret_pour_vblank();
     map.tick(cycle_vblank()); // 197 120 : échéance armée à 197 127
@@ -202,7 +200,6 @@ fn aucun_re_armement_pendant_une_echeance_en_cours() {
 /// le cycle du store déjà consommé) : le dispatch est faux à 197 125 et vrai
 /// à 197 126. Une implémentation à `+7` échouerait à 197 126.
 #[test]
-#[ignore = "WIP"]
 fn une_ecriture_d_ie_arme_a_six_cycles() {
     let mut map = MemoryMap::new();
     map.write16(DISPSTAT, ENABLE_VBLANK);
@@ -302,7 +299,6 @@ fn halt_apres_vblank(attente_avant: u64) -> (u64, u64, u64) {
 /// `tests/cpu_swi_cycles.rs`). La comptabilité S2-16 (`t1 − t0 == cycles`)
 /// est vérifiée dans chaque run.
 #[test]
-#[ignore = "WIP"]
 fn le_reveil_halt_depend_de_l_echeance() {
     // (a) échéance déjà expirée au moment du SWI : réveil immédiat.
     let (cycles_a, t0_a, t1_a) = halt_apres_vblank(7);
