@@ -345,6 +345,27 @@ struct FenetreImbree {
     bios_prefetch: u32,
 }
 
+/// Résultat de l'avance **O(1)** d'un Timer sur un chunk (S2-16b, ADR-004
+/// §3 « granularité exacte »).
+///
+/// Les débordements d'un Timer forment une suite arithmétique : le premier
+/// tombe à [`Self::premier`], puis tous les [`Self::periode`] cycles. La
+/// levée IRQ propagée est celle du **premier** débordement (spec S2-16b) :
+/// l'échéance est armée à `premier + 7`, comme `GBATimerUpdate` qui passe son
+/// `cyclesLate` à `GBATestIRQ` ; les débordements suivants du même chunk
+/// ont déjà latché `IF`, sans repousser une échéance en cours
+/// (`mTimingIsScheduled`). Seul le compteur final intègre tous les
+/// débordements (O(1)).
+#[derive(Debug, Clone, Copy)]
+struct AvanceTimer {
+    /// Nombre de débordements survenus pendant le chunk.
+    overflows: u64,
+    /// Cycle **absolu** du premier débordement (`None` si aucun).
+    premier: Option<CycleCount>,
+    /// Période entre deux débordements (cycles) — `0` si `overflows <= 1`.
+    periode: u64,
+}
+
 /// Dispatch IRQ du BIOS, **documenté par GBATEK** (« BIOS Interrupt
 /// handling ») — HLE S2-10 : sans BIOS réel dans le dépôt, la région
 /// `bios` embarque les 7 instructions officielles du vecteur `0x18` :
@@ -485,7 +506,24 @@ impl MemoryMap {
                     *slot = value;
                 }
                 if value & TIMER_ENABLE != 0 && previous & TIMER_ENABLE == 0 {
-                    self.timer_fraction[index] = 0;
+                    // **Alignement absolu du préscaleur** (S2-16b, mGBA
+                    // `GBATimerUpdateRegister` : `currentTime &= ~tickMask`) :
+                    // à l'activation, la phase est l'écart au dernier front
+                    // absolu du préscaleur, pas 0. G3 : une activation à
+                    // now = 5 en /64 incrémente à la frontière **64** (phase
+                    // 5 ⇒ premier incrément à 59), pas à 69.
+                    let prescaler = match value & TIMER_PRESCALER_MASK {
+                        0 => 1,
+                        1 => 64,
+                        2 => 256,
+                        _ => 1024,
+                    };
+                    self.timer_fraction[index] = if value & TIMER_CASCADE != 0 {
+                        // Cascade : la phase est portée par le parent.
+                        0
+                    } else {
+                        self.scheduler.now() % prescaler
+                    };
                     self.set_timer_counter(index, self.timer_reload[index]);
                     // Granularité intra-instruction (S2-16) : l'écriture est
                     // le dernier temps de son instruction (GBATEK) — mémorise
@@ -766,38 +804,75 @@ impl MemoryMap {
         );
     }
 
-    /// Avance les 4 Timers de `cycles` et gère les débordements (S2-06).
-    fn update_timers(&mut self, cycles: u64) {
+    /// Avance les 4 Timers de `cycles` et calcule leurs débordements **O(1)**
+    /// (S2-06, réécrit S2-16b ADR-004 §3 « Timers O(1) exacts »).
+    ///
+    /// Pour chaque Timer **dans l'ordre 0 → 3** (un parent cascade est donc
+    /// toujours traité avant son enfant) :
+    ///
+    /// - **non-cascade** : premier incrément à
+    ///   `(prescaler − fraction) % prescaler` (ou `prescaler` si
+    ///   `fraction == 0`), période `prescaler` ;
+    /// - **cascade** : premier incrément = premier débordement du parent,
+    ///   période = période de débordement du parent (récursion) ;
+    /// - **premier débordement** :
+    ///   `premier_incrément + (0x1_0000 − compteur − 1) × période` ;
+    /// - **période de débordement suivante** :
+    ///   `(0x1_0000 − reload) × période`.
+    ///
+    /// Les valeurs finales (`timer_counter`, `timer_fraction`) sont
+    /// **identiques** à l'ancienne simulation incrément par incrément, mais
+    /// calculées sans boucle (un chunk de 65 536 incréments reste O(1)).
+    /// Retourne les levées IRQ exactes du chunk — **le premier débordement
+    /// de chaque Timer** (`at` absolu, bit `3 + n`) — que
+    /// [`MemoryMap::advance_time`] fusionne avec les événements PPU.
+    fn update_timers(&mut self, cycles: u64, chunk_start: CycleCount) -> Vec<(CycleCount, u8)> {
         // Recharge en attente (S2-16, C1/C3) : le front montant d'`enable`
         // a rechargé le compteur pendant l'instruction — CE tick ne doit pas
         // l'avancer (l'écriture est le dernier temps de l'instruction).
         let mut skip = [false; 4];
-        for index in 0..4 {
-            if self.timer_recharge_pending[index] {
-                self.timer_recharge_pending[index] = false;
-                skip[index] = true;
+        for (index, pending) in self.timer_recharge_pending.iter_mut().enumerate() {
+            if *pending {
+                *pending = false;
+                if let Some(slot) = skip.get_mut(index) {
+                    *slot = true;
+                }
             }
         }
+        let mut flux = Vec::new();
         if cycles == 0 {
-            return;
+            return flux;
         }
-        let mut overflows = [0_u64; 4];
+
+        let mut avances: [Option<AvanceTimer>; 4] = [None, None, None, None];
         for index in 0..4 {
-            if skip[index] {
-                continue;
-            }
             let control = self
                 .io
                 .get(TIMER_BASE + index * 4 + 2)
                 .copied()
                 .unwrap_or(0);
-            if control & TIMER_ENABLE == 0 {
+            if control & TIMER_ENABLE == 0 || skip.get(index).copied().unwrap_or(true) {
                 continue;
             }
 
-            let increments = if control & TIMER_CASCADE != 0 {
-                // Cascade : horloge = débordements du timer précédent.
-                if index == 0 { 0 } else { overflows[index - 1] }
+            let cascade = control & TIMER_CASCADE != 0;
+            // `premier_incrément` et `periode` sont **relatifs au début du
+            // chunk** ; en cascade ils viennent du parent.
+            let (increments, premier_increment, periode) = if cascade {
+                if index == 0 {
+                    (0_u64, 0_u64, 1_u64)
+                } else {
+                    match avances.get(index - 1).copied().flatten() {
+                        Some(parent) if parent.overflows > 0 => {
+                            let premier = parent
+                                .premier
+                                .map(|at| at.saturating_sub(chunk_start))
+                                .unwrap_or(0);
+                            (parent.overflows, premier, parent.periode.max(1))
+                        }
+                        _ => (0, 0, 1),
+                    }
+                }
             } else {
                 let prescaler = match control & TIMER_PRESCALER_MASK {
                     0 => 1,
@@ -805,37 +880,68 @@ impl MemoryMap {
                     2 => 256,
                     _ => 1024,
                 };
-                self.timer_fraction[index] += cycles;
-                let steps = self.timer_fraction[index] / prescaler;
-                self.timer_fraction[index] %= prescaler;
-                steps
+                // `fraction` est maintenue dans `0..prescaler` (phase
+                // absolue depuis le dernier front du préscaleur).
+                let fraction = self.timer_fraction[index] % prescaler;
+                let premier = if fraction == 0 {
+                    prescaler
+                } else {
+                    prescaler - fraction
+                };
+                let increments = if cycles >= premier {
+                    1 + (cycles - premier) / prescaler
+                } else {
+                    0
+                };
+                self.timer_fraction[index] = (fraction + cycles) % prescaler;
+                (increments, premier, prescaler)
             };
             if increments == 0 {
                 continue;
             }
 
-            // Simulation des débordements avec recharge (GBATEK).
+            let counter = u64::from(self.timer_counter(index));
             let reload = u64::from(self.timer_reload[index]);
-            let mut counter = u64::from(self.timer_counter(index));
-            let mut remaining = increments;
-            while remaining > 0 {
-                let until_overflow = 0x1_0000_u64.saturating_sub(counter).max(1);
-                if remaining < until_overflow {
-                    counter += remaining;
-                    remaining = 0;
-                } else {
-                    remaining -= until_overflow;
-                    counter = reload;
-                    overflows[index] = overflows[index].saturating_add(1);
-                }
-            }
-            self.set_timer_counter(index, u16::try_from(counter & 0xFFFF).unwrap_or(0));
+            // Incréments nécessaires pour atteindre 0x1_0000 (≥ 1).
+            let until_overflow = 0x1_0000_u64 - counter;
 
-            if overflows[index] > 0 && control & TIMER_IRQ != 0 {
-                // GBA : débordements Timer0..3 = IF bits 3..6.
-                self.set_interrupt_flag(3 + u8::try_from(index).unwrap_or(0));
+            let (final_counter, overflows, premier_overflow, periode_overflow) =
+                if increments < until_overflow {
+                    // Aucun débordement : le compteur avance linéairement.
+                    (counter + increments, 0_u64, 0_u64, 0_u64)
+                } else {
+                    let restants = increments - until_overflow;
+                    // Recharge : `reload` est rechargé, puis déborde à
+                    // nouveau tous les `0x1_0000 − reload` incréments.
+                    let periode_inc = 0x1_0000_u64 - reload; // ≥ 1
+                    let overflows = 1 + restants / periode_inc;
+                    let final_counter = reload + (restants % periode_inc);
+                    let premier = premier_increment
+                        .saturating_add((until_overflow - 1).saturating_mul(periode));
+                    let periode_ov = periode_inc.saturating_mul(periode);
+                    (final_counter, overflows, premier, periode_ov)
+                };
+
+            self.set_timer_counter(index, u16::try_from(final_counter & 0xFFFF).unwrap_or(0));
+
+            let avance = AvanceTimer {
+                overflows,
+                premier: (overflows > 0).then(|| chunk_start.saturating_add(premier_overflow)),
+                periode: periode_overflow,
+            };
+            if let (true, Some(premier)) =
+                (overflows > 0 && control & TIMER_IRQ != 0, avance.premier)
+            {
+                // GBA : débordements Timer0..3 = IF bits 3..6. Seul le
+                // PREMIER débordement du chunk arme l'échéance (`premier + 7`) ;
+                // les suivants ont déjà latché `IF` sans repousser l'échéance.
+                flux.push((premier, 3 + u8::try_from(index).unwrap_or(0)));
+            }
+            if let Some(slot) = avances.get_mut(index) {
+                *slot = Some(avance);
             }
         }
+        flux
     }
 
     /// Numéro de scanline courant (0..=227).
@@ -930,15 +1036,85 @@ impl MemoryMap {
     /// Cœur du passage du temps (S2-16) : séparé de [`MemoryMap::tick`] pour
     /// être aussi appelable **au milieu** d'une instruction (lecture d'un
     /// compteur `TMxCNT_L`).
+    ///
+    /// # Granularité exacte des levées (S2-16b, ADR-004 §3)
+    ///
+    /// L'ordre est celui spécifié par l'ADR :
+    ///
+    /// 1. `chunk_start = now` **avant** `scheduler.advance` ;
+    /// 2. avancer l'horloge puis calculer les levées Timer (offsets exacts)
+    ///    et les événements PPU dus, avec leur cycle exact `at` ;
+    /// 3. les **fusionner par `at` croissant** ;
+    /// 4. pour chaque levée `at` : **consommer d'abord** toute échéance
+    ///    `deadline <= at` (`deadline = None`, `irq_wake = true`), **puis**
+    ///    poser `IF` et armer `at + 7` (mGBA `GBATestIRQ`) ; les effets de
+    ///    bord PPU (DMA, `frame_base`, `hblank_index`) sont rejoués au même
+    ///    `at` ;
+    /// 5. en fin de chunk, consommer `deadline <= now`.
+    ///
+    /// La consommation **intercalée** est indispensable : avec
+    /// `tick(197_120)`, le premier HBlank (960) armerait 967 ; le VBlank
+    /// (197 120) verrait encore une échéance et ne ré-armerait pas, rendant
+    /// l'IRQ dispatchable dès 197 120 au lieu de 197 127 (contrat A1 cassé).
+    /// Les expirations intermédiaires sont **idempotentes** (`irq_wake`
+    /// booléen, `IF` latché) : seule la dernière levée non consommée importe.
+    ///
+    /// **VCount** reste volontairement en fin de chunk (`at = now`) : sa
+    /// propagation exacte (`frame_base + line × 1232`, avec itération des
+    /// transitions de ligne) est rattachée à **S2-08**, hors périmètre de
+    /// S2-16b (ADR-004 §3 : « à traiter avec S2-08 »).
     fn advance_time(&mut self, cycles: u64) {
+        let chunk_start = self.scheduler.now();
         self.scheduler.advance(cycles);
-        self.update_timers(cycles);
-        while let Some((_, event)) = self.next_event() {
-            self.pending.push(event);
-            self.record(event);
+        let now = self.scheduler.now();
+
+        // 2. Levées Timer exactes (O(1)) : premier débordement de chaque
+        //    Timer, à fusionner avec les événements PPU par `at` croissant.
+        let mut flux = self.update_timers(cycles, chunk_start);
+
+        // 3-4. Merge chronologique Timer × PPU, consommation intercalée.
+        loop {
+            /// Prochaine levée à traiter.
+            enum Choix {
+                Ppu(CycleCount, Event),
+                Flux(usize, CycleCount),
+            }
+
+            let mut choix: Option<Choix> = None;
+            if let Some((at, event)) = self.next_event() {
+                choix = Some(Choix::Ppu(at, event));
+            }
+            for (index, (at, _)) in flux.iter().enumerate() {
+                let remplacer = match &choix {
+                    None => true,
+                    Some(Choix::Ppu(best, _) | Choix::Flux(_, best)) => *at < *best,
+                };
+                if remplacer {
+                    choix = Some(Choix::Flux(index, *at));
+                }
+            }
+            let Some(choix) = choix else { break };
+
+            match choix {
+                Choix::Ppu(at, event) => {
+                    // Consomme AVANT de poser la nouvelle levée : une échéance
+                    // déjà due ne doit jamais masquer cet événement (A1/G4).
+                    self.consume_irq_deadline(at);
+                    self.pending.push(event);
+                    self.record_at(event, at);
+                }
+                Choix::Flux(index, at) => {
+                    self.consume_irq_deadline(at);
+                    if index < flux.len() {
+                        let (_, bit) = flux.swap_remove(index);
+                        self.set_interrupt_flag_at(bit, at);
+                    }
+                }
+            }
         }
 
-        // IRQ VCount (DISPSTAT bit 5) : front à chaque changement de ligne.
+        // IRQ VCount (DISPSTAT bit 5) : front à chaque changement de ligne —
+        // granularité fin de chunk conservée (hors périmètre S2-16b, S2-08).
         let line = self.vcount();
         if line != self.last_line {
             let setting = self.io.get(DISPSTAT_OFFSET + 1).copied().unwrap_or(0);
@@ -949,22 +1125,13 @@ impl MemoryMap {
             self.last_line = line;
         }
 
-        // **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) : à
-        // l'échéance, l'événement est **consommé** — mGBA `_triggerIRQ`
-        // (`src/gba/gba.c` L1035-1047) retire l'événement de la file
-        // (`mTiming`), pose `halted = 0` (réveil) puis re-teste `IE & IF`
-        // pour l'entrée en IRQ. On ne conserve donc **jamais** une échéance
-        // expirée comme « due en permanence » : `deadline = None` +
-        // `irq_wake = true` (remis à `false` au début de chaque instruction
-        // — voir [`MemoryMap::irq_wake`]). Un balayage par `tick` d'un cycle
-        // suffit à observer exactement le budget de dispatch (contrat A4b) ;
-        // la granularité reste « fin de chunk » (décision (i)).
-        if let Some(deadline) = self.irq_deadline {
-            if self.scheduler.now() >= deadline {
-                self.irq_deadline = None;
-                self.irq_wake = true;
-            }
-        }
+        // 5. Consommation de fin de chunk : une échéance expirée est retirée
+        // (`deadline = None`) et laisse `irq_wake` témoigner du réveil — mGBA
+        // `_triggerIRQ` (`src/gba/gba.c` L1035-1047) retire l'événement de la
+        // file `mTiming`. On ne conserve **jamais** une échéance expirée comme
+        // « due en permanence » (sinon toute `swi Halt` ultérieure rendrait la
+        // main immédiatement).
+        self.consume_irq_deadline(now);
     }
 
     /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : la lecture
@@ -1011,43 +1178,80 @@ impl MemoryMap {
         self.advance_time(cycles);
     }
 
-    /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé
-    /// (mGBA `GBATestIRQ(gba, 0)` — latence **matérielle** de 7 cycles).
+    /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé au cycle
+    /// **exact** de la levée + 7 (mGBA `GBATestIRQ(cyclesLate)` ; preuve
+    /// ADR-004 §3 : `GBARaiseIRQ` → `GBATestIRQ` programme
+    /// `GBA_IRQ_DELAY − cyclesLate`, soit `at + 7`, avec `at` le cycle de
+    /// l'événement et non la fin de chunk).
     ///
-    /// Point **unique** de levée matérielle : débordements de Timer
-    /// (`update_timers`), HBlank/VBlank (`record`) et IRQ VCount
-    /// (`advance_time`) passent tous par ici, comme les IRQ DMA. Le cycle de
-    /// référence est la **fin de chunk** du `Scheduler` (décision (i) de
-    /// l'ADR-004 §3) : le cycle exact de l'événement HBlank/VBlank/VCount ou
-    /// le sous-cycle Timer n'est pas propagé (périmètre S2-16).
-    fn set_interrupt_flag(&mut self, bit: u8) {
+    /// Point **unique** de levée matérielle (S2-16b) : débordements de Timer
+    /// ([`MemoryMap::update_timers`]), HBlank/VBlank
+    /// ([`MemoryMap::record_at`]) et IRQ DMA passent tous par ici avec leur
+    /// `at` exact. Les levées dont le cycle exact n'est pas propagé (VCount
+    /// fin de chunk, DMA immédiate) passent par
+    /// [`MemoryMap::set_interrupt_flag`] (`at = now`).
+    fn set_interrupt_flag_at(&mut self, bit: u8, at: CycleCount) {
         let offset = IF_OFFSET + usize::from(bit / 8);
         let mask = 1_u8 << (bit % 8);
         if let Some(slot) = self.io.get_mut(offset) {
             *slot |= mask;
         }
-        self.arm_irq_event(IRQ_DELAY_HARDWARE);
+        // Armement à `at + 7` (latence matérielle) même si l'échéance n'est
+        // plus dans le chunk courant : la consommation finale la retirera si
+        // `deadline <= now`.
+        self.arm_irq_deadline(at.saturating_add(IRQ_DELAY_HARDWARE));
+    }
+
+    /// Variante `at = now` de [`MemoryMap::set_interrupt_flag_at`] : utilisée
+    /// par les levées sans cycle exact propagé (IRQ VCount en fin de chunk,
+    /// DMA immédiate déclenchée par une écriture).
+    fn set_interrupt_flag(&mut self, bit: u8) {
+        let at = self.scheduler.now();
+        self.set_interrupt_flag_at(bit, at);
     }
 
     /// Programme l'événement IRQ différé — mGBA `GBATestIRQ`
     /// (`src/gba/gba.c` L591-597) : si la ligne `IE & IF` est haute **et**
     /// qu'aucun événement n'est déjà programmé (`mTimingIsScheduled`),
-    /// l'échéance vaut `now + delay`.
+    /// l'échéance vaut `deadline` (`at + 7` pour une levée matérielle).
     ///
     /// L'anti-ré-armement `deadline.is_some()` est essentiel : deux levées à
     /// quelques cycles d'intervalle conservent la **première** échéance
     /// (contrat A2), et les passes multiples d'une écriture 32 bits
     /// assemblée en 16/8 (ADR-004 §3) sont inoffensives. Une échéance due
-    /// n'est jamais conservée ici : `advance_time` l'a déjà consommée
-    /// (`None`), donc la levée/écriture suivante ré-arme légitimement.
-    fn arm_irq_event(&mut self, delay: u64) {
+    /// n'est jamais conservée ici : [`MemoryMap::advance_time`] l'a déjà
+    /// consommée (`None`), donc la levée/écriture suivante ré-arme
+    /// légitimement.
+    fn arm_irq_deadline(&mut self, deadline: CycleCount) {
         if self.irq_deadline.is_some() {
             return;
         }
         if self.read_io16(IE_OFFSET) & self.read_io16(IF_OFFSET) == 0 {
             return;
         }
-        self.irq_deadline = Some(self.scheduler.now().saturating_add(delay));
+        self.irq_deadline = Some(deadline);
+    }
+
+    /// Programme l'événement IRQ à `now + delay` — utilisé par les écritures
+    /// `IE`/`IF`/`IME` (`delay = 6`, mGBA `GBATestIRQ(gba, 1)` : le cycle du
+    /// store est déjà consommé).
+    fn arm_irq_event(&mut self, delay: u64) {
+        let deadline = self.scheduler.now().saturating_add(delay);
+        self.arm_irq_deadline(deadline);
+    }
+
+    /// **Consommation intercalée** de l'échéance de dispatch (S2-16b) : si
+    /// une échéance est due **au plus tard à** `up_to`, elle est retirée et
+    /// `irq_wake` témoigne du réveil (mGBA `_triggerIRQ`). Appelée avant
+    /// chaque levée `at` (`up_to = at`, contrat `deadline <= at`) puis en fin
+    /// de chunk (`up_to = now`) ; idempotente (`irq_wake` booléen).
+    fn consume_irq_deadline(&mut self, up_to: CycleCount) {
+        if let Some(deadline) = self.irq_deadline {
+            if deadline <= up_to {
+                self.irq_deadline = None;
+                self.irq_wake = true;
+            }
+        }
     }
 
     /// Écriture d'un registre de contrôle du contrôleur d'interruptions
@@ -1119,7 +1323,7 @@ impl MemoryMap {
     /// Les registres sont relus à chaque déclenchement — équivalent au
     /// latching matériel pour les transferts one-shot ; la continuité du
     /// pointeur source à travers les `repeat` reste à modéliser (S2-12).
-    fn run_dma(&mut self, index: usize) {
+    fn run_dma(&mut self, index: usize, at: CycleCount) {
         let base = DMA_BASE + index * DMA_STRIDE;
         let control = self.dma_control16(base + 10);
         let word_transfer = control & DMA_WORD32 != 0;
@@ -1180,8 +1384,11 @@ impl MemoryMap {
         }
 
         if control & DMA_IRQ != 0 {
-            // GBA : fin de transfert DMA0..3 = IF bits 8..11.
-            self.set_interrupt_flag(8 + u8::try_from(index).unwrap_or(0));
+            // GBA : fin de transfert DMA0..3 = IF bits 8..11. Le transfert
+            // est instantané dans ce modèle : `at` est le cycle de fin
+            // (événement PPU déclencheur) ou `now` (DMA immédiate), donc
+            // l'échéance vaut `at + 7` (S2-16b).
+            self.set_interrupt_flag_at(8 + u8::try_from(index).unwrap_or(0), at);
         }
     }
 
@@ -1236,7 +1443,7 @@ impl MemoryMap {
     /// Déclenchement par événement (VBlank = 1, HBlank = 2) — ordre croissant
     /// des canaux (priorité DMA0 > DMA1 > DMA2 > DMA3) ; sans bit `repeat`,
     /// l'enable est automatiquement effacé après le transfert (GBATEK).
-    fn trigger_dma_for_event(&mut self, timing: u8) {
+    fn trigger_dma_for_event(&mut self, timing: u8, at: CycleCount) {
         for index in 0..4 {
             let base = DMA_BASE + index * DMA_STRIDE;
             let control = self.dma_control16(base + 10);
@@ -1246,7 +1453,7 @@ impl MemoryMap {
             if (control >> DMA_TIMING_SHIFT) & 3 != u16::from(timing) {
                 continue;
             }
-            self.run_dma(index);
+            self.run_dma(index, at);
             if control & DMA_REPEAT == 0 {
                 if let Some(slot) = self.io.get_mut(base + 11) {
                     *slot &= !DMA_ENABLE_HIGH;
@@ -1278,7 +1485,10 @@ impl MemoryMap {
         if (control >> DMA_TIMING_SHIFT) & 3 != 0 {
             return; // armé pour VBlank/HBlank/Special
         }
-        self.run_dma(index);
+        // DMA immédiate : le transfert se termine à l'instant de l'écriture
+        // (le cycle du store est déjà consommé), donc `at = now` (S2-16b).
+        let at = self.scheduler.now();
+        self.run_dma(index, at);
         if control & DMA_REPEAT == 0 {
             if let Some(slot) = self.io.get_mut(base + 11) {
                 *slot &= !DMA_ENABLE_HIGH;
@@ -1311,22 +1521,27 @@ impl MemoryMap {
         best.filter(|(cycle, _)| *cycle <= now)
     }
 
-    /// Comptabilise un événement émis et fait avancer l'état du séquenceur.
-    fn record(&mut self, event: Event) {
+    /// Comptabilise un événement émis et fait avancer l'état du séquenceur,
+    /// **au cycle exact `at`** de l'événement (S2-16b, ADR-004 §3).
+    ///
+    /// Tous les effets de bord sont rejoués au même `at` : `trigger_dma_for_event`
+    /// (dont l'IRQ de fin de transfert arme `at + 7`), `frame_base`,
+    /// `hblank_index`/`vblank_emitted`, et la levée `IF` HBlank/VBlank.
+    fn record_at(&mut self, event: Event, at: CycleCount) {
         match event {
             Event::HBlankStart => {
                 self.hblank_index = self.hblank_index.saturating_add(1);
-                self.trigger_dma_for_event(2);
+                self.trigger_dma_for_event(2, at);
                 // Le bit d'enregistrement DISPSTAT conditionne la requête (S2-04).
                 if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_HBLANK_IRQ != 0 {
-                    self.set_interrupt_flag(1);
+                    self.set_interrupt_flag_at(1, at);
                 }
             }
             Event::VBlankStart => {
                 self.vblank_emitted = true;
-                self.trigger_dma_for_event(1);
+                self.trigger_dma_for_event(1, at);
                 if self.io.get(DISPSTAT_OFFSET).copied().unwrap_or(0) & DISPSTAT_VBLANK_IRQ != 0 {
-                    self.set_interrupt_flag(0);
+                    self.set_interrupt_flag_at(0, at);
                 }
             }
             Event::FrameComplete => {
