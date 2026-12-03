@@ -219,6 +219,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
 | `mem_dma.rs` | GREEN (13 passed, 0 ignored) |
 | `mem_dma_cycles.rs` | GREEN (6 passed, 0 ignored) |
+| `mem_dma_fin.rs` | WIP (5 ignored) |
 | `mem_dma_values.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_events.rs` | GREEN (7 passed, 0 ignored) |
 | `mem_io_read.rs` | GREEN (5 passed, 0 ignored) |
@@ -235,7 +236,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
-| `verdict_ledger.rs` | WIP (5 ignored) |
+| `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -258,6 +259,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 5930/7002 | 5930/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 a3fa9b2935039ef114ef052b3a30034364766a762b5769a9e22a6bb339247800 -->
+<!-- VERDICT:SHA256 05fb462504f423a8488d289dcd623375159995b827262313f8c38acd8fc28cd1 -->
 
 <!-- LEDGER:END -->
