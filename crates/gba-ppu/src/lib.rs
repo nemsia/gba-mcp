@@ -23,6 +23,10 @@
 //! 32×32, tuiles 4bpp/8bpp et RAM de palette RGB555 (GBATEK). Les modes 1-2
 //! (affine), 4-5 (bitmap), les sprites, les fenêtres et le blending restent à
 //! implémenter.
+//!
+//! Amorce d'API, implémentation par le ticket S3-03 : la RAM OAM et le
+//! registre `DISPCNT` sont conservés dans l'état (`oam`, `oam_mut`,
+//! `set_dispcnt`, `dispcnt`) sans aucun compositing dans `render_scanline`.
 
 use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -64,6 +68,14 @@ pub struct Ppu {
     /// RAM de palette (1 Ko = 512 demi-mots RGB555, 256 BG + 256 OBJ).
     #[serde(default)]
     palette: Vec<u8>,
+    /// Amorce d'API, implémentation par le ticket S3-03 : RAM OAM pré-allouée
+    /// (1 Ko = 128 entrées × 8 octets), ignorée par le rendu actuel.
+    #[serde(default)]
+    oam: Vec<u8>,
+    /// Amorce d'API, implémentation par le ticket S3-03 : registre `DISPCNT`
+    /// conservé dans l'état (bit 12 = activation OAM), sans effet sur le rendu.
+    #[serde(default)]
+    dispcnt: u16,
 }
 
 impl Default for Ppu {
@@ -76,6 +88,8 @@ impl Default for Ppu {
             bg0_x: 0,
             bg0_y: 0,
             palette: vec![0u8; 1024],
+            oam: vec![0u8; 128 * 8],
+            dispcnt: 3,
         }
     }
 }
@@ -126,6 +140,30 @@ impl Ppu {
     /// Accès mutable à la RAM de palette (1 Ko : 256 couleurs BG + 256 OBJ).
     pub fn palette_mut(&mut self) -> &mut [u8] {
         &mut self.palette
+    }
+
+    /// Amorce d'API, implémentation par le ticket S3-03 : RAM OAM complète
+    /// (1 Ko = 128 entrées × 8 octets), pré-allouée à la construction.
+    pub fn oam(&self) -> &[u8] {
+        &self.oam
+    }
+
+    /// Amorce d'API, implémentation par le ticket S3-03 : accès mutable à la
+    /// RAM OAM pour y écrire les attributs des sprites (aucun compositing).
+    pub fn oam_mut(&mut self) -> &mut [u8] {
+        &mut self.oam
+    }
+
+    /// Amorce d'API, implémentation par le ticket S3-03 : conserve le registre
+    /// `DISPCNT` (bit 12 = activation OAM) sans modifier le rendu.
+    pub fn set_dispcnt(&mut self, value: u16) {
+        self.dispcnt = value;
+    }
+
+    /// Amorce d'API, implémentation par le ticket S3-03 : restitue le registre
+    /// `DISPCNT` conservé dans l'état.
+    pub fn dispcnt(&self) -> u16 {
+        self.dispcnt
     }
 
     /// Rend la ligne `y` et renvoie ses `SCREEN_WIDTH` demi-mots RGB555.
