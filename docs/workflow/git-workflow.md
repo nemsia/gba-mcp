@@ -11,12 +11,13 @@ La branche `main` est **protégée** (aucun commit direct autorisé). Chaque tâ
 | `test/<crate>-<sujet>` | `@qa-reviewer` | Ajout des tests d'acceptation TDD dans `tests/` | `test/cpu-thumb-alu` |
 | `feat/<crate>-<sujet>` | `@dev-*` | Implémentation d'une fonctionnalité dans son crate | `feat/cpu-thumb-alu` |
 | `fix/<crate>-<sujet>` | `@dev-*` | Correction d'un défaut identifié par un test ou une revue | `fix/mem-ewram-mirror` |
+| `integ/<vague>` | orchestrateur | Branche d'intégration d'une vague, fusionnée sur `main` en merge-commit (ADR-006) | `integ/w1-ppu-mcp` |
 
 > **Priorité entre `arch/` et `docs/` :** `arch/<sujet>` quand `crates/gba-core/`
 > ou `Cargo.toml` change **aussi** ; `docs/<sujet>` quand **seule** la
 > documentation ou l'outillage change. À noter : `scripts/check-perimeter.sh` ne
-> contrôle que `feat/*` et `fix/*` — aucun garde-fou automatisé sur ces deux
-> préfixes, la revue humaine fait foi.
+> contrôle que `feat/*`, `fix/*` et `integ/*` — aucun garde-fou automatisé sur
+> les autres préfixes, la revue humaine fait foi.
 
 ---
 
@@ -65,3 +66,44 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
 > **Mapping escalade :** même échec gate **3 fois de suite** → arrêt du
 > dispatch → escalade `@architect` (contrat `gba-core`) ou Chef de Projet
 > (protocole des 3 tentatives de `AGENTS.md`).
+
+---
+
+## 4. Vagues de tickets (ADR-006)
+
+Le mode par vagues regroupe deux ou trois tickets indépendants dans une
+branche d'intégration `integ/<vague>`, afin de limiter le nombre de PR et de
+portes humaines. Il ne remplace pas le pipeline de l'étape 3 : chaque ticket
+garde son worktree, son sous-agent neuf et son brief prescriptif, et les mêmes
+interdictions s'appliquent.
+
+**Admissibilité :** les dépendances du backlog sont déjà livrées ou appartiennent
+à la même vague, et **au plus un ticket par vague modifie le modèle de cycles**
+dans `gba-cpu` ou `gba-mem`. Les autres tickets viennent de périmètres
+disjoints, ce qui évite les conflits et rend le verdict attribuable. Le verdict
+14 suites reste mesuré **par ticket** : c'est le seul juge des cycles matériels.
+
+**Deux PR par vague :**
+
+1. `test/<vague>-contracts` : cadrage du backlog et tests TDD `#[ignore = "WIP"]`
+   de toute la vague, fusionnés sur `main` par le Chef de Projet **avant** tout
+   code. C'est la première porte humaine.
+2. `integ/<vague>` vers `main` : les implémentations, fusionnées ticket par
+   ticket dans la branche d'intégration avec un commit de fusion. Le Chef de
+   Projet fusionne cette PR en **merge-commit** : c'est la deuxième porte
+   humaine, précédée de l'audit `@qa-reviewer` sur le diff complet.
+
+Entre les deux, l'orchestrateur crée `integ/<vague>` depuis `origin/main`
+après fetch, puis pour chaque ticket : worktree, branche `feat/*` ou `fix/*`
+depuis la branche d'intégration, brief prescriptif, re-run de `gate.sh`,
+`check-perimeter.sh`, verdict avant/après, puis `git merge --no-ff` dans
+`integ/<vague>` avec le tableau de verdict dans le message de fusion. Le
+worktree et la branche du ticket sont supprimés juste après. Les garde-fous
+prennent leur base dans `GBA_DIFF_BASE` (voir
+[`quality-gates.md` §3.2](./quality-gates.md#32-base-de-diff-des-vagues-gba_diff_base)).
+Le ledger `tests/README.md` n'est régénéré qu'une fois, aux limites de la
+vague, depuis les deux journaux de verdict réels.
+
+`/wave <id>` porte l'orchestration (voir
+[`.opencode/commands/wave.md`](../../.opencode/commands/wave.md)) ; `/ticket`
+reste le repli à ticket unique.

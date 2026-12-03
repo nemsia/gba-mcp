@@ -68,6 +68,20 @@ pour un livrable meilleur sans elle).
 > audit = **nouveau sous-agent dans le même worktree / même branche**, brief
 > neuf qui répète l'interdiction.
 
+### Mode par vagues (ADR-006)
+
+Plusieurs tickets indépendants peuvent être regroupés dans une vague sur une
+branche `integ/<vague>` : une seule PR de contrats TDD et une seule PR
+d'intégration vers `main`, fusionnée en *merge-commit* par l'humain. Les
+fusions des tickets dans `integ/<vague>` sont faites par l'orchestrateur avec
+un commit de fusion, chacune précédée du re-run de `gate.sh`, du contrôle de
+périmètre et du verdict 14 suites — le verdict reste mesuré par ticket.
+`scripts/check-perimeter.sh` et `scripts/check-branch-integrity.sh` acceptent
+`integ/*` et prennent leur base dans `GBA_DIFF_BASE` (défaut `origin/main`) ;
+sur une branche de ticket, l'orchestrateur positionne cette variable à
+`integ/<vague>`. Le sous-agent propre par ticket, le brief prescriptif et les
+portes humaines restent inchangés.
+
 ### Critère de livraison
 
 `./scripts/gate.sh` = 0 (fmt, clippy `-D warnings`, check
