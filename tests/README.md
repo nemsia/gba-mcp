@@ -145,3 +145,83 @@ de lecture GBATEK, zone `04000400h+` sans miroir).
 Les ROMs de test communautaires se téléchargent dans `roms/` (ignoré par git).
 Le harnais d'exécution headless doit être déterministe et ne jamais
 déalouer en boucle : échec explicite avec le PC et le registre fautif.
+
+<!-- LEDGER:HUMAN:BEGIN -->
+## IDs de ticket (zone humaine — non régénérée)
+
+| Test | Ticket |
+| :--- | :--- |
+| `cpu_ldm_stm.rs` | S2-17 |
+| `mem_dma_cycles.rs` | S2-19b |
+
+<!-- LEDGER:HUMAN:END -->
+
+<!-- LEDGER:BEGIN -->
+
+## Ledger généré
+
+Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `cargo test` et du verdict `ref_mgba_suite`. Ne pas éditer cette section à la main : sans preuve, le statut est `UNKNOWN`.
+
+| Test | Statut |
+| :--- | :--- |
+| `cli_headless.rs` | GREEN (6 passed, 0 ignored) |
+| `contract_bus.rs` | GREEN (5 passed, 0 ignored) |
+| `cpu_armwrestler.rs` | WIP (1 ignored) |
+| `cpu_decode_arm.rs` | GREEN (28 passed, 0 ignored) |
+| `cpu_decode_thumb.rs` | GREEN (23 passed, 0 ignored) |
+| `cpu_exec_arm.rs` | GREEN (33 passed, 0 ignored) |
+| `cpu_exec_thumb.rs` | GREEN (18 passed, 0 ignored) |
+| `cpu_ldm_stm.rs` | GREEN (7 passed, 0 ignored) |
+| `cpu_open_bus.rs` | GREEN (3 passed, 0 ignored) |
+| `cpu_ref_roms.rs` | WIP (2 ignored) |
+| `cpu_registers.rs` | GREEN (6 passed, 0 ignored) |
+| `cpu_swi.rs` | GREEN (15 passed, 0 ignored) |
+| `cpu_swi_cycles.rs` | GREEN (7 passed, 0 ignored) |
+| `cpu_swi_halt.rs` | GREEN (7 passed, 0 ignored) |
+| `cpu_swi_nested.rs` | GREEN (4 passed, 0 ignored) |
+| `cpu_swi_nested_depth.rs` | GREEN (1 passed, 0 ignored) |
+| `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
+| `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
+| `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
+| `mem_dma.rs` | GREEN (13 passed, 0 ignored) |
+| `mem_dma_cycles.rs` | GREEN (6 passed, 0 ignored) |
+| `mem_dma_values.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_events.rs` | GREEN (7 passed, 0 ignored) |
+| `mem_io_read.rs` | GREEN (5 passed, 0 ignored) |
+| `mem_irq.rs` | GREEN (9 passed, 0 ignored) |
+| `mem_irq_delay.rs` | GREEN (4 passed, 0 ignored) |
+| `mem_irq_granularity.rs` | GREEN (6 passed, 0 ignored) |
+| `mem_keypad.rs` | GREEN (5 passed, 0 ignored) |
+| `mem_map.rs` | GREEN (13 passed, 0 ignored) |
+| `mem_rom.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_sram.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
+| `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
+| `mem_waitstates.rs` | GREEN (8 passed, 0 ignored) |
+| `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
+| `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
+| `smoke.rs` | GREEN (4 passed, 0 ignored) |
+
+### Verdict 14 suites
+
+| Suite | Avant | Après |
+| :--- | :--- | :--- |
+| Memory tests | 1552/1552 | 1552/1552 |
+| I/O read tests | 130/130 | 130/130 |
+| Timing tests | 1542/2020 | 1542/2020 |
+| Timer count-up tests | 450/936 | 450/936 |
+| Timer IRQ tests | 71/90 | 71/90 |
+| Shifter tests | 140/140 | 140/140 |
+| Carry tests | 85/93 | 85/93 |
+| Multiply long tests | 52/72 | 52/72 |
+| BIOS math tests | 615/615 | 615/615 |
+| DMA tests | 1244/1244 | 1244/1244 |
+| SIO register R/W tests | 25/90 | 25/90 |
+| SIO timing tests | 0/8 | 0/8 |
+| Misc. edge case tests | 1/12 | 4/12 |
+| Video tests | NON EXECUTE | NON EXECUTE |
+| **TOTAL** | 5907/7002 | 5910/7002 |
+| **PC final** | 0x0800298A | `0x0800298A` |
+
+<!-- LEDGER:END -->
