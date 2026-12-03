@@ -217,6 +217,8 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `cpu_swi_nested_depth.rs` | GREEN (1 passed, 0 ignored) |
 | `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
+| `mcp_ring_buffer.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
 | `mem_dma.rs` | GREEN (13 passed, 0 ignored) |
@@ -230,14 +232,17 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_irq_granularity.rs` | GREEN (6 passed, 0 ignored) |
 | `mem_keypad.rs` | GREEN (5 passed, 0 ignored) |
 | `mem_map.rs` | GREEN (13 passed, 0 ignored) |
+| `mem_prefetch_s1.rs` | GREEN (5 passed, 0 ignored) |
 | `mem_rom.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_sram.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
 | `mem_waitstates.rs` | GREEN (8 passed, 0 ignored) |
+| `ppu_mode3.rs` | GREEN (3 passed, 0 ignored) |
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
+| `vague_workflow.rs` | GREEN (4 passed, 0 ignored) |
 | `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
 
 ### Verdict 14 suites
@@ -246,7 +251,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | :--- | :--- | :--- |
 | Memory tests | 1552/1552 | 1552/1552 |
 | I/O read tests | 130/130 | 130/130 |
-| Timing tests | 1582/2020 | 1582/2020 |
+| Timing tests | 1582/2020 | 1587/2020 |
 | Timer count-up tests | 450/936 | 450/936 |
 | Timer IRQ tests | 71/90 | 71/90 |
 | Shifter tests | 140/140 | 140/140 |
@@ -258,9 +263,9 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | SIO timing tests | 0/8 | 0/8 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 5950/7002 | 5950/7002 |
+| **TOTAL** | 5950/7002 | 5955/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 dd6436a7f8f72576961fa158390b0cd75e344c8c6e4e0cfc9145229de1a1e26e -->
+<!-- VERDICT:SHA256 2fc46a218275a8856e121b3d30bfb0ce75fd4ae8349d6a8387f04db642290694 -->
 
 <!-- LEDGER:END -->

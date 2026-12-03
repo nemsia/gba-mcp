@@ -28,8 +28,8 @@ franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S2-15b** | W2 | **Prefetch Game Pak `S = 1`** — réconcilier `GBAMemoryStall` / `*_POST_BODY` avec la table matérielle de `timing.c` (colonnes `4010`/`4014`) | `@dev-core` | `test/mem-prefetch-s1` → `feat/mem-prefetch-s1` | `tests/mem_prefetch_s1.rs` (nouveau, QA) | S2-15, S2-16b | ⬜ **Contrats TDD en cours** |
-| **S2-11** | W2 | **Benchmarks mémoire** : coût d'un appel mémoire, maintien des 60 FPS (`criterion`) | `@qa-reviewer` | `test/mem-bench` → `bench/mem-bench` | `tests/mem_bench.rs` (nouveau, QA) + `benches/cpu_bus.rs` | S2-02 | ⬜ **Contrats TDD en cours** |
+| **S2-15b** | W2 | **Prefetch Game Pak `S = 1`** — réconcilier `GBAMemoryStall` / `*_POST_BODY` avec la table matérielle de `timing.c` (colonnes `4010`/`4014`) | `@dev-core` | `test/mem-prefetch-s1` → `feat/mem-prefetch-s1` | `tests/mem_prefetch_s1.rs` (nouveau, QA) | S2-15, S2-16b | ✅ **Livré** (contrats #99/#100, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S2-11** | W2 | **Benchmarks mémoire** : coût d'un appel mémoire, maintien des 60 FPS (`criterion`) | `@qa-reviewer` | `test/mem-bench` → `bench/mem-bench` | `tests/mem_bench.rs` (nouveau, QA) + `benches/cpu_bus.rs` | S2-02 | ✅ **Livré** (contrats #99/#100, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 
 ## Contrats attendus (écrits par `@qa-reviewer` avant tout code)
 
