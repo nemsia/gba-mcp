@@ -27,9 +27,9 @@ humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S3-02** | W3 | Rendu **mode 0** d'une scanline : tuiles 4bpp, BG0, palette, défilement horizontal | `@dev-media` | `test/ppu-mode0` → `feat/ppu-mode0` | `tests/ppu_mode0.rs` (nouveau, QA) | S3-01 (W1) | ⬜ **Contrats TDD en cours** |
-| **S4-02** | W3 | **Désassembleur live** ARM/Thumb réutilisant le décodeur pur de `gba-cpu` | `@dev-mcp` | `test/mcp-disassembler` → `feat/mcp-disassembler` | `tests/mcp_disassembler.rs` (nouveau, QA) | `decode_arm`/`decode_thumb` (livré) | ⬜ **Contrats TDD en cours** |
-| **S4-03** | W3 | **PSG canal 1** (onde carrée) : registres `SOUND1CNT_*`, génération d'échantillons déterministe | `@dev-media` | `test/apu-psg` → `feat/apu-psg` | `tests/apu_psg.rs` (nouveau, QA) | S2-01 (`Scheduler`) | ⬜ **Contrats TDD en cours** |
+| **S3-02** | W3 | Rendu **mode 0** d'une scanline : tuiles 4bpp, BG0, palette, défilement horizontal | `@dev-media` | `test/ppu-mode0` → `feat/ppu-mode0` | `tests/ppu_mode0.rs` (nouveau, QA) | S3-01 (W1) | ✅ **Livré** (contrats #102, révision #103, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S4-02** | W3 | **Désassembleur live** ARM/Thumb réutilisant le décodeur pur de `gba-cpu` | `@dev-mcp` | `test/mcp-disassembler` → `feat/mcp-disassembler` | `tests/mcp_disassembler.rs` (nouveau, QA) | `decode_arm`/`decode_thumb` (livré) | ✅ **Livré** (contrats #102, révision #103, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S4-03** | W3 | **PSG canal 1** (onde carrée) : registres `SOUND1CNT_*`, génération d'échantillons déterministe | `@dev-media` | `test/apu-psg` → `feat/apu-psg` | `tests/apu_psg.rs` (nouveau, QA) | S2-01 (`Scheduler`) | ✅ **Livré** (contrats #102, révision #103, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 
 ## Surfaces d'API à amorcer dans la PR A
 
@@ -125,3 +125,17 @@ non déterministe, dans le style de `tests/vague_workflow.rs` et `tests/mem_benc
 Les deux lignes de `docs/roadmap/backlog-vague-w1.md` portaient encore
 `⬜ Contrats TDD en cours` alors que la vague W1 est livrée depuis la PR #98.
 La PR A les passe en ✅ livré — aucun code ni test concerné.
+
+## Révisions de contrat (PR #103)
+
+Deux fixtures de la PR #102 contredisaient la source de vérité matérielle et
+ont été corrigées par `@qa-reviewer`, avec une porte humaine sur `main` avant
+toute fusion d'implémentation :
+- **S3-02** : octet de tuile `0x2F` → `0xF2` (GBATEK : nibble bas = pixel
+  gauche) et `BG0VOFS = 1` → `0` avec attente `HOFS = 3` ajustée au dot 15 puis
+  au fond ; l'implémentation reste strictement GBATEK.
+- **S4-03** : ap5 comparait le futur restauré au passé consommé, ce qui
+  imposait `sample(phase) = −sample(phase)` malgré l'antipériodicité GBATEK ;
+  la comparaison porte désormais sur les futurs depuis un état identique. Le
+  modèle APU sérialise intégralement sa phase absolue — aucun `#[serde(skip)]`,
+  aucun champ reconstruit, Time-Travel préservé.
