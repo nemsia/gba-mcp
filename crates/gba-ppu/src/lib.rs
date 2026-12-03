@@ -32,6 +32,26 @@ use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 pub struct Ppu {
     vram: Vec<u8>,
     framebuffer: Vec<u16>,
+    /// Amorce d'API — mode de rendu issu de `DISPCNT` (3 par défaut).
+    /// Comportement à implémenter par le ticket S3-02.
+    #[serde(default)]
+    mode: u8,
+    /// Amorce d'API — registre de contrôle `BG0CNT` (stocké brut).
+    /// Comportement à implémenter par le ticket S3-02.
+    #[serde(default)]
+    bg0_cnt: u16,
+    /// Amorce d'API — défilement horizontal `BG0HOFS` (stocké brut).
+    /// Comportement à implémenter par le ticket S3-02.
+    #[serde(default)]
+    bg0_x: u16,
+    /// Amorce d'API — défilement vertical `BG0VOFS` (stocké brut).
+    /// Comportement à implémenter par le ticket S3-02.
+    #[serde(default)]
+    bg0_y: u16,
+    /// Amorce d'API — RAM de palette (1 Ko = 512 demi-mots RGB555).
+    /// Comportement à implémenter par le ticket S3-02.
+    #[serde(default)]
+    palette: Vec<u8>,
 }
 
 impl Default for Ppu {
@@ -39,6 +59,11 @@ impl Default for Ppu {
         Self {
             vram: vec![0u8; 0x18000],
             framebuffer: vec![0u16; usize::from(SCREEN_WIDTH) * usize::from(SCREEN_HEIGHT)],
+            mode: 3,
+            bg0_cnt: 0,
+            bg0_x: 0,
+            bg0_y: 0,
+            palette: vec![0u8; 1024],
         }
     }
 }
@@ -52,6 +77,55 @@ impl Ppu {
     /// Accès mutable à la mémoire vidéo (écriture des Registres et des tuiles).
     pub fn vram_mut(&mut self) -> &mut [u8] {
         &mut self.vram
+    }
+
+    /// Amorce d'API — sélectionne le mode de rendu (registre `DISPCNT`).
+    ///
+    /// Comportement à implémenter par le ticket S3-02 : la valeur est pour
+    /// l'instant simplement conservée, `render_scanline` reste en mode 3.
+    pub fn set_mode(&mut self, mode: u8) {
+        self.mode = mode;
+    }
+
+    /// Amorce d'API — restitue le mode conservé dans l'état.
+    ///
+    /// Comportement à implémenter par le ticket S3-02 (aucun rendu piloté par
+    /// ce mode à ce stade).
+    pub fn mode(&self) -> u8 {
+        self.mode
+    }
+
+    /// Amorce d'API — stocke le registre de contrôle `BG0CNT` (brut).
+    ///
+    /// Comportement à implémenter par le ticket S3-02 : base de tuiles,
+    /// profondeur et priorité ne sont pas interprétées à ce stade.
+    pub fn set_bg0_control(&mut self, value: u16) {
+        self.bg0_cnt = value;
+    }
+
+    /// Amorce d'API — stocke le défilement `BG0HOFS` / `BG0VOFS` (brut).
+    ///
+    /// Comportement à implémenter par le ticket S3-02 : aucune tuile n'est
+    /// décalée à ce stade.
+    pub fn set_bg0_offset(&mut self, x: u16, y: u16) {
+        self.bg0_x = x;
+        self.bg0_y = y;
+    }
+
+    /// Amorce d'API — RAM de palette (1 Ko = 512 demi-mots RGB555).
+    ///
+    /// Comportement à implémenter par le ticket S3-02 : la palette n'est pas
+    /// consultée par `render_scanline` à ce stade.
+    pub fn palette(&self) -> &[u8] {
+        &self.palette
+    }
+
+    /// Amorce d'API — accès mutable à la RAM de palette (1 Ko).
+    ///
+    /// Comportement à implémenter par le ticket S3-02 (aucune indexation de
+    /// couleur à ce stade).
+    pub fn palette_mut(&mut self) -> &mut [u8] {
+        &mut self.palette
     }
 
     /// Rend la ligne `y` en mode 3 et renvoie ses `SCREEN_WIDTH` demi-mots RGB555.
