@@ -136,7 +136,6 @@ fn releve_echeances(map: &mut MemoryMap, echeances: &[u64]) -> Vec<Option<u64>> 
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn t1_le_front_d_enable_date_le_transfert_a_t_plus_trois() {
     let mut map = MemoryMap::new();
     map.write32(0x0300_0000, 0xCAFE_BABE);
@@ -185,7 +184,6 @@ fn t1_le_front_d_enable_date_le_transfert_a_t_plus_trois() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
     // WAITCNT = 0x0014 : WS0 N = 3 (bits 2-3 = 01), S = 1 (bit 4).
     // Tables mGBA : IWRAM N/S32 = 0 ; EWRAM 5/5 ; ROM0 N32 = 3+1+1 = 5,
@@ -303,7 +301,6 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn t3_penalite_finale_de_deux_cycles_si_source_ou_destination_sous_rom0() {
     // (a) IWRAM → IWRAM, 1 mot : mot servi à 3+2 = 5, `when += 2` → 7.
     //     L'enable one-shot ne doit être effacé qu'à l'échéance 7.
@@ -365,7 +362,6 @@ fn t3_penalite_finale_de_deux_cycles_si_source_ou_destination_sous_rom0() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn t4_cout_l_est_latche_au_front_d_enable_et_non_relu_a_chaque_mot() {
     let quatre = [0x1111_1111_u32, 0x2222_2222, 0x3333_3333, 0x4444_4444];
 
@@ -463,7 +459,6 @@ fn lecture_bad_apres_dma(valeur_source: u32, largeur_32: bool, count: u16) -> u3
 }
 
 #[test]
-#[ignore = "WIP"]
 fn t5_lecture_bad_apres_dma_rend_le_latch_pas_le_prefetch() {
     // Contrôle négatif (déjà vert) : sans DMA, la lecture inutilisée rend le
     // pré-fetch assemblé (`cpu_open_bus.rs`). La sentinelle est à `[$+8]`.
@@ -502,7 +497,6 @@ fn t5_lecture_bad_apres_dma_rend_le_latch_pas_le_prefetch() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn t6_irq_de_fin_est_due_a_lecheance_du_transfert_plus_sept() {
     let mut map = MemoryMap::new();
     map.write16(IE, IE_DMA1);
