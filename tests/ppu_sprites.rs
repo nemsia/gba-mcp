@@ -143,7 +143,6 @@ fn sans_commentaires(source: &str) -> String {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p0_entree_oam_gbatek_et_bit_12_de_dispcnt() {
     let mut ppu = Ppu::default();
     assert_eq!(
@@ -200,7 +199,6 @@ fn p0_entree_oam_gbatek_et_bit_12_de_dispcnt() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p1_sprite_opaque_remplace_le_fond_sur_ses_pixels() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
@@ -247,7 +245,6 @@ fn p1_sprite_opaque_remplace_le_fond_sur_ses_pixels() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p2_index_zero_du_sprite_est_transparent() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
@@ -282,7 +279,6 @@ fn p2_index_zero_du_sprite_est_transparent() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p3_priorite_gbatek_zero_lemporte_sur_trois() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
@@ -323,7 +319,6 @@ fn p3_priorite_gbatek_zero_lemporte_sur_trois() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p4_sprite_hors_ecran_est_ignore() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
@@ -370,7 +365,6 @@ fn p4_sprite_hors_ecran_est_ignore() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p5_garde_serde_framebuffer_pre_alloue_et_source_saine() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
