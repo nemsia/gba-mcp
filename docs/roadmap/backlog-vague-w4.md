@@ -115,3 +115,14 @@ aucun `crates/gba-core/`.
   journaux réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Dettes consignées pour la vague W5 (audit `APPROVE WITH COMMENTS`)
+
+| ID | Sévérité | Constat | Suivi |
+| :--- | :--- | :--- | :--- |
+| **F1** | Medium | `save_snapshot`/`load_snapshot` répondent avec `params.id` au lieu de l'id de transport JSON-RPC (entorse à §4.2), imposée par l'assertion d'idempotence intégrale du contrat | Contrat QA : comparer seulement `result`, puis rétablir l'écho de l'id de transport ; les 8 autres outils sont conformes |
+| **F2** | Medium | Chemin sprite 8bpp : pas horizontal de tuile 1 au lieu de 2 (et pas vertical 1D idem), non couvert par les 6 contrats 4bpp | Contrat TDD 8bpp dédié avant d'acter le support annoncé dans le titre de S3-03 |
+| **F3** | Low | Quatre nouveaux champs de `Session` sans `#[serde(default)]` (compatibilité avec d'anciennes sessions) | Ajouter les défauts ou acter l'absence de sessions pré-W4 à restaurer |
+| **F4** | Low | Copie miroir des `TMnCNT_*` dans `Apu`, mais aucun câblage bus→APU : les FIFO ne seraient pas cadencées en émulation complète | Ticket d'intégration APU/bus ultérieur (cohérent avec l'isolement actuel de l'APU) |
+
+Aucune de ces dettes n'est bloquante pour la livraison W4 : toutes les portes sont vertes, le verdict est strictement inchangé et les contrats TDD livrés sont remplis sans modification d'assertion.
