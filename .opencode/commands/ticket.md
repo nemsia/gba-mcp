@@ -104,8 +104,8 @@ Ne pousse pas la branche, n'ouvre pas de PR, ne merge pas.
 ## 5. Audit & fusion
 
 - Lance **`@qa-reviewer`** (subagent) pour auditer le diff ; traite ses 🔴 et 🟡.
-- Ouvre la PR, rapporte les verdicts. **La fusion (squash and merge) reste
-  humaine** : tu ne merges jamais de toi-même.
+- Ouvre la PR, rapporte les verdicts. **La fusion de la PR reste humaine**
+  (mode *Pull request* / merge-commit) : tu ne fusionnes jamais de toi-même.
 
 ## Invariants à rappeler à chaque intervenant
 

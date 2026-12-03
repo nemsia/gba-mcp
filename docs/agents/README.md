@@ -51,8 +51,8 @@ branche + worktree → `gate.sh` → audit `@qa-reviewer`.
   conception). Le frontmatter fait **bascuer la session sur `build`** avant
   soumission — `/ticket` peut donc être appelé depuis n'importe quelle session,
   y compris celle d'un rôle, et s'exécute quand même en `build`.
-- **La fusion reste humaine** : la commande ouvre la PR et rapporte les
-  verdicts, elle ne merge jamais.
+- **La fusion de la PR reste humaine** (mode *Pull request* / merge-commit) :
+  la commande ouvre la PR et rapporte les verdicts, elle ne fusionne jamais.
 - **Étape 3 = sous-agent + brief prescriptif** : l'orchestrateur crée le
   worktree puis lance `@dev-*` avec un brief détaillé (crate, branche, tests
   ciblés, preuves, hors-objectif). Le protocole (critère `gate.sh` = 0,

@@ -27,26 +27,9 @@ cast_sign_loss = "warn"
 
 ## 2. Script de validation pré-PR (`scripts/gate.sh`)
 
-Tout agent doit exécuter ce script et obtenir un code de sortie `0` avant de soumettre une Pull Request :
+Tout agent doit exécuter ce script et obtenir un code de sortie `0` avant de soumettre une Pull Request. **`scripts/gate.sh` est la source unique** : ce document ne recopie pas ses commandes ni ses libellés, afin d'éviter toute dérive. Il enchaîne, dans l'ordre défini par le script, le formatage, Clippy, la compilation sans fonctionnalités par défaut, les tests du workspace et le contrôle d'intégrité des branches `feat/*` / `fix/*`.
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-echo "1/4 Vérification du formatage..."
-cargo fmt --all -- --check
-
-echo "2/4 Vérification statique stricte (Clippy)..."
-cargo clippy --workspace --all-targets -- -D warnings
-
-echo "3/4 Vérification de la compilation sans fonctionnalités par défaut..."
-cargo check --workspace --no-default-features
-
-echo "4/4 Exécution des tests unitaires et d'intégration..."
-cargo test --workspace -- --nocapture
-
-echo "SUCCÈS : Tous les garde-fous sont validés."
-```
+Ce document ne fige aucun libellé numéroté : la dénomination des contrôles et leur décompte appartiennent au script. Toute modification des commandes ou de leur ordre se fait dans `scripts/gate.sh`, puis se propage ici par référence.
 
 > **Note — étapes 3-4 :** `gate.sh` et la CI restent la
 > **seule vérité**. Le rapport du sous-agent `@dev-*` n'est qu'un **pilote** :
@@ -105,8 +88,8 @@ fi
 
 ### 3.1 Intégrité des branches `feat/*` / `fix/*`
 
-`scripts/gate.sh` joue aussi `scripts/check-branch-integrity.sh` (étape 5/5), et
-la CI l'exécute donc avec les autres garde-fous. Sur `feat/*` / `fix/*`, il
+`scripts/gate.sh` joue aussi `scripts/check-branch-integrity.sh` (dernier
+contrôle du script), et la CI l'exécute donc avec les autres garde-fous. Sur `feat/*` / `fix/*`, il
 refuse :
 
 - une **définition** de helper de calibration empirique dans `crates/*`

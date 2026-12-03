@@ -6,7 +6,7 @@ headless.*
 
 Rappel du pipeline (`../workflow/git-workflow.md`) : **tests d'abord**
 (`test/*`, `#[ignore = "WIP"]`), puis implémentation (`feat/*`), `scripts/gate.sh`
-vert sur chaque PR, audit `@qa-reviewer`, *squash and merge* par le Chef de Projet.
+vert sur chaque PR, audit `@qa-reviewer`, fusion de la PR en *merge-commit* par le Chef de Projet.
 
 ## Tickets
 
