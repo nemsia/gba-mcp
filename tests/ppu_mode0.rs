@@ -53,7 +53,9 @@ fn preparer_mode0(ppu: &mut Ppu) {
     // Entrée de la carte : tuile 1, banque de palette 3, little-endian.
     ecrire_octets(ppu.vram_mut(), 0, &[0x01, 0x30]);
     // Tuile 1 (32 octets en 4bpp) : ligne 0 = nibbles 0,1,2,15.
-    ecrire_octets(ppu.vram_mut(), 32, &[0x10, 0x2F, 0x00, 0x00]);
+    // GBATEK : dans un octet 4bpp, le nibble bas est le pixel gauche et le
+    // nibble haut le pixel droit ; 0x10 donne [0,1] et 0xF2 donne [2,15].
+    ecrire_octets(ppu.vram_mut(), 32, &[0x10, 0xF2, 0x00, 0x00]);
 
     ecrire_couleur(ppu.palette_mut(), 0, FOND); // couleur de fond
     ecrire_couleur(ppu.palette_mut(), 3 * 16 + 1, P1);
@@ -211,7 +213,10 @@ fn m0_defilement_bg0_sans_reallocation_du_framebuffer() {
 fn m0_garde_serde_et_source_saine() {
     let mut ppu = Ppu::default();
     preparer_mode0(&mut ppu);
-    ppu.set_bg0_offset(3, 1);
+    // GBATEK : BG0VOFS décale la ligne de carte lue ; VOFS = 0 conserve la
+    // ligne 0 de la tuile. BG0HOFS = 3 décale l'échantillonnage horizontal :
+    // l'écran x=0 lit le dot 3 (index 15), puis les dots de la tuile vide 0.
+    ppu.set_bg0_offset(3, 0);
 
     let vram_avant = ppu.vram().to_vec();
     let palette_avant = ppu.palette().to_vec();
@@ -240,10 +245,11 @@ fn m0_garde_serde_et_source_saine() {
         palette_avant.as_slice(),
         "l'aller-retour doit conserver la RAM de palette"
     );
+    let attendu_restaure = [P15, FOND, FOND, FOND];
     assert_eq!(
-        debut(&restaure.render_scanline(0), ATTENDU.len()),
-        ATTENDU,
-        "l'état restauré doit encore rendre la tuile via BG0CNT et la palette"
+        debut(&restaure.render_scanline(0), attendu_restaure.len()),
+        attendu_restaure,
+        "VOFS = 0 : après restauration, HOFS = 3 lit le dot 15 puis le fond"
     );
 
     let code = sans_commentaires(&lire("crates/gba-ppu/src/lib.rs"));
