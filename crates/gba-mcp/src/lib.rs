@@ -28,10 +28,16 @@
 //!
 //! `RingBuffer` est opérationnel (vague W1) : historique borné par une
 //! capacité, rembobinage non destructif et aller-retour `serde`. Le
-//! désassembleur est amorcé par des signatures non fonctionnelles (vague W3) ;
-//! l'implémentation et le serveur MCP restent à livrer dans les tickets suivants.
+//! désassembleur (S4-02, vague W3) délègue au décodeur pur de `gba-cpu` ;
+//! le serveur MCP reste à livrer dans les tickets suivants.
 
 use std::collections::VecDeque;
+
+use gba_cpu::Operand as Op;
+use gba_cpu::{
+    AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Shift,
+    ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
+};
 
 /// Tampon circulaire de *savestates* sérialisés (vague W1).
 ///
@@ -87,30 +93,578 @@ impl<T> RingBuffer<T> {
     }
 }
 
-/// Amorce d'API non fonctionnelle — implémentation par le ticket S4-02.
-///
-/// La dépendance `gba-cpu` est déjà déclarée dans `crates/gba-mcp/Cargo.toml` :
-/// l'implémentation déléguera à son décodeur pur (`decode_arm`) pour garantir
-/// la cohérence entre le désassemblage affiché et l'instruction exécutée.
-///
-/// Fonction pure, sans état ni horloge système ; la chaîne renvoyée est
-/// volontairement un stub déterministe : aucun mnémonique n'est décodé à ce
-/// stade, afin que les contrats TDD restent rouges une fois activés.
-pub fn disassemble_arm(word: u32) -> String {
-    let _ = word;
-    String::from("<stub>")
+// ============================================================================
+// Désassembleur live — formatage pur de l'`Instruction` décodée par gba-cpu
+// ============================================================================
+//
+// Toute la chaîne de formatage est déterministe : aucun état global, aucune
+// horloge, aucune allocation dépendante de l'environnement. Le décodage est
+// délégué à `decode_arm` / `decode_thumb`, source de vérité partagée avec
+// l'exécuteur : ce qui est affiché est exactement ce qui sera exécuté.
+
+/// Nom lisible d'un registre, avec les alias conventionnels SP/LR/PC.
+fn reg(numero: u8) -> String {
+    match numero {
+        13 => String::from("sp"),
+        14 => String::from("lr"),
+        15 => String::from("pc"),
+        _ => format!("r{numero}"),
+    }
 }
 
-/// Amorce d'API non fonctionnelle — implémentation par le ticket S4-02.
+/// Immédiat ARM au format hexadécimal minuscule.
+fn immediat(valeur: u32) -> String {
+    format!("#0x{valeur:x}")
+}
+
+/// Décalage signé de branchement (décimal, signe conservé).
+fn branchement(offset: i32) -> String {
+    format!("b #{offset}")
+}
+
+/// Suffixe de condition ARM (chaine vide pour AL, suffixe omis à l'affichage).
+fn suffixe_condition(cond: Condition) -> &'static str {
+    match cond {
+        Condition::Eq => "eq",
+        Condition::Ne => "ne",
+        Condition::Cs => "cs",
+        Condition::Cc => "cc",
+        Condition::Mi => "mi",
+        Condition::Pl => "pl",
+        Condition::Vs => "vs",
+        Condition::Vc => "vc",
+        Condition::Hi => "hi",
+        Condition::Ls => "ls",
+        Condition::Ge => "ge",
+        Condition::Lt => "lt",
+        Condition::Gt => "gt",
+        Condition::Le => "le",
+        Condition::Al => "",
+        Condition::Nv => "nv",
+    }
+}
+
+/// Ajoute le suffixe de condition à un mnémonique (AL reste implicite).
+fn mnemonic(cond: Condition, base: &str) -> String {
+    let suffixe = suffixe_condition(cond);
+    if suffixe.is_empty() {
+        String::from(base)
+    } else {
+        format!("{base}{suffixe}")
+    }
+}
+
+/// Mnémonique d'une opération ALU ARM.
+fn nom_alu(op: AluOp) -> &'static str {
+    match op {
+        AluOp::And => "and",
+        AluOp::Eor => "eor",
+        AluOp::Sub => "sub",
+        AluOp::Rsb => "rsb",
+        AluOp::Add => "add",
+        AluOp::Adc => "adc",
+        AluOp::Sbc => "sbc",
+        AluOp::Rsc => "rsc",
+        AluOp::Tst => "tst",
+        AluOp::Teq => "teq",
+        AluOp::Cmp => "cmp",
+        AluOp::Cmn => "cmn",
+        AluOp::Orr => "orr",
+        AluOp::Mov => "mov",
+        AluOp::Bic => "bic",
+        AluOp::Mvn => "mvn",
+    }
+}
+
+/// Mnémonique d'une opération ALU registre Thumb.
+fn nom_alu_thumb(op: ThumbAluOp) -> &'static str {
+    match op {
+        ThumbAluOp::And => "and",
+        ThumbAluOp::Eor => "eor",
+        ThumbAluOp::Lsl => "lsl",
+        ThumbAluOp::Lsr => "lsr",
+        ThumbAluOp::Asr => "asr",
+        ThumbAluOp::Adc => "adc",
+        ThumbAluOp::Sbc => "sbc",
+        ThumbAluOp::Ror => "ror",
+        ThumbAluOp::Tst => "tst",
+        ThumbAluOp::Neg => "neg",
+        ThumbAluOp::Cmp => "cmp",
+        ThumbAluOp::Cmn => "cmn",
+        ThumbAluOp::Orr => "orr",
+        ThumbAluOp::Mul => "mul",
+        ThumbAluOp::Bic => "bic",
+        ThumbAluOp::Mvn => "mvn",
+    }
+}
+
+/// Mnémonique d'une opération sur registres hauts Thumb.
+fn nom_hi(op: HiOp) -> &'static str {
+    match op {
+        HiOp::Add => "add",
+        HiOp::Cmp => "cmp",
+        HiOp::Mov => "mov",
+    }
+}
+
+/// Mnémonique d'un décalage Thumb.
+fn nom_shift(op: ShiftOp) -> &'static str {
+    match op {
+        ShiftOp::Lsl => "lsl",
+        ShiftOp::Lsr => "lsr",
+        ShiftOp::Asr => "asr",
+    }
+}
+
+/// Mnémonique d'un transfert demi-mot / signé.
+fn nom_acces_demi(access: HalfAccess) -> &'static str {
+    match access {
+        HalfAccess::StoreHalf => "strh",
+        HalfAccess::LoadHalf => "ldrh",
+        HalfAccess::LoadSignedByte => "ldrsb",
+        HalfAccess::LoadSignedHalf => "ldrsh",
+    }
+}
+
+/// Suffixe de mode d'un transfert de bloc ARM.
+fn nom_mode_bloc(mode: BlockMode) -> &'static str {
+    match mode {
+        BlockMode::Ia => "ia",
+        BlockMode::Ib => "ib",
+        BlockMode::Da => "da",
+        BlockMode::Db => "db",
+    }
+}
+
+/// Chaîne de décalage du *Barrel Shifter* ; vide pour LSL #0 (identité).
+fn format_shift(shift: Shift) -> String {
+    match shift {
+        Shift::Lsl(0) => String::new(),
+        Shift::Lsl(n) => format!("lsl #{n}"),
+        Shift::Lsr(n) => format!("lsr #{n}"),
+        Shift::Asr(n) => format!("asr #{n}"),
+        Shift::Ror(0) => String::from("rrx"),
+        Shift::Ror(n) => format!("ror #{n}"),
+        Shift::LslByRegister(r) => format!("lsl {}", reg(r)),
+        Shift::LsrByRegister(r) => format!("lsr {}", reg(r)),
+        Shift::AsrByRegister(r) => format!("asr {}", reg(r)),
+        Shift::RorByRegister(r) => format!("ror {}", reg(r)),
+    }
+}
+
+/// Opérande ARM : immédiat rotaté ou registre éventuellement décalé.
+fn format_operand(operand: Op) -> String {
+    match operand {
+        Op::Immediate(valeur) => immediat(valeur),
+        Op::Register { rm, shift } => {
+            let decalage = format_shift(shift);
+            if decalage.is_empty() {
+                reg(rm)
+            } else {
+                format!("{}, {decalage}", reg(rm))
+            }
+        }
+    }
+}
+
+/// Liste de registres compactée en plages continues (`r4-r11, lr`).
+fn format_liste(masque: u16) -> String {
+    let mut morceaux: Vec<String> = Vec::new();
+    let mut debut: Option<u8> = None;
+    let mut index = 0u8;
+    while index <= 16 {
+        let present = index < 16 && (masque & (1u16 << index)) != 0;
+        if let Some(d) = debut {
+            if !present {
+                if index == d + 1 {
+                    morceaux.push(reg(d));
+                } else {
+                    morceaux.push(format!("{}-{}", reg(d), reg(index - 1)));
+                }
+                debut = None;
+            }
+        } else if present {
+            debut = Some(index);
+        }
+        index += 1;
+    }
+    if morceaux.is_empty() {
+        String::from("-")
+    } else {
+        morceaux.join(", ")
+    }
+}
+
+/// Adresse ARM : indexation avant/après, sens de l'offset et write-back.
+fn format_adresse(base: u8, offset: String, pre: bool, up: bool, write_back: bool) -> String {
+    let valeur = if up { offset } else { format!("-{offset}") };
+    if !pre {
+        return format!("[{}], {valeur}", reg(base));
+    }
+    let suffixe = if write_back { "!" } else { "" };
+    if valeur.is_empty() {
+        format!("[{}{suffixe}]", reg(base))
+    } else {
+        format!("[{}, {valeur}]{suffixe}", reg(base))
+    }
+}
+
+/// Adresse d'un transfert demi-mot (offset immédiat ou registre).
+fn format_adresse_demi(
+    base: u8,
+    offset: HalfOffset,
+    pre: bool,
+    up: bool,
+    write_back: bool,
+) -> String {
+    let valeur = match offset {
+        HalfOffset::Immediate(v) => immediat(u32::from(v)),
+        HalfOffset::Register(r) => reg(r),
+    };
+    format_adresse(base, valeur, pre, up, write_back)
+}
+
+/// Formatage d'une instruction ARM décodée.
+fn format_arm(kind: ArmKind, cond: Condition) -> String {
+    match kind {
+        ArmKind::DataProcessing {
+            op,
+            set_flags,
+            rn,
+            rd,
+            operand,
+        } => {
+            let nom = mnemonic(cond, nom_alu(op));
+            let test = matches!(op, AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn);
+            let suffixe = if set_flags && !test { "s" } else { "" };
+            let m = format!("{nom}{suffixe}");
+            let source = format_operand(operand);
+            match op {
+                AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn => {
+                    format!("{m} {}, {source}", reg(rn))
+                }
+                AluOp::Mov | AluOp::Mvn => format!("{m} {}, {source}", reg(rd)),
+                _ => format!("{m} {}, {}, {source}", reg(rd), reg(rn)),
+            }
+        }
+        ArmKind::Multiply {
+            accumulate,
+            set_flags,
+            rd,
+            rn,
+            rs,
+            rm,
+        } => {
+            let base = if accumulate { "mla" } else { "mul" };
+            let m = format!(
+                "{}{}",
+                mnemonic(cond, base),
+                if set_flags { "s" } else { "" }
+            );
+            if accumulate {
+                format!("{m} {}, {}, {}, {}", reg(rd), reg(rn), reg(rs), reg(rm))
+            } else {
+                format!("{m} {}, {}, {}", reg(rd), reg(rs), reg(rm))
+            }
+        }
+        ArmKind::MultiplyLong {
+            signed,
+            accumulate,
+            set_flags,
+            rd_hi,
+            rd_lo,
+            rs,
+            rm,
+        } => {
+            let base = match (signed, accumulate) {
+                (false, false) => "umull",
+                (false, true) => "umlal",
+                (true, false) => "smull",
+                (true, true) => "smlal",
+            };
+            let m = format!(
+                "{}{}",
+                mnemonic(cond, base),
+                if set_flags { "s" } else { "" }
+            );
+            format!(
+                "{m} {}, {}, {}, {}",
+                reg(rd_lo),
+                reg(rd_hi),
+                reg(rs),
+                reg(rm)
+            )
+        }
+        ArmKind::SingleDataTransfer {
+            load,
+            byte,
+            rd,
+            rn,
+            operand,
+            pre_indexed,
+            up,
+            write_back,
+        } => {
+            let base = if load { "ldr" } else { "str" };
+            let m = if byte {
+                mnemonic(cond, &format!("{base}b"))
+            } else {
+                mnemonic(cond, base)
+            };
+            let adresse = format_adresse(rn, format_operand(operand), pre_indexed, up, write_back);
+            format!("{m} {}, {adresse}", reg(rd))
+        }
+        ArmKind::HalfwordTransfer {
+            access,
+            rd,
+            rn,
+            offset,
+            up,
+            pre_indexed,
+            write_back,
+        } => {
+            let m = mnemonic(cond, nom_acces_demi(access));
+            let adresse = format_adresse_demi(rn, offset, pre_indexed, up, write_back);
+            format!("{m} {}, {adresse}", reg(rd))
+        }
+        ArmKind::BlockTransfer {
+            load,
+            write_back,
+            rn,
+            registers,
+            mode,
+            user_bank,
+        } => {
+            let liste = format_liste(registers);
+            // Pile conventionnelle : STMDB sp! = PUSH, LDMIA sp! = POP.
+            if !load && rn == 13 && matches!(mode, BlockMode::Db) {
+                return format!("push {{{liste}}}");
+            }
+            if load && rn == 13 && matches!(mode, BlockMode::Ia) {
+                return format!("pop {{{liste}}}");
+            }
+            let base = if load { "ldm" } else { "stm" };
+            let m = mnemonic(cond, base);
+            let wb = if write_back { "!" } else { "" };
+            let bank = if user_bank { "^" } else { "" };
+            format!(
+                "{m}{} {}{wb}, {{{liste}}}{bank}",
+                nom_mode_bloc(mode),
+                reg(rn)
+            )
+        }
+        ArmKind::Branch { link, offset } => {
+            let base = if link { "bl" } else { "b" };
+            let m = mnemonic(cond, base);
+            format!("{m} #{offset}")
+        }
+        ArmKind::BranchExchange { rm } => {
+            format!("{} {}", mnemonic(cond, "bx"), reg(rm))
+        }
+        ArmKind::Swap { byte, rd, rn, rm } => {
+            let base = if byte { "swpb" } else { "swp" };
+            format!(
+                "{} {}, {}, [{}]",
+                mnemonic(cond, base),
+                reg(rd),
+                reg(rm),
+                reg(rn)
+            )
+        }
+        ArmKind::MoveFromStatus { to_spsr, rd } => {
+            let statut = if to_spsr { "spsr" } else { "cpsr" };
+            format!("{} {}, {statut}", mnemonic(cond, "mrs"), reg(rd))
+        }
+        ArmKind::MoveToStatus {
+            from_spsr,
+            operand,
+            mask,
+        } => {
+            let statut = if from_spsr { "spsr" } else { "cpsr" };
+            let m = mnemonic(cond, "msr");
+            format!("{m} {statut}_{mask:x}, {}", format_operand(operand))
+        }
+        ArmKind::SoftwareInterrupt { comment } => {
+            format!("{} {}", mnemonic(cond, "swi"), immediat(comment))
+        }
+    }
+}
+
+/// Formatage d'une instruction Thumb décodée.
+fn format_thumb(kind: ThumbKind) -> String {
+    match kind {
+        ThumbKind::Shift { op, offset, rs, rd } => {
+            format!("{} {}, {}, #{offset}", nom_shift(op), reg(rd), reg(rs))
+        }
+        ThumbKind::AddSubtract {
+            subtract,
+            immediate,
+            rn_or_imm,
+            rs,
+            rd,
+        } => {
+            let m = if subtract { "sub" } else { "add" };
+            let source = if immediate {
+                immediat(u32::from(rn_or_imm))
+            } else {
+                reg(rn_or_imm)
+            };
+            format!("{m} {}, {}, {source}", reg(rd), reg(rs))
+        }
+        ThumbKind::MoveCompareAddSubtract { op, rd, imm } => {
+            format!("{} {}, {}", nom_alu(op), reg(rd), immediat(u32::from(imm)))
+        }
+        ThumbKind::AluOperation { op, rs, rd } => {
+            format!("{} {}, {}", nom_alu_thumb(op), reg(rd), reg(rs))
+        }
+        ThumbKind::HiRegisterOperation { op, rd, rs } => {
+            format!("{} {}, {}", nom_hi(op), reg(rd), reg(rs))
+        }
+        ThumbKind::BranchExchange { rm } => format!("bx {}", reg(rm)),
+        ThumbKind::PcRelativeLoad { rd, imm } => {
+            format!("ldr {}, [pc, {}]", reg(rd), immediat(u32::from(imm)))
+        }
+        ThumbKind::LoadStoreRegisterOffset {
+            load,
+            byte,
+            ro,
+            rb,
+            rd,
+        } => {
+            let base = if load { "ldr" } else { "str" };
+            let m = if byte {
+                format!("{base}b")
+            } else {
+                String::from(base)
+            };
+            format!("{m} {}, [{}, {}]", reg(rd), reg(rb), reg(ro))
+        }
+        ThumbKind::LoadStoreHalfwordReg { access, ro, rb, rd } => {
+            format!(
+                "{} {}, [{}, {}]",
+                nom_acces_demi(access),
+                reg(rd),
+                reg(rb),
+                reg(ro)
+            )
+        }
+        ThumbKind::LoadStoreImmOffset {
+            load,
+            byte,
+            imm5,
+            rb,
+            rd,
+        } => {
+            let base = if load { "ldr" } else { "str" };
+            let m = if byte {
+                format!("{base}b")
+            } else {
+                String::from(base)
+            };
+            let decalage = u32::from(imm5) * if byte { 1 } else { 4 };
+            format!("{m} {}, [{}, {}]", reg(rd), reg(rb), immediat(decalage))
+        }
+        ThumbKind::LoadStoreHalfword {
+            access,
+            imm5,
+            rb,
+            rd,
+        } => {
+            let decalage = u32::from(imm5) * 2;
+            format!(
+                "{} {}, [{}, {}]",
+                nom_acces_demi(access),
+                reg(rd),
+                reg(rb),
+                immediat(decalage)
+            )
+        }
+        ThumbKind::SpRelativeLoadStore { load, rd, imm } => {
+            let m = if load { "ldr" } else { "str" };
+            format!("{m} {}, [sp, {}]", reg(rd), immediat(u32::from(imm)))
+        }
+        ThumbKind::LoadAddress {
+            sp_relative,
+            rd,
+            imm,
+        } => {
+            let base = if sp_relative { "sp" } else { "pc" };
+            format!("adr {}, [{base}, {}]", reg(rd), immediat(u32::from(imm)))
+        }
+        ThumbKind::AddAdjustSp { subtract, imm } => {
+            let m = if subtract { "sub" } else { "add" };
+            format!("{m} sp, {}", immediat(u32::from(imm)))
+        }
+        ThumbKind::PushPop {
+            pop,
+            registers,
+            extra,
+        } => {
+            let m = if pop { "pop" } else { "push" };
+            let mut liste = format_liste(u16::from(registers));
+            if extra {
+                let sup = if pop { "pc" } else { "lr" };
+                if liste == "-" {
+                    liste = String::from(sup);
+                } else {
+                    liste = format!("{liste}, {sup}");
+                }
+            }
+            format!("{m} {{{liste}}}")
+        }
+        ThumbKind::MultipleLoadStore {
+            load,
+            rb,
+            registers,
+        } => {
+            let m = if load { "ldmia" } else { "stmia" };
+            format!(
+                "{m} {}!, {{{}}}",
+                reg(rb),
+                format_liste(u16::from(registers))
+            )
+        }
+        ThumbKind::Branch { offset } => branchement(offset),
+        ThumbKind::ConditionalBranch { cond, offset } => {
+            let suffixe = suffixe_condition(cond);
+            format!("b{suffixe} #{offset}")
+        }
+        ThumbKind::BranchLinkPrefix { offset } => {
+            format!("bl-prefix #{offset}")
+        }
+        ThumbKind::BranchLinkSuffix { offset } => {
+            format!("bl-suffix #{offset}")
+        }
+        ThumbKind::SoftwareInterrupt { comment } => {
+            format!("swi {}", immediat(u32::from(comment)))
+        }
+    }
+}
+
+/// Désassemble un mot ARM 32-bit en chaîne lisible et déterministe.
 ///
-/// La dépendance `gba-cpu` est déjà déclarée dans `crates/gba-mcp/Cargo.toml` :
-/// l'implémentation déléguera à son décodeur pur (`decode_thumb`) pour garantir
-/// la cohérence entre le désassemblage affiché et l'instruction exécutée.
+/// Le décodage est délégué à `decode_arm` (gba-cpu) : le mnémonique affiché
+/// est celui de l'instruction réellement exécutée. Un encodage indéfini
+/// donne une directive `.word` stable, jamais une chaîne vide ni une panique.
+#[must_use]
+pub fn disassemble_arm(word: u32) -> String {
+    match decode_arm(word) {
+        Instruction::Arm { cond, kind } => format_arm(kind, cond),
+        Instruction::Undecoded(_) | Instruction::Thumb(_) => format!(".word 0x{word:08x}"),
+    }
+}
+
+/// Désassemble un demi-mot Thumb 16-bit en chaîne lisible et déterministe.
 ///
-/// Fonction pure, sans état ni horloge système ; la chaîne renvoyée est
-/// volontairement un stub déterministe : aucun mnémonique n'est décodé à ce
-/// stade, afin que les contrats TDD restent rouges une fois activés.
+/// Le décodage est délégué à `decode_thumb` (gba-cpu), source de vérité
+/// partagée avec l'exécuteur. Un encodage indéfini donne une directive
+/// `.short` stable, jamais une chaîne vide ni une panique.
+#[must_use]
 pub fn disassemble_thumb(halfword: u16) -> String {
-    let _ = halfword;
-    String::from("<stub>")
+    match decode_thumb(halfword) {
+        Instruction::Thumb(kind) => format_thumb(kind),
+        Instruction::Undecoded(_) | Instruction::Arm { .. } => {
+            format!(".short 0x{halfword:04x}")
+        }
+    }
 }
