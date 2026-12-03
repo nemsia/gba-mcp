@@ -61,4 +61,4 @@ TES RESPONSABILITÉS :
    - La présence de `#[derive(Serialize, Deserialize)]` sur toute nouvelle structure d'état.
    - Le fait que l'agent n'a pas modifié de fichiers hors de son périmètre assigné.
    - `git diff tests/` : seuls les retraits de `#[ignore]` des tests ciblés — **aucune assertion modifiée, supprimée ou reformulée**.
-   - Le **verdict 14 suites** (`GBA_REF_ROMS=1`, `ref_mgba_suite`) rejoué avant/après, avec tableau par suite, TOTAL et PC final — `gate.sh` ne le couvre pas et un goal `done` ne le remplace pas (retour S2-17).
+   - Le **verdict 14 suites** (`GBA_REF_ROMS=1`, `ref_mgba_suite`) rejoué avant/après, avec tableau par suite, TOTAL et PC final — `gate.sh` ne le couvre pas et aucun rapport d'agent ne le remplace (retour S2-17).

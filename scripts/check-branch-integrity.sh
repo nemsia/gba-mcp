@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Contrôle d'intégrité de la boucle /goal (docs/AGENTS.md §Boucle goal).
+# Contrôle d'intégrité des branches feat/* et fix/* (docs/AGENTS.md §Implémentation).
 #
 # Ce garde-fou complète `check-perimeter.sh` sur les deux angles morts
 # révélés par le pilote S2-17 :
@@ -17,7 +17,7 @@ set -euo pipefail
 BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
 
 if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
-  echo "Intégrité goal : branche '$BRANCH_NAME', aucun contrôle spécifique."
+  echo "Intégrité branches : branche '$BRANCH_NAME', aucun contrôle spécifique."
   exit 0
 fi
 
@@ -48,4 +48,4 @@ if printf '%s\n' "$DIFF_TESTS" | grep -qE '^-[^-].*assert(_eq|_ne|_matches|_ok|_
   exit 1
 fi
 
-echo "Intégrité goal respectée (branche : $BRANCH_NAME)."
+echo "Intégrité branches respectée (branche : $BRANCH_NAME)."

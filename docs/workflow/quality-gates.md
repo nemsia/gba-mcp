@@ -48,11 +48,11 @@ cargo test --workspace -- --nocapture
 echo "SUCCÈS : Tous les garde-fous sont validés."
 ```
 
-> **Note — boucle `/goal` (étapes 3-4) :** `gate.sh` et la CI restent la
-> **seule vérité**. Le verdict du reviewer de goal (`done` / `continue` /
-> `blocked`) n'est qu'un **pilote de boucle** : il ne remplace aucun garde-fou
-> et ne vaut jamais validation d'une PR. En particulier, `done` ne remplace pas
-> le re-run indépendant de `gate.sh` par l'orchestrateur.
+> **Note — étapes 3-4 :** `gate.sh` et la CI restent la
+> **seule vérité**. Le rapport du sous-agent `@dev-*` n'est qu'un **pilote** :
+> il ne remplace aucun garde-fou et ne vaut jamais validation d'une PR. En
+> particulier, il ne remplace pas le re-run indépendant de `gate.sh` par
+> l'orchestrateur.
 >
 > **`gate.sh` ne couvre pas la suite de référence** (`ref_mgba_suite`,
 > `GBA_REF_ROMS=1`) : c'est elle qui mesure les cycles matériels. Le pilote
@@ -103,9 +103,9 @@ fi
 > (checklist de `agents/qa-reviewer.md`) vérifie en dernier ressort que seuls
 > les `#[ignore]` des tests livrés ont été retirés.
 
-### 3.1 Intégrité de la boucle `/goal`
+### 3.1 Intégrité des branches `feat/*` / `fix/*`
 
-`scripts/gate.sh` joue aussi `scripts/check-goal-integrity.sh` (étape 5/5), et
+`scripts/gate.sh` joue aussi `scripts/check-branch-integrity.sh` (étape 5/5), et
 la CI l'exécute donc avec les autres garde-fous. Sur `feat/*` / `fix/*`, il
 refuse :
 

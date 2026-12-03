@@ -21,7 +21,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Garde-fous (fmt, clippy, check, test, intégrité goal)
+      - name: Garde-fous (fmt, clippy, check, test, intégrité branches)
         run: ./scripts/gate.sh
 
       - name: Contrôle des périmètres de branches

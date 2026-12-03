@@ -13,7 +13,7 @@ cargo check --workspace --no-default-features
 echo "4/5 Exécution des tests unitaires et d'intégration..."
 cargo test --workspace -- --nocapture
 
-echo "5/5 Contrôle d'intégrité de la boucle /goal..."
-./scripts/check-goal-integrity.sh
+echo "5/5 Contrôle d'intégrité des branches feat/fix..."
+./scripts/check-branch-integrity.sh
 
 echo "SUCCÈS : Tous les garde-fous sont validés."

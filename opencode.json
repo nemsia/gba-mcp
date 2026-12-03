@@ -1,10 +1,3 @@
 {
-  "$schema": "https://opencode.ai/config.json",
-  "agents": {
-    "build": {
-      "permissions": [
-        { "action": "shell", "resource": "opencode api *", "effect": "allow" }
-      ]
-    }
-  }
+  "$schema": "https://opencode.ai/config.json"
 }
