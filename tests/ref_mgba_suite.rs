@@ -757,7 +757,7 @@ fn famille_dma(nom: &str, preface: &str) -> &'static str {
 /// Exécution : `GBA_REF_ROMS=1 cargo test --release --test ref_mgba_suite
 /// sonde -- --ignored --nocapture` (budget ≥ 300 M d'instructions).
 #[test]
-#[ignore = "WIP"]
+#[ignore = "probe"]
 fn sonde_suite_dma_9_ventile_les_echecs_par_famille() {
     let enabled = std::env::var("GBA_REF_ROMS")
         .map(|value| value == "1")
@@ -1277,7 +1277,7 @@ fn delta_colonne(colonne: &str, got: &str, attendu: &str) -> Option<i64> {
 /// Exécution : `GBA_REF_ROMS=1 GBA_REF_MAX_STEPS=2000000000 cargo test
 /// --release --test ref_mgba_suite sonde -- --ignored --nocapture`.
 #[test]
-#[ignore = "WIP"]
+#[ignore = "probe"]
 fn sonde_suite_timer_countup_ventile_les_echecs_par_colonne_et_delta() {
     let enabled = std::env::var("GBA_REF_ROMS")
         .map(|value| value == "1")
@@ -1482,7 +1482,7 @@ fn sonde_suite_timer_countup_ventile_les_echecs_par_colonne_et_delta() {
 ///
 /// Exécution : même commande que la sonde count-up (filtre `sonde`).
 #[test]
-#[ignore = "WIP"]
+#[ignore = "probe"]
 fn sonde_suite_timer_irq_ventile_les_echecs_par_test_et_nature() {
     let enabled = std::env::var("GBA_REF_ROMS")
         .map(|value| value == "1")
