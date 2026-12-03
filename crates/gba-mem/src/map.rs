@@ -1578,12 +1578,20 @@ impl MemoryMap {
     /// `+2` de `_dmaEvent`), sinon le plus proche événement du Scheduler — un
     /// `DmaRequest` pour un transfert actif. `None` = aucune échéance, cas
     /// dégénéré où l'attente s'arrête (déterminisme, zéro panique).
+    ///
+    /// S2-19d : une `fin` déjà atteinte (**péremption** par un ré-déclenchement
+    /// PPU intervenu dans la fenêtre du dernier mot) est exclue : la rendre
+    /// ferait tourner [`Self::tick_until_cpu_ready`] sur `advance_time(0)`
+    /// jusqu'à épuiser [`PAS_MAX_BLOCAGE_CPU`]. Le repli est alors le prochain
+    /// événement du Scheduler, qui porte le nouveau `when` du service.
     fn dma_echeance_attente(&self) -> Option<CycleCount> {
+        let maintenant = self.scheduler.now();
         let fin = self
             .dma
             .iter()
             .filter(|etat| etat.actif)
             .filter_map(|etat| etat.fin)
+            .filter(|fin| *fin > maintenant)
             .max();
         fin.or_else(|| self.scheduler.next_cycle())
     }
@@ -1678,17 +1686,25 @@ impl MemoryMap {
     /// rechargé depuis `count` que s'il est nul. Les pointeurs ne sont **pas**
     /// réinitialisés : un transfert `repeat` continue depuis la fin du
     /// précédent (contrat `dmaCountLatch` de `misc-edge.c`).
+    ///
+    /// S2-19d : **tout** déclenchement appelle `GBADMAUpdate`, qui déschedule
+    /// puis reschedule l'unique service — donc toute `fin` précédemment datée
+    /// est supersédée, y compris quand le canal est encore actif. Quand le
+    /// dernier mot a déjà été servi (`restant == 0`), la finalisation est
+    /// dorénavant datée au nouveau `when` : le coût du mot final a déjà été
+    /// payé, la pénalité `+2` de l'ancienne `fin` disparaît et aucun mot
+    /// supplémentaire n'est servi (`nextCount` déjà à zéro). Le compte figé
+    /// `CNT_L`, les pointeurs et le bit `repeat` restent inchangés.
     fn dma_declenche(&mut self, index: usize, at: CycleCount) {
-        if let Some(etat) = self.dma.get(index).copied() {
+        let when = at.saturating_add(3);
+        if let Some(etat) = self.dma.get_mut(index) {
             if !etat.actif {
-                if let Some(etat) = self.dma.get_mut(index) {
-                    etat.restant = etat.count;
-                    etat.premier = true;
-                    etat.fin = None;
-                }
+                etat.restant = etat.count;
+                etat.premier = true;
             }
+            etat.fin = if etat.restant == 0 { Some(when) } else { None };
         }
-        self.dma_programme_service(index, at.saturating_add(3));
+        self.dma_programme_service(index, when);
         if let Some(etat) = self.dma.get_mut(index) {
             etat.actif = true;
         }
