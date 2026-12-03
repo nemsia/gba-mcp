@@ -25,9 +25,9 @@ humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S4-04** | W4 | **Serveur MCP** : outils JSON-RPC typés (état CPU, mémoire, désassemblage, pas à pas, rembobinage, clavier) | `@dev-mcp` | `test/mcp-server` → `feat/mcp-server` | `tests/mcp_server.rs` (nouveau, QA) | RingBuffer W1, désassembleur W3 | ⬜ **Contrats TDD en cours** |
-| **S3-03** | W4 | **Sprites OAM** : rendu par scanline, 4bpp/8bpp, priorité, transparence | `@dev-media` | `test/ppu-sprites` → `feat/ppu-sprites` | `tests/ppu_sprites.rs` (nouveau, QA) | PPU mode 0/3 (W1/W3) | ⬜ **Contrats TDD en cours** |
-| **S4-05** | W4 | **Direct Sound FIFO A/B** : files d'échantillons pilotées par Timers 0/1, mixage avec le PSG | `@dev-media` | `test/apu-fifo` → `feat/apu-fifo` | `tests/apu_fifo.rs` (nouveau, QA) | PSG W3, DMA/Timers S2 | ⬜ **Contrats TDD en cours** |
+| **S4-04** | W4 | **Serveur MCP** : outils JSON-RPC typés (état CPU, mémoire, désassemblage, pas à pas, rembobinage, clavier) | `@dev-mcp` | `test/mcp-server` → `feat/mcp-server` | `tests/mcp_server.rs` (nouveau, QA) | RingBuffer W1, désassembleur W3 | ✅ **Livré** (contrats #105, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S3-03** | W4 | **Sprites OAM** : rendu par scanline, 4bpp/8bpp, priorité, transparence | `@dev-media` | `test/ppu-sprites` → `feat/ppu-sprites` | `tests/ppu_sprites.rs` (nouveau, QA) | PPU mode 0/3 (W1/W3) | ✅ **Livré** (contrats #105, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S4-05** | W4 | **Direct Sound FIFO A/B** : files d'échantillons pilotées par Timers 0/1, mixage avec le PSG | `@dev-media` | `test/apu-fifo` → `feat/apu-fifo` | `tests/apu_fifo.rs` (nouveau, QA) | PSG W3, DMA/Timers S2 | ✅ **Livré** (contrats #105, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 
 ## Surfaces d'API à amorcer dans la PR A
 
