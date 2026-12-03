@@ -1,7 +1,7 @@
 # ADR-005 : Boucle `/goal` pour les étapes 3-4 du pipeline
 
 - **Date :** 2026-12-02
-- **Statut :** Accepté
+- **Statut :** Accepté — **§Décision révisé le 2026-12-03** (fetch avant branche feat, modèle explicite à la création de session)
 - **Auteur :** `@architect`
 - **Périmètre :** `.opencode/commands/ticket.md`, `.opencode/agents/qa-reviewer.md`,
   `docs/AGENTS.md`, `docs/workflow/`, `README.md`, `opencode.json` — **aucun
@@ -33,14 +33,25 @@ le worktree, la session dev et armer le goal **sans copier-coller**.
 4. **Worktree : `worktree_create` ne crée pas de branche.** Vérifié sur v2.4.2 :
    l'outil natif crée un worktree en **HEAD détaché** (il ne passe que `name` à
    `POST /api/worktree`, jamais `branch`). Pour respecter
-   `feat/<crate>-<sujet>`, matérialiser la branche avec
-   `git -C <dir> switch -c …`, ou utiliser le fallback
-   `git worktree add -b feat/<crate>-<sujet> <dir> main`.
-5. **Invariant : un goal ne franchit jamais une porte humaine.** Les merges des
+   `feat/<crate>-<sujet>`, **fetcher d'abord** (`origin/main` local est périmé
+   juste après la fusion humaine de l'étape 2 — sans fetch, la branche feat
+   partirait sans les contrats TDD), puis matérialiser la branche avec
+   `git -C <dir> switch -c feat/<crate>-<sujet> origin/main`, ou utiliser le
+   fallback `git worktree add -b feat/<crate>-<sujet> <dir> main`.
+5. **Modèle explicite à la création de session.** Vérifié au premier `/ticket`
+   (S2-17) : `POST /api/session` **n'hérite pas** du modèle de la session
+   orchestratrice ; sans champ `model`, il prend `GET /api/model/default`
+   (`beam-contributor` / `opencode-go`), refusé ici par la politique de
+   confidentialité de l'org (`provider.invalid-request` 400 — le goal est armé
+   mais le premier tour meurt). La recette impose donc
+   `"model":{"id":"<modelID>","providerID":"<providerID>"}` (ex.
+   `hy4-flash` / `opencode-go`), vérifiable par `GET /api/model` ; la réponse de
+   création doit confirmer le modèle retenu.
+6. **Invariant : un goal ne franchit jamais une porte humaine.** Les merges des
    étapes 2 et 5 restent humains ; un goal s'arrête ou se met en pause avant.
-6. **Le reviewer n'est qu'un pilote.** `gate.sh` (re-run indépendant par
+7. **Le reviewer n'est qu'un pilote.** `gate.sh` (re-run indépendant par
    l'orchestrateur à l'étape 4) et la CI restent les seuls juges.
-7. **Escalade :** même échec gate **3 fois de suite** → `blocked` → goal en
+8. **Escalade :** même échec gate **3 fois de suite** → `blocked` → goal en
    pause → escalade `@architect` (contrat `gba-core`) ou Chef de Projet. Un
    redémarrage du service met les goals actifs en pause ; `/goal resume`.
 
