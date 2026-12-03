@@ -67,7 +67,7 @@ cargo bench --workspace
 
 ## Workflow en 5 étapes
 
-Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & *squash and merge*.
+Cadrage → spécification exécutable (tests TDD sur `main`) → implémentation sur branche `feat/*` → CI Gate → audit & fusion de la PR en *merge-commit*.
 
 Aux étapes 3-4, l'orchestrateur `/ticket` crée le worktree puis lance le sous-agent `@dev-*` avec un **brief prescriptif** jusqu'à `gate.sh` = 0 ; les portes de merge restent humaines. La boucle `/goal` a été essayée puis **rejetée** (surcoût mesuré, voir [ADR-005](./docs/architecture/adr/005-goal-workflow.md)).
 

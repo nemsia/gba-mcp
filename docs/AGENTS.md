@@ -111,7 +111,7 @@ Si le **même** échec de `gate.sh` persiste **3 fois de suite** :
 Une étape à merge humain ne franchit **jamais** par un sous-agent :
 
 - étape 2 (validation et fusion des tests TDD sur `main`) ;
-- étape 5 (*squash and merge* de la PR).
+- étape 5 (fusion de la PR en *merge-commit*).
 
 Le sous-agent s'arrête **avant** la porte ; la reprise est humaine.
 `gate.sh` vert ne vaut pas autorisation de merge.

@@ -47,19 +47,20 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
    `GBA_REF_ROMS=1 GBA_REF_MAX_STEPS=2000000000 cargo test --release --test ref_mgba_suite ref_mgba_suite_demarre -- --ignored --nocapture` — le tableau avant/après, le **TOTAL** et le **PC final** sont joints à la PR. `gate.sh` ne couvre pas ce verdict (retour d'expérience S2-17) : aucun rapport d'agent ne dispense de ce re-run. La CI rejoue ensuite ses contrôles sur la PR.
    Échec de l'un ou l'autre → retour en étape 3 avec un **nouveau sous-agent** et un brief citant l'échec exact. **Après 3 échecs identiques** → escalade vers `@architect` ou le Chef de Projet (jamais un 4ᵉ contournement).
 5. **Audit & Fusion (`@qa-reviewer` -> Chef de Projet) :**
-   `@qa-reviewer` publie un rapport d'audit sur la PR. Le Chef de Projet effectue la **fusion humaine en squash** (mode *squash-only* côté GitHub) vers `main` et supprime la branche de travail.
+   `@qa-reviewer` publie un rapport d'audit sur la PR. Le Chef de Projet effectue la **fusion humaine de la PR** (mode *Pull request* avec **merge-commit**) vers `main` et supprime la branche de travail.
 
 > **Règle d'or — un sous-agent ne franchit jamais une porte humaine.**
 > Les portes de fusion (étape 2 « tests TDD validés et fusionnés », étape 5
-> « fusion en squash ») restent strictement humaines. Le sous-agent s'arrête
-> **avant** la porte ; `gate.sh` vert ne vaut pas autorisation de fusion.
+> « fusion de la PR par merge-commit ») restent strictement humaines. Le
+> sous-agent s'arrête **avant** la porte ; `gate.sh` vert ne vaut pas
+> autorisation de fusion.
 
-> **Mode de fusion — source de vérité :** la fusion en squash est le seul mode
-> décrit pour les tickets à venir. Le réglage GitHub *squash-only* doit être
-> appliqué manuellement dans les paramètres du dépôt (action hors dépôt, à la
-> charge du Chef de Projet). L'historique antérieur contient des commits
-> `Merge pull request #NN` : ils ne sont pas réécrits et ne changent pas la
-> règle en vigueur.
+> **Mode de fusion — source de vérité :** les tickets passent par une **Pull
+> request** fusionnée en **merge-commit** (`Merge pull request #NN`). Ce mode
+> est cohérent avec l'historique existant et avec les réglages du dépôt
+> (`allow_merge_commit: true`). Le *squash-only*, brièvement documenté, était
+> une erreur : il n'est ni prescrit ni appliqué. L'orchestrateur ouvre la PR ;
+> seule la fusion reste humaine.
 >
 > **Mapping escalade :** même échec gate **3 fois de suite** → arrêt du
 > dispatch → escalade `@architect` (contrat `gba-core`) ou Chef de Projet
