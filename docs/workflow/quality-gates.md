@@ -111,3 +111,20 @@ du verdict à la PR, jamais une valeur inventée.
 Le ledger de tests est régénéré par `python3 tests/tools/update_ledger.py`
 (section délimitée dans `tests/README.md` ; statuts et verdict dérivés des
 sorties réelles, `UNKNOWN` sans preuve).
+
+---
+
+## 5. Dérive doc ↔ code
+
+`./scripts/check-doc-drift.sh` est la **source unique** de ce contrôle, joué par
+la CI sur toutes les branches. Dans les documents normatifs (`docs/` hors
+historique, `.opencode/commands/`), il interdit tout compteur recopié près de
+`gate`, `check` ou `vérif` : les libellés et le décompte appartiennent à
+`scripts/gate.sh`, jamais à la prose. Il vérifie aussi que le mode de fusion
+reste **Pull request / merge-commit**, tel qu'énoncé dans
+`git-workflow.md` §3 étape 5. Chaque erreur nomme le fichier et la ligne.
+
+Les mesures datées de `docs/architecture/adr/` et `docs/roadmap/` sont exclues
+du contrôle de compteurs : elles consignent des verdicts historiques, pas des
+libellés de gate. Ce script ne duplique ni les commandes de `gate.sh`, ni les
+contrôles de `check-branch-integrity.sh` et `check-perimeter.sh`.

@@ -26,3 +26,6 @@ jobs:
 
       - name: Contrôle des périmètres de branches
         run: ./scripts/check-perimeter.sh
+
+      - name: Dérive doc ↔ code (compteurs de gate et mode de fusion)
+        run: ./scripts/check-doc-drift.sh
