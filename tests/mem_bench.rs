@@ -79,7 +79,6 @@ fn declaration_cpu_bus(cargo: &str) -> (bool, bool) {
 /// B1 — le banc est enregistré dans la crate racine avec `harness = false`
 /// (ADR-002 : `benches/` est porté par `gba-emu`).
 #[test]
-#[ignore = "WIP"]
 fn banc_cpu_bus_enregistre_sans_harness() {
     let cargo = lire("Cargo.toml");
     let (nom_trouve, sans_harness) = declaration_cpu_bus(&cargo);

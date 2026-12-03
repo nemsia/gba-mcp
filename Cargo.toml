@@ -101,6 +101,10 @@ criterion = { workspace = true }
 name = "scheduler"
 harness = false
 
+[[bench]]
+name = "cpu_bus"
+harness = false
+
 # L'émulation doit rester prévisible et performante en release.
 [profile.release]
 lto = "thin"
