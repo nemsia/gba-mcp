@@ -15,8 +15,8 @@ Périmètres disjoints : `gba-ppu` relève de `@dev-media`, `gba-mcp` de
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S3-01** | W1 | Rendu **mode 3 bitmap** d'une scanline : tampon RGB555 240×160, lecture de la VRAM, zéro allocation par scanline | `@dev-media` | `feat/ppu-mode3` | `tests/ppu_mode3.rs` (p1, p2, p3) | — | ⬜ Contrats TDD en cours |
-| **S4-01** | W1 | **RingBuffer** de snapshots avec rembobinage déterministe et aller-retour de sérialisation | `@dev-mcp` | `feat/mcp-ring-buffer` | `tests/mcp_ring_buffer.rs` (m1, m2, m3) | — | ⬜ Contrats TDD en cours |
+| **S3-01** | W1 | Rendu **mode 3 bitmap** d'une scanline : tampon RGB555 240×160, lecture de la VRAM, zéro allocation par scanline | `@dev-media` | `feat/ppu-mode3` | `tests/ppu_mode3.rs` (p1, p2, p3) | — | ✅ **Livré** (PR #96 contrats, PR #98 intégration — `main` `ea3502d`) |
+| **S4-01** | W1 | **RingBuffer** de snapshots avec rembobinage déterministe et aller-retour de sérialisation | `@dev-mcp` | `feat/mcp-ring-buffer` | `tests/mcp_ring_buffer.rs` (m1, m2, m3) | — | ✅ **Livré** (PR #96 contrats, PR #98 intégration — `main` `ea3502d`) |
 
 ## Contrats attendus (écrits par `@qa-reviewer` avant tout code)
 

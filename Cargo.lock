@@ -246,6 +246,7 @@ name = "gba-emu"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "gba-apu",
  "gba-cli",
  "gba-core",
  "gba-cpu",
