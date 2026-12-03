@@ -12,22 +12,22 @@
 //! # Invariants techniques
 //!
 //! - **Zéro allocation** dans les fonctions appelées à chaque scanline :
-//!   les tampons de travail sont pré-alloués dans la structure d'état.
+//!   les tampons de travail sont pré-alloués dans la structure d'état ;
 //! - Toute structure d'état dérive `Serialize` + `Deserialize` (mode Time-Travel).
 //!
 //! # État d'avancement
 //!
-//! Amorce d'API non fonctionnelle (vague W1) : les pipelines de rendu sont
-//! encore à implémenter. `render_scanline` renvoie des valeurs neutres et ne
-//! lit pas la VRAM ; aucun test de rendu ne doit passer tant que la logique
-//! n'est pas écrite.
+//! Le rendu bitmap **mode 3** est implémenté (S3-01) : `render_scanline` lit
+//! la VRAM en demi-mots RGB555 little-endian et alimente le framebuffer
+//! pré-alloué. Les autres modes (0-2 tuiles/affine, 4-5 bitmap), les sprites,
+//! les fenêtres et le blending restent à implémenter.
 
 use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// État du PPU : mémoire vidéo (96 Ko) et tampon de l'écran en RGB555.
 ///
-/// Structure sérialisable pour le mode Time-Travel ; aucun pipeline de rendu
-/// n'est encore implémenté à ce stade.
+/// Structure sérialisable pour le mode Time-Travel ; le framebuffer est
+/// pré-alloué à la construction afin d'éviter toute allocation par scanline.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Ppu {
     vram: Vec<u8>,
@@ -54,13 +54,43 @@ impl Ppu {
         &mut self.vram
     }
 
-    /// Renvoie une ligne neutre de `SCREEN_WIDTH` demi-mots RGB555.
+    /// Rend la ligne `y` en mode 3 et renvoie ses `SCREEN_WIDTH` demi-mots RGB555.
     ///
-    /// Comportement volontairement inerte : la ligne `y` est ignorée et la
-    /// VRAM n'est pas lue. L'implémentation du rendu est l'objet de S3-01.
-    pub fn render_scanline(&self, y: u16) -> Vec<u16> {
-        let _ = y;
-        vec![0u16; usize::from(SCREEN_WIDTH)]
+    /// Chaque pixel est lu en VRAM à l'octet `2 * (y * SCREEN_WIDTH + x)` sous
+    /// forme little-endian (octet faible puis octet fort), sans conversion de
+    /// couleur, puis écrit dans la ligne correspondante du framebuffer interne.
+    /// Une ligne hors écran (`y >= SCREEN_HEIGHT`) renvoie des zéros sans
+    /// toucher au framebuffer.
+    pub fn render_scanline(&mut self, y: u16) -> Vec<u16> {
+        let width = usize::from(SCREEN_WIDTH);
+        let mut line = vec![0u16; width];
+
+        if y >= SCREEN_HEIGHT {
+            return line;
+        }
+
+        let row_start = usize::from(y) * width;
+
+        for (x, pixel) in line.iter_mut().enumerate() {
+            let offset = 2 * (row_start + x);
+
+            let low = match self.vram.get(offset) {
+                Some(&byte) => u16::from(byte),
+                None => 0u16,
+            };
+            let high = match self.vram.get(offset + 1) {
+                Some(&byte) => u16::from(byte),
+                None => 0u16,
+            };
+
+            *pixel = low | (high << 8);
+
+            if let Some(slot) = self.framebuffer.get_mut(row_start + x) {
+                *slot = *pixel;
+            }
+        }
+
+        line
     }
 
     /// Tampon de l'écran complet, `SCREEN_WIDTH * SCREEN_HEIGHT` demi-mots.
