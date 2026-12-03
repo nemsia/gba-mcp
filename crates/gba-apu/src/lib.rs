@@ -26,9 +26,17 @@
 //! bits 8-15), le balayage (`SOUND1CNT_L`), la longueur, les canaux 2 à 4 et
 //! les FIFO Direct Sound ne sont pas encore modélisés ; l'amplitude reste
 //! normalisée en attendant le mixage et le contrôle de volume.
+//!
+//! **Amorce d'API (S4-05)** : l'état des FIFO A/B et l'association des Timers
+//! 0/1 sont présents et sérialisés, mais aucune lecture de FIFO n'est faite
+//! dans `sample()` : la consommation sur échéance de Timer et le mixage avec
+//! le PSG sont renvoyés au ticket S4-05.
 
 /// Amplitude normalisée du signal PSG, en attendant le mixage final.
 const AMPLITUDE: i16 = 4096;
+
+/// Profondeur d'une FIFO Direct Sound (GBATEK) : 8 échantillons de 16 bits.
+const FIFO_CAPACITE: usize = 8;
 
 /// État de l'APU : registres et phase absolue du canal 1 (PSG à onde carrée).
 ///
@@ -46,7 +54,7 @@ const AMPLITUDE: i16 = 4096;
 /// L'aller-retour `serde` préserve donc la totalité du générateur : les cycles
 /// futurs produisent exactement les mêmes échantillons avant et après
 /// restauration.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Apu {
     /// `SOUND1CNT_L` (NR10) — balayage, adresse `0x0400_0060`.
@@ -61,6 +69,35 @@ pub struct Apu {
     /// Cycles depuis le dernier redémarrage, modulo la période complète.
     /// Sérialisé comme n'importe quel autre champ d'état matériel.
     phase_abs: u64,
+    /// FIFO Direct Sound A — GBATEK : 8 échantillons de 16 bits au maximum.
+    /// Amorce d'API, implémentation par le ticket S4-05 : la file est remplie,
+    /// mais elle n'est ni consommée ni mixée ici.
+    #[serde(default)]
+    fifo_a: Vec<i16>,
+    /// FIFO Direct Sound B — GBATEK : 8 échantillons de 16 bits au maximum.
+    /// Amorce d'API, implémentation par le ticket S4-05.
+    #[serde(default)]
+    fifo_b: Vec<i16>,
+    /// Timers GBATEK associés aux FIFO : index 0 = Timer 0 pour A,
+    /// index 1 = Timer 1 pour B. Valeurs 0/1.
+    #[serde(default)]
+    fifo_timers: [u8; 2],
+}
+
+impl Default for Apu {
+    fn default() -> Self {
+        Self {
+            sound1cnt_l: 0,
+            sound1cnt_h: 0,
+            sound1cnt_x: 0,
+            phase_abs: 0,
+            // Pré-allocation : `write_fifo` / `clear_fifo` n'appellent aucun
+            // allocateur une fois l'état construit.
+            fifo_a: Vec::with_capacity(FIFO_CAPACITE),
+            fifo_b: Vec::with_capacity(FIFO_CAPACITE),
+            fifo_timers: [0; 2],
+        }
+    }
 }
 
 impl Apu {
@@ -137,6 +174,61 @@ impl Apu {
             AMPLITUDE
         } else {
             -AMPLITUDE
+        }
+    }
+
+    /// Amorce d'API, implémentation par le ticket S4-05.
+    ///
+    /// GBATEK : FIFO A/B = 8 × 16 bits. Un seizième échantillon écarte le plus
+    /// ancien. Les canaux valides sont 0 (A) et 1 (B) ; tout autre canal est
+    /// ignoré, sans panique. Aucune consommation ni mixage à ce stade.
+    pub fn write_fifo(&mut self, channel: usize, sample: i16) {
+        let fifo = match channel {
+            0 => &mut self.fifo_a,
+            1 => &mut self.fifo_b,
+            _ => return,
+        };
+        // Bornage aussi après une restauration serde contenant plus de 8 valeurs.
+        while fifo.len() >= FIFO_CAPACITE {
+            fifo.remove(0);
+        }
+        fifo.push(sample);
+    }
+
+    /// Amorce d'API, implémentation par le ticket S4-05.
+    ///
+    /// GBATEK : FIFO A est pilotée par le Timer 0, FIFO B par le Timer 1.
+    /// Associe le Timer fourni au canal 0 (A) ou 1 (B) ; tout autre canal est
+    /// ignoré, sans panique. La validation du numéro de Timer est une règle
+    /// métier renvoyée à S4-05.
+    pub fn set_fifo_timer(&mut self, channel: usize, timer: u8) {
+        match channel {
+            0 => self.fifo_timers[0] = timer,
+            1 => self.fifo_timers[1] = timer,
+            _ => {}
+        }
+    }
+
+    /// Amorce d'API, implémentation par le ticket S4-05.
+    ///
+    /// Renvoie le nombre d'échantillons en attente (0 pour un canal invalide).
+    pub fn fifo_len(&self, channel: usize) -> usize {
+        match channel {
+            0 => self.fifo_a.len(),
+            1 => self.fifo_b.len(),
+            _ => 0,
+        }
+    }
+
+    /// Amorce d'API, implémentation par le ticket S4-05.
+    ///
+    /// Vide la file en conservant sa capacité pré-allouée ; un canal invalide
+    /// est ignoré, sans panique.
+    pub fn clear_fifo(&mut self, channel: usize) {
+        match channel {
+            0 => self.fifo_a.clear(),
+            1 => self.fifo_b.clear(),
+            _ => {}
         }
     }
 }
