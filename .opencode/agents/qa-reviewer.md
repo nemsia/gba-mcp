@@ -2,6 +2,7 @@
 description: Tests TDD, harnais de ROMs, benchmarks criterion et revue de Pull Requests
 mode: all
 color: "#F59E0B"
+perimeter: ["tests/", "benches/", "src/", "roms/checksums.txt"]
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
   - action: edit

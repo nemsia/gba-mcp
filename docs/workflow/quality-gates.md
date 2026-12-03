@@ -64,36 +64,12 @@ echo "SUCCÈS : Tous les garde-fous sont validés."
 
 ## 3. Contrôle d'intégrité des périmètres en CI
 
-Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gba-core`
-ou n'**affaiblisse** les tests de `@qa-reviewer`, le pipeline CI exécute
-`scripts/check-perimeter.sh` :
+Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gba-core`, n'**affaiblisse** les tests de `@qa-reviewer` ou sorte du périmètre de son rôle, la CI exécute `scripts/check-perimeter.sh` — **source unique** (ce document ne recopie pas son code). Sur ces branches, le script applique :
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
+- les deux contraintes historiques : pas de modification de `crates/gba-core/`, pas d'ajout de `#[ignore]` dans `tests/` ;
+- la comparaison du diff `origin/main...HEAD` avec le champ `perimeter:` du frontmatter du rôle déduit du nom de branche (`cpu`/`mem`/`cli` → `@dev-core`, `ppu`/`apu`/`app` → `@dev-media`, `mcp` → `@dev-mcp`).
 
-BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
-CHANGED_FILES=$(git diff --name-only origin/main...HEAD)
-
-# Hors feat/fix : aucun contrôle spécifique.
-if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
-  exit 0
-fi
-
-# 1. Les contrats de gba-core évoluent uniquement sur arch/*.
-if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
-  echo "ERREUR : une branche feat/ ou fix/ ne peut pas modifier crates/gba-core/."
-  exit 1
-fi
-
-# 2. Ajouter un #[ignore] dans tests/ revient à masquer un échec : interdit.
-#    Le RETRAIT d'un #[ignore] après livraison est autorisé (git-workflow §3.3).
-#    (L'expression n'apparie que les lignes d'attribut, jamais un commentaire.)
-if git diff origin/main...HEAD -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
-  echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
-  exit 1
-fi
-```
+`tests/` est déclaré chez les rôles `@dev-*` uniquement pour le retrait autorisé des `#[ignore]` ; l'ajout d'attribut et la modification d'assertions restent bloqués par `scripts/check-branch-integrity.sh`, dont les contrôles ne sont pas dupliqués ici. Les branches `arch/*`, `docs/*` et `test/*` ne sont pas soumises au contrôle de périmètre déclaratif. Les permissions OpenCode restent un garde-fou de courtoisie local : c'est la CI qui applique mécaniquement la règle.
 
 > **Pourquoi ce contrôle asymétrique ?** Le pipeline en 5 étapes
 > (`git-workflow.md` §3) demande à l'agent développeur de retirer les

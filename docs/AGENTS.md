@@ -31,17 +31,16 @@ capable d'intervenir hors de son propre périmètre. C'est voulu (point
 d'escalade) ; les quatre autres rôles, eux, restent bloqués hors périmètre par
 leur propre configuration.
 
-**Matérialisation :** ces périmètres sont appliqués par les `permissions` des
-agents OpenCode (`.opencode/agents/`) : toute édition hors périmètre est refusée
-par l'outil **pour les quatre rôles `@dev-*` et `@qa-reviewer`**. `@architect`
-fait exception par sa règle de repli (ci-dessus), et une règle
-`external_directory → ask` lui demande confirmation dès qu'il sort du dépôt.
-**Ce que ça ne garantit pas :** permissions = garde-fou de
-**courtoisie** — une commande shell (`sed -i`) les contourne, et
-`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** (interdiction
-de toucher `crates/gba-core/` et d'**ajouter** un `#[ignore]` sur
-`feat/*`/`fix/*`). Le reste du cloisonnement repose sur la discipline des agents
-et sur la revue humaine (`@qa-reviewer`). Pour approfondir :
+**Matérialisation :** les `permissions` des agents OpenCode
+(`.opencode/agents/`) refusent l'édition hors périmètre pour les quatre rôles
+`@dev-*` et `@qa-reviewer` ; `@architect` garde sa règle de repli
+`edit * → allow` et sa borne `external_directory * → ask`. Chaque fiche porte
+aussi un champ `perimeter:` (liste de fichiers/dossiers, jamais de motif
+global), source utilisée par `scripts/check-perimeter.sh` en CI sur
+`feat/*`/`fix/*`, **en plus** des deux règles historiques (pas de
+`crates/gba-core/`, pas d'ajout de `#[ignore]`). Les permissions restent un
+garde-fou de **courtoisie** local — une commande shell les contourne — mais la
+CI applique désormais mécaniquement le périmètre déclaré. Pour approfondir :
 [`workflow/quality-gates.md`](./workflow/quality-gates.md).
 
 ## Protocole d'escalade (Règle des 3 tentatives)

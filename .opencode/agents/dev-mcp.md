@@ -2,6 +2,7 @@
 description: Time-Travel, désassembleur live et serveur MCP — gba-mcp
 mode: all
 color: "#10B981"
+perimeter: ["crates/gba-mcp/", "tests/"]
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
   - action: edit
