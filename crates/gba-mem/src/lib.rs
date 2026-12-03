@@ -26,14 +26,19 @@
 //! - **S2-07** : HLE BIOS minimal (`SWI` Div/DivArm) ;
 //! - **S2-08** : `DISPSTAT`/`VCOUNT` réels (remplace l'alternance temporaire) ;
 //! - **S2-12** : *waitstates* + *prefetch* derrière `take_access_cycles`
-//!   (ADR-004 §3).
+//!   (ADR-004 §3) ;
+//! - **S2-15b** : cycle de contribution bus manquant à `S = 1` — ajouté
+//!   uniquement aux **chargements Thumb** en ROM (dérivation GBATEK +
+//!   `timing.c`) ; écritures, ARM et `S > 1` inchangés.
 //!
 //! # Invariants
 //!
 //! - **Zéro panique** : miroirs et adresses par masquage, `Option`/`unwrap_or` ;
 //! - **Déterminisme strict** : aucun accès à l'horloge système ;
 //! - **Sérialisable** : l'état complet dérive `Serialize`/`Deserialize` ;
-//! - **Aucun timing en S2-02** : le compteur d'accès du trait `Bus` vaut 0.
+//! - **Compensation matérielle** : le mode d'exécution et la nature de
+//!   l'accès (lecture/écriture) pilotent le cycle `S = 1`, sans ancre de
+//!   score ni special-casing d'opcode.
 //!
 //! # État : S2-02/03/04/05/06/08 livrés ; S2-09 : **ce crate est LE bus du
 //! dépôt** — les `FlatBus` de `tests/` et de `gba-cli` ont été supprimés

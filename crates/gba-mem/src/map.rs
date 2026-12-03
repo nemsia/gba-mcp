@@ -1,8 +1,10 @@
 //! Carte mémoire complète de la GBA (ticket **S2-02**, ADR-004).
 //!
 //! Régions contiguës, miroirs matériels, fenêtre I/O — implémente
-//! [`gba_core::Bus`]. **Aucun timing** ici (ADR-004 §3) : le compteur
-//! d'accès reste à 0 jusqu'à S2-03/S2-12.
+//! [`gba_core::Bus`]. Les waitstates et le prefetch sont facturés par
+//! [`gba_core::Bus::take_access_cycles`] (ADR-004 §3, S2-12) ; depuis
+//! S2-15b, le cycle de contribution bus supplémentaire à `S = 1` ne
+//! s'applique qu'aux **chargements Thumb** en ROM.
 
 use gba_core::{
     Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, CycleCount, Event, SCANLINES_PER_FRAME, Scheduler,
@@ -211,6 +213,15 @@ pub struct MemoryMap {
     /// région située sous la cartouche** (`addr < 08000000h`) : seul ce
     /// cas est ajusté par `prefetch_stall` (mGBA `GBAMemoryStall`).
     access_stall: bool,
+    /// Nature de l'accès qui a armé [`Self::access_stall`] : `true` pour
+    /// une **lecture**, `false` pour une écriture (S2-15b). En Thumb à
+    /// `S = 1`, la table `timing.c` n'accorde le cycle de contribution
+    /// bus supplémentaire qu'aux chargements (`ldrh`/`ldr`) ; les
+    /// écritures (`strh`/`str`) gardent la compensation mGBA intégrale.
+    /// `#[serde(default)]` : les instantanés antérieurs (Time-Travel)
+    /// relisent le comportement historique, sans cycle ajouté.
+    #[serde(default)]
+    access_stall_lecture: bool,
     /// Ordonnanceur partagé (ADR-004 §1 : le bus en est propriétaire).
     scheduler: Scheduler,
     /// Prochaine scanline dont le HBlank sera émis (0..228).
@@ -312,8 +323,9 @@ pub struct MemoryMap {
 ///
 /// - **fenêtre S2-16** : `in_instruction` / `pre_ticked` ;
 /// - **compteur d'accès** : `access_cycles` + `access_stall` +
-///   `access_depth` (sinon les waitstates du SWI externe sont perdus au
-///   premier `reset_access_cycles` d'une instruction imbriquée) ;
+///   `access_stall_lecture` + `access_depth` (sinon les waitstates du SWI
+///   externe sont perdus au premier `reset_access_cycles` d'une
+///   instruction imbriquée) ;
 /// - **fenêtre spéculative** : `speculative` (fetch open bus) ;
 /// - **contexte d'exécution S2-15** : `exec_pc` / `exec_thumb` /
 ///   `last_exec` / `last_prefetched_pc` (fil d'eau du buffer de prefetch) ;
@@ -343,6 +355,9 @@ struct FenetreImbree {
     access_depth: u32,
     /// Ajustement prefetch de l'instruction externe (`GBAMemoryStall`).
     access_stall: bool,
+    /// Nature de l'accès ajusté (lecture/écriture) de l'externe (S2-15b).
+    #[serde(default)]
+    access_stall_lecture: bool,
     /// Fenêtre spéculative de l'instruction externe (open bus).
     speculative: bool,
     /// Fetch de l'instruction externe (S2-15).
@@ -522,6 +537,7 @@ impl MemoryMap {
             last_exec: None,
             last_prefetched_pc: 0,
             access_stall: false,
+            access_stall_lecture: false,
             fenetres: Vec::new(),
         }
     }
@@ -683,6 +699,10 @@ impl MemoryMap {
         // de prefetch (les lectures de données en ROM, elles, non).
         if addr < ROM_BASE {
             self.access_stall = true;
+            // La nature de l'accès est mémorisée avec l'armement : c'est
+            // elle qui décide, en Thumb à `S = 1`, si le cycle de
+            // contribution bus manquant est dû (lecture) ou non (écriture).
+            self.access_stall_lecture = !write;
         }
     }
 
@@ -2380,6 +2400,7 @@ impl Bus for MemoryMap {
             access_cycles: self.access_cycles,
             access_depth: self.access_depth,
             access_stall: self.access_stall,
+            access_stall_lecture: self.access_stall_lecture,
             speculative: self.speculative,
             exec_pc: self.exec_pc,
             exec_thumb: self.exec_thumb,
@@ -2396,6 +2417,7 @@ impl Bus for MemoryMap {
         self.access_cycles = 0;
         self.access_depth = 0;
         self.access_stall = false;
+        self.access_stall_lecture = false;
         self.speculative = false;
     }
 
@@ -2433,6 +2455,7 @@ impl Bus for MemoryMap {
         self.access_cycles = snap.access_cycles;
         self.access_depth = snap.access_depth;
         self.access_stall = snap.access_stall;
+        self.access_stall_lecture = snap.access_stall_lecture;
         self.speculative = snap.speculative;
         self.exec_pc = snap.exec_pc;
         self.exec_thumb = snap.exec_thumb;
@@ -2535,6 +2558,7 @@ impl Bus for MemoryMap {
     fn reset_access_cycles(&mut self) {
         self.access_cycles = 0;
         self.access_stall = false;
+        self.access_stall_lecture = false;
         // S2-16 : aucune instruction en cours (par défaut) — le tick de fin
         // d'instruction a déjà consommé les cycles pré-comptés.
         self.in_instruction = false;
@@ -2552,6 +2576,11 @@ impl Bus for MemoryMap {
     /// `N − S` de la région d'exécution ajoutée une seule fois par
     /// instruction (mGBA `*_POST_BODY`). Le CPU ajoute cette valeur telle
     /// quelle — il ne ré-applique plus la pénalité.
+    ///
+    /// Depuis S2-15b, [`Self::prefetch_stall`] ne rend le cycle de
+    /// contribution bus manquant qu'à un **chargement Thumb** à `S = 1`
+    /// (ROM + prefetch actif) : les écritures et le mode ARM conservent la
+    /// compensation mGBA intégrale, sans cycle supplémentaire.
     ///
     /// Le résultat est toujours **positif** : `GBAMemoryStall` ne peut pas
     /// compenser plus que la pénalité qu'il précède (borne à zéro par
@@ -2638,6 +2667,18 @@ impl Bus for MemoryMap {
     ///
     /// Retourne `wait` inchangé dès que l'une des deux conditions de
     /// GBATEK manque (prefetch désactivé, ou opcodes hors cartouche).
+    ///
+    /// **Correctif S2-15b (dérivé de GBATEK + `timing.c`)** : en Thumb à
+    /// `S = 1`, une instruction ne prélève qu'**un** demi-mot
+    /// (`fetch = 1 + S16`), tandis que `GBAMemoryStall` retranche `s + 1`,
+    /// soit deux cycles morts : il manque un cycle de contribution bus.
+    /// En ARM, `S32 = 2·S16 + 1` fournit deux demi-mots et deux cycles
+    /// morts — `N32 − S32 = N16 − S16`, la compensation est déjà intégrale.
+    /// La table distingue aussi la nature de l'accès : `ldrh` vaut
+    /// `3 − 0 − 2 = 1` (table − calibration − base mGBA), `strh` vaut
+    /// `2 − 0 − 2 = 0`. Le cycle n'est donc ajouté qu'aux **chargements
+    /// Thumb à `S = 1`**, dans la valeur retournée — jamais dans `stall`,
+    /// dont le fil d'eau du buffer reste inchangé.
     fn prefetch_stall(&mut self, mut wait: i64) -> i64 {
         if !self.prefetch_enabled() || self.exec_pc >> 24 < ROM_REGION {
             return wait;
@@ -2671,7 +2712,12 @@ impl Bus for MemoryMap {
         }
         // L'accès perd son cycle `N` (converti en `S`) et les attentes
         // séquentielles qu'il vient de payer disparaissent à leur tour.
-        wait - (n - s) - stall
+        // Le cycle manquant d'un chargement Thumb à `S = 1` est ajouté
+        // APRÈS la compensation : il est dû par le bus de données, pas par
+        // le remplissage du buffer (le fil d'eau est déjà à jour ci-dessus).
+        let cycle_lecture_thumb_s1 =
+            i64::from(self.exec_thumb && self.access_stall_lecture && s == 1);
+        wait - (n - s) - stall + cycle_lecture_thumb_s1
     }
 
     /// Région d'exécution du CPU (mGBA `GBASetActiveRegion`) : à la
