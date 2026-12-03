@@ -668,3 +668,130 @@ pub fn disassemble_thumb(halfword: u16) -> String {
         }
     }
 }
+
+// ============================================================================
+// Serveur MCP — amorces d'API, implémentation par le ticket S4-04
+// ============================================================================
+//
+// Amorce d'API, implémentation par le ticket S4-04 : aucune règle métier,
+// aucun socket, aucun fichier, aucune horloge système. Les surfaces de données
+// et la réponse JSON-RPC sont seules matérialisées ; les tests de contrat
+// doivent rester rouges une fois activés.
+
+/// Capacité de l'historique de snapshots conservé par une [`Session`].
+const CAPACITE_SNAPSHOTS: usize = 64;
+
+/// Taille de la mémoire adressable exposée par une [`Session`] (64 Ko).
+const TAILLE_MEMOIRE: usize = 64 * 1024;
+
+/// État minimal d'une session d'émulation exposée au serveur MCP.
+///
+/// Amorce d'API, implémentation par le ticket S4-04 : champs et signatures
+/// seulement, sans aucune logique d'exécution.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Session {
+    /// Compteur de programme (visible par `get_cpu_state`).
+    pc: u32,
+    /// Mémoire adressable par octet (64 Ko).
+    memory: Vec<u8>,
+    /// Historique borné des états consignés à chaque frame.
+    snapshots: RingBuffer<u64>,
+    /// Clavier virtuel : bits du registre KEYINPUT (1 = touche pressée).
+    keypad: u16,
+}
+
+impl Session {
+    /// Crée une session vierge : PC à zéro, mémoire à zéro, historique vide.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            pc: 0,
+            memory: vec![0; TAILLE_MEMOIRE],
+            snapshots: RingBuffer::new(CAPACITE_SNAPSHOTS),
+            keypad: 0,
+        }
+    }
+
+    /// Fixe le compteur de programme.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04.
+    pub fn set_pc(&mut self, pc: u32) {
+        self.pc = pc;
+    }
+
+    /// Écrit des octets en mémoire, avec repli circulaire au-delà de 64 Ko.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04 : aucun accès ne peut
+    /// paniquer, même pour une adresse hors de la plage adressable.
+    pub fn write_memory(&mut self, addr: u32, bytes: &[u8]) {
+        let Ok(adresse) = usize::try_from(addr) else {
+            return;
+        };
+        let taille = self.memory.len();
+        if taille == 0 {
+            return;
+        }
+        let debut = adresse % taille;
+        for (decalage, octet) in bytes.iter().enumerate() {
+            let index = debut.wrapping_add(decalage) % taille;
+            self.memory[index] = *octet;
+        }
+    }
+
+    /// Consigne l'état de la frame courante dans l'historique de snapshots.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04.
+    pub fn note_frame(&mut self, state: u64) {
+        self.snapshots.push(state);
+    }
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Serveur MCP — amorce d'API, implémentation par le ticket S4-04.
+///
+/// Le traitement d'une requête reste une fonction pure de la requête et de la
+/// session : ni socket, ni fichier, ni horloge système.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct McpServer {
+    /// Session d'émulation associée au serveur.
+    session: Session,
+}
+
+impl McpServer {
+    /// Crée un serveur adossé à une session vierge.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            session: Session::new(),
+        }
+    }
+
+    /// Traite une requête JSON-RPC et renvoie une réponse déterministe.
+    ///
+    /// Amorce d'API, implémentation par le ticket S4-04 : chaque méthode est
+    /// signalée comme inconnue (`-32601 Method not found`), sans aucun effet
+    /// sur la session. Réponse courte, structurée et stable.
+    #[must_use]
+    pub fn handle(&mut self, request: &str) -> String {
+        let _ = request;
+        // Amorce d'API, implémentation par le ticket S4-04.
+        String::from(
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"Method not found"}}"#,
+        )
+    }
+}
+
+impl Default for McpServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
