@@ -18,10 +18,11 @@ humaines ne sont jamais franchies par un sous-agent.
 - **Périmètres disjoints** : `crates/gba-ppu/` et `crates/gba-apu/` relèvent de
   `@dev-media`, `crates/gba-mcp/` de `@dev-mcp` ; trois crates distincts, aucun
   fichier partagé, aucun `crates/gba-core/` touché.
-- **Base** : `origin/main = 9bc5c32`, arbre propre, ROMs épinglées présentes
-  (non suivies, copiées dans les worktrees). Verdict de référence déjà rejoué
-  par la vague W2 et consigné dans le LEDGER généré — aucune valeur n'est
-  recopiée ici.
+- **Base au cadrage** : `origin/main = 9bc5c32`, arbre propre, ROMs épinglées
+  présentes (non suivies, copiées dans les worktrees). La branche
+  d'intégration a ensuite absorbé `origin/main` après la révision #103. Verdict
+  de référence déjà rejoué par la vague W2 et consigné dans le LEDGER généré —
+  aucune valeur n'est recopiée ici.
 
 ## Tickets
 
