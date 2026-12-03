@@ -29,12 +29,12 @@ cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulati
 - Fais **valider et fusionner cette PR par le Chef de Projet (humain)** avant
   d'ouvrir la branche d'implémentation — tu ne merges pas toi-même.
 
-## 3. Implémentation — worktree + session dev + `/goal`
+## 3. Implémentation — worktree + sous-agent
 
-Tu n'ouvres **pas** de sous-agent pour le développement : tu crées une session
-dédiée dans son propre worktree et tu l'armes avec la commande native `/goal`
-(OpenCode ≥ 2.2.1 ; indisponible dans `opencode run`). Le protocole complet est
-dans `docs/AGENTS.md` §Boucle goal.
+Tu crées la branche dans son propre worktree, puis tu lances le **sous-agent
+du rôle concerné** lu au backlog à l'étape 1 : **`@dev-core`**, **`@dev-media`**
+ou **`@dev-mcp`**. Le protocole complet est dans `docs/AGENTS.md`
+§Implémentation.
 
 ### 3.1. Worktree et branche conforme
 
@@ -58,77 +58,48 @@ dans `docs/AGENTS.md` §Boucle goal.
   git worktree add -b feat/<crate>-<sujet> <worktree> main
   ```
 
-### 3.2. Session dev au bon endroit
+### 3.2. Brief prescriptif au sous-agent
 
-Crée la session dans le worktree avec l'agent lu au backlog à l'étape 1
-(`dev-core`, `dev-media` ou `dev-mcp`) et **un modèle explicitement choisi** :
+Le brief est **composé par toi** et contient, de façon détaillée :
 
-```bash
-opencode api post /api/session --data '{"location":{"directory":"<worktree>"},"agent":"dev-core","model":{"id":"<modelID>","providerID":"<providerID>"},"title":"impl <id>"}'
-```
+- le **crate et la branche** (`feat/<crate>-<sujet>`, worktree) ;
+- les **tests ciblés du backlog** (fichier + ids) — le sous-agent ne fait que
+  retirer leurs attributs `#[ignore]` ; en **ajouter** reste bloqué en CI ;
+- les **preuves exigées** avant fin de course : `./scripts/gate.sh` = 0 dans
+  le worktree (et, si le backlog le demande, le verdict 14 suites) ;
+- les **hors-objectif** : aucun fichier hors du périmètre du rôle, aucune
+  assertion `tests/` modifiée, aucun ajustement empirique (décision CP S2-17),
+  `crates/gba-core/` intouchable, zéro `.unwrap()`, **pas de push, de PR ni de
+  merge** (c'est l'étape 5).
 
-**Pourquoi le champ `model` est obligatoire dans cette recette :**
-`POST /api/session` ne hérite **pas** du modèle de la session orchestratrice.
-Sans `model`, la session prend `GET /api/model/default` (ici
-`beam-contributor` / `opencode-go`), qui peut être **refusé par la politique de
-confidentialité de l'organisation** (`provider.invalid-request`, HTTP 400) —
-le goal est alors armé mais le premier tour meurt. Choisis un modèle autorisé
-(ex. `opencode-go` / `hy4-flash` au moment de cette correction), vérifiable via
-`GET /api/model` ; la réponse de création doit confirmer
-`"model":{"id":…,"providerID":…}`.
+Un brief prescriptif est le mécanisme de contrôle de référence : c'est lui qui
+borne le travail, pas une boucle de reviewer (ADR-005 §Rejet).
 
-**Règle — une session propre par ticket.** Le goal est une propriété de
-**session** (reviewer à chaque tour, `blocked`, `resume`), pas de sous-agent :
-les sous-agents restent réservés aux tâches bornées de l'orchestrateur (spec
-TDD, audit, exploration). Ne réutilise jamais une session d'un autre ticket,
-et ne réarme **pas** un goal correctif sur une session qui a déjà committé un
-contournement interdit : sur S2-17, le réarmement A6 sur la session existante
-a réintroduit `calibre_ldm_interne` (`8b5d56a`). Si l'audit demande une
-correction, crée une **session neuve dans le même worktree / même branche**
-avec un objectif neuf qui répète l'interdiction.
+**Règle — un sous-agent propre par ticket (retour S2-17).** Ne relance jamais
+un correctif dans un sous-agent qui a déjà travaillé sur un autre ticket ou
+qui a committé un contournement interdit : sur S2-17, le réarmement sur la
+session existante a réintroduit `calibre_ldm_interne` (`8b5d56a`). Si l'audit
+demande une correction, ouvre un **nouveau sous-agent dans le même worktree /
+même branche** avec un brief neuf qui répète l'interdiction.
 
-Relève **`data.id`** dans la réponse : c'est l'ID de session (`ses_…`).
+### 3.3. Rapporter et s'arrêter
 
-### 3.3. Armer le goal
-
-L'objectif est **composé par toi** (crate, branche, tests ciblés du backlog) et
-reste **court** — les contraintes détaillées vivent dans `AGENTS.md §Boucle
-goal`. Le nom exact de la commande est **`goal`**, sans slash :
-
-```bash
-opencode api post /api/session/<ID>/command --data "{\"name\":\"goal\",\"text\":\"Implémenter <id> sur feat/<crate>-<sujet> jusqu'à ./scripts/gate.sh = 0. Contrats : tests/<fichier> <ids> (retirer uniquement les attributs ignore). Interdiction : aucun ajustement empirique (décision CP S2-17), aucune assertion QA modifiée, pas de push/PR/merge. Protocole complet : AGENTS.md §Boucle goal. Quand gate = 0, rédige le résumé final.\"}"
-```
-
-- L'objectif reste **court** mais répète explicitement les interdictions : le
-  reviewer du goal n'hérite pas du contexte de l'orchestrateur et une session
-  réarmée peut encore porter un historique contaminé (S2-17).
-- Utilise des **guillemets doubles** autour du JSON et échappe les guillemets
-  internes : l'objectif peut contenir une apostrophe (`jusqu'à`, `n'est`…).
-- Chaque appel `opencode api …` doit être une commande **isolée** : pas de
-  `cd … &&`, pas de pipe, sinon la permission shell `opencode api *` de
-  `opencode.json` ne matche pas le texte brut.
-- **Contrôle de démarrage :** lis `opencode api get /api/session/<ID>/context`.
-  La réponse doit contenir un message dont `metadata.source` vaut `goal`. Si
-  elle est vide (démarrage à froid de la location), renvoie **une fois** la
-  commande `goal` ; ne réessaie pas en boucle.
-
-### 3.4. Rapporter et s'arrêter
-
-Rapporte l'ID de session à l'humain (« ouvre-la via `/sessions` pour suivre »)
-et **arrête-toi**. La suite viendra quand l'humain dira **« gate vert »**.
+Rapporte le résultat à l'humain (branche, commits, sortie de gate) et
+**arrête-toi**. La suite viendra quand l'humain dira **« gate vert »**.
 Ne pousse pas la branche, n'ouvre pas de PR, ne merge pas.
 
 ## 4. Vérification indépendante
 
 - Quand l'humain annonce « gate vert », **relance toi-même** `./scripts/gate.sh`
   dans le worktree (outil shell, répertoire de travail = `<worktree>`) :
-  **code de sortie 0 exigé**. Ce re-run est la validation machine ; le verdict
-  du reviewer du goal ne le remplace pas.
-- Échec → retour en étape 3 avec un **nouvel objectif goal court** citant
+  **code de sortie 0 exigé**. Ce re-run est la seule validation machine ; le
+  rapport du sous-agent ne le remplace pas.
+- Puis lance le **verdict 14 suites** (voir `git-workflow.md` §3 étape 4) :
+  `gate.sh` vert ne couvre pas la suite de référence `ref_mgba_suite`.
+- Échec → retour en étape 3 avec un **nouveau sous-agent** et un brief citant
   l'échec exact. **Après 3 échecs identiques**, applique le protocole
-  d'escalade de `docs/AGENTS.md` : documente le symptôme, laisse le reviewer
-  rendre `blocked` (goal en pause) et remonte à `@architect` ; tu n'essaies pas
-  un quatrième contournement.
+  d'escalade de `docs/AGENTS.md` : tu documentes le symptôme et tu remontes à
+  `@architect`, tu n'essaies pas un quatrième contournement.
 
 ## 5. Audit & fusion
 

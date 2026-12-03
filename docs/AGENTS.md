@@ -52,53 +52,36 @@ Si une erreur de compilation, un avertissement Clippy ou un échec de test persi
 2. Documente le symptôme exact, l'hypothèse d'origine et le blocage rencontré dans un commentaire sur la tâche ou la Pull Request.
 3. Escalade vers `@architect` (si le blocage vient d'un contrat dans `gba-core`) ou vers le Chef de Projet.
 
-## Boucle goal (étapes 3-4 du pipeline)
+## Implémentation (étapes 3-4 du pipeline)
 
-La commande native **`/goal`** (OpenCode **≥ 2.2.1**) fait tourner une session
-jusqu'à ce qu'un reviewer juge l'objectif atteint. L'orchestrateur `/ticket`
-l'arme via l'API : `POST /api/session/<ID>/command` avec
-`{"name":"goal","text":"<objectif court>"}` — le nom est **`goal`**, sans slash.
-`/goal` n'existe pas dans `opencode run` (mode non interactif) ; l'API est le
-chemin scriptable.
+L'étape 3 est portée par un **sous-agent `@dev-*`** (`dev-core`, `dev-media`,
+`dev-mcp`) lancé par l'orchestrateur `/ticket` depuis son propre worktree, avec
+un **brief prescriptif** (crate, branche, tests ciblés du backlog, preuves
+exigées, hors-objectif). Ce brief est le mécanisme de contrôle de référence :
+c'est lui qui borne le travail (retour d'expérience ADR-005 §Rejet — la
+boucle `/goal` a été rejetée : +133 % de coût et aucune réduction de prompts
+pour un livrable meilleur sans elle).
 
-### Cadre d'exécution
+> **Un sous-agent propre par ticket (retour S2-17) :** ne relance jamais un
+> correctif dans un sous-agent qui a déjà travaillé sur un autre ticket ou qui
+> a committé un contournement interdit. Sur S2-17, le réarmement sur la session
+> existante a réintroduit `calibre_ldm_interne` (`8b5d56a`). Un correctif après
+> audit = **nouveau sous-agent dans le même worktree / même branche**, brief
+> neuf qui répète l'interdiction.
 
-L'orchestrateur crée une session `@dev-*` **dans le worktree** de la branche
-`feat/<crate>-<sujet>` (ou `fix/…`) et y arme le goal. La session ne change ni
-de branche ni de worktree ; elle **commite** sur sa branche (Conventional
-Commits) mais ne pousse pas, n'ouvre pas de PR et ne merge pas — c'est
-l'orchestrateur qui s'en charge à l'étape 5.
-
-> **Une session propre par ticket (retour S2-17) :** le goal est une propriété
-> de **session** — reviewer à chaque tour, `blocked`, `resume` —, pas de
-> sous-agent (ceux-ci font les tâches bornées : spec TDD, audit, exploration).
-> Ne réutilise pas une session d'un autre ticket et ne réarme pas un goal
-> correctif sur une session qui a déjà committé un contournement : sur S2-17,
-> le réarmement A6 sur la session existante a réintroduit
-> `calibre_ldm_interne` (`8b5d56a`). Une correction après audit = **session
-> neuve dans le même worktree**, objectif neuf avec interdiction explicite.
-
-### Critère done
+### Critère de livraison
 
 `./scripts/gate.sh` = 0 (fmt, clippy `-D warnings`, check
-`--no-default-features`, tests, **contrôle d'intégrité goal**). Le verdict du
-reviewer ne suffit **jamais** :
-il pilote la boucle, il ne valide pas la livraison.
+`--no-default-features`, tests, **contrôle d'intégrité des branches**), exécuté
+**de nouveau par l'orchestrateur** à l'étape 4 — le rapport du sous-agent ne
+remplace jamais ce re-run. `gate.sh` et la CI restent les **seuls juges**.
 
 > **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
 > de référence `ref_mgba_suite` (`GBA_REF_ROMS=1`), qui est la seule à mesurer
-> les cycles matériels. Un goal `done` sur un gate vert peut donc masquer une
-> **régression de verdict** (S2-17 : Timing +34 mais count-up −78, total −44).
-> L'orchestrateur ajoute systématiquement le verdict 14 suites à sa
-> vérification indépendante (§3.4 du workflow), et l'audit l'exige dans son
-> rapport. Le reviewer du goal ne juge que la boucle, jamais l'acceptation.
-
-### Pilotage
-
-Le reviewer du goal rend `done`, `continue` ou `blocked`. `done` ne vaut que si
-les preuves (sorties de commandes, diffs) montrent `gate.sh` = 0 ; `blocked`
-met le goal en pause et déclenche l'escalade. `gate.sh` et la CI restent les
-**seuls juges** ; le reviewer n'est qu'un pilote.
+> les cycles matériels. Un gate vert peut coexister avec une **régression de
+> verdict** (S2-17 : Timing +34 mais count-up −78, total −44). L'orchestrateur
+> ajoute systématiquement le verdict 14 suites à sa vérification indépendante
+> (§3 étape 4 du workflow), et l'audit l'exige dans son rapport.
 
 ### Interdictions
 
@@ -108,38 +91,27 @@ met le goal en pause et déclenche l'escalade. `gate.sh` et la CI restent les
 - `crates/gba-core/` intouchable (évolution par `@architect` sur `arch/*`).
 - Zéro `.unwrap()` / `.expect()` / `panic!()` dans `crates/*`.
 - **Aucun ajustement empirique** destiné à reconstituer un score (décision CP
-  S2-17) : `scripts/check-goal-integrity.sh` bloque les définitions de
+  S2-17) : `scripts/check-branch-integrity.sh` bloque les définitions de
   calibration, les ancres connues et toute suppression d'`assert!`, sans
   remplacer l'audit humain.
 - GBATEK reste la source de vérité matérielle.
+- Pas de `push`, de PR ni de merge depuis l'étape 3 : l'orchestrateur ouvre la
+  PR à l'étape 5, la fusion reste humaine.
 
 ### Escalade (3 échecs identiques)
 
 Si le **même** échec de `gate.sh` persiste **3 fois de suite** :
 
-1. Arrête-toi (pas de 4ᵉ contournement).
+1. Arrête le dispatch (pas de 4ᵉ contournement).
 2. Documente le symptôme exact, l'hypothèse d'origine et le blocage.
-3. Conclus pour que le reviewer rende `blocked` → le goal passe en **pause**.
-4. Escalade vers `@architect` (contrat `gba-core`) ou vers le Chef de Projet.
-
-### Fin de boucle
-
-Quand `gate.sh` = 0, rédige un **résumé final visible** : tentatives, échecs,
-décisions, fichiers touchés. Les continuations du goal n'apparaissent pas dans
-la timeline ; ce résumé est la trace laissée à l'audit.
+3. Escalade vers `@architect` (contrat `gba-core`) ou vers le Chef de Projet.
 
 ### Portes humaines
 
-Un goal ne franchit **jamais** une étape à merge humain :
+Une étape à merge humain ne franchit **jamais** par un sous-agent :
 
 - étape 2 (validation et fusion des tests TDD sur `main`) ;
 - étape 5 (*squash and merge* de la PR).
 
-Il s'arrête ou se met en pause **avant** la porte ; la reprise est humaine.
+Le sous-agent s'arrête **avant** la porte ; la reprise est humaine.
 `gate.sh` vert ne vaut pas autorisation de merge.
-
-### Reprise après redémarrage
-
-Un redémarrage du service met les goals actifs en **pause**. Reprendre avec
-`/goal resume` (ou `{"name":"goal","text":"resume"}` via l'API) ; ne pas
-relancer un nouvel objectif par-dessus.

@@ -53,10 +53,12 @@ branche + worktree → `gate.sh` → audit `@qa-reviewer`.
   y compris celle d'un rôle, et s'exécute quand même en `build`.
 - **La fusion reste humaine** : la commande ouvre la PR et rapporte les
   verdicts, elle ne merge jamais.
-- **Variante `/goal` (étapes 3-4)** : au lieu d'un sous-agent, l'orchestrateur
-  ouvre une **session dev dédiée** dans le worktree et l'arme avec `/goal` via
-  l'API. Le protocole (critère `gate.sh` = 0, interdictions, escalade, portes
-  humaines) vit dans [`../AGENTS.md` §Boucle goal](../AGENTS.md#boucle-goal-étapes-3-4-du-pipeline).
+- **Étape 3 = sous-agent + brief prescriptif** : l'orchestrateur crée le
+  worktree puis lance `@dev-*` avec un brief détaillé (crate, branche, tests
+  ciblés, preuves, hors-objectif). Le protocole (critère `gate.sh` = 0,
+  interdictions, escalade, portes humaines) vit dans
+  [`../AGENTS.md` §Implémentation](../AGENTS.md#implémentation-étapes-3-4-du-pipeline).
+  La variante `/goal` a été rejetée (ADR-005 §Rejet).
 
 > **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
 > vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
