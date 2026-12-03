@@ -64,4 +64,7 @@ branche + worktree → `gate.sh` → audit `@qa-reviewer`.
 > vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
 > **avant** l'ajout de `.opencode/agents/` ne les contient donc pas tant que la
 > branche n'est pas fusionnée — création de worktree à faire *après*, ou merge
-> préalable.
+> préalable. Le preflight de `/ticket` (§1 et §3.1.1) vérifie cette présence et
+> la branche effectivement matérialisée depuis `origin/main` à jour ; la
+> recette et la correction restent définies dans `ADR-005` §Décision 4 et
+> `/ticket`, sans duplication ici.
