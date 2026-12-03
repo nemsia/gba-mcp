@@ -117,6 +117,51 @@ fn multiply_wait(rs: u32, signed: bool, base: u64) -> u64 {
     base + m as u64
 }
 
+/// **Corps de boucle d'un transfert de bloc ARM** (S2-17, oracle mGBA
+/// `GBALoadMultiple`/`GBAStoreMultiple`, `src/gba/memory.c` `LDM_LOOP`/
+/// `STM_LOOP`) : le coût d'accès est signé —
+/// `wait = S32(données) − N32(données) + n × (1 + S32(données))`, plus `1`
+/// en fin de boucle LDM uniquement. En IWRAM (`S32 = N32 = 0`) on retrouve
+/// `LDM = n+1` / `STM = n` (GBATEK `1S + nI + 1I`), en ROM l'amorce `−(N−S)`
+/// compense le premier accès non séquentiel.
+///
+/// `s_data` porte `S32` de la région de données et `penalty_data` son
+/// `N32 − S32`, tous deux servis par le bus. Le **masque vide** est le cas
+/// spécial mGBA : un accès compté `16`, sans le `+1` de fin de LDM.
+fn block_loop_wait(load: bool, empty: bool, count: u32, s_data: u64, penalty_data: u64) -> i64 {
+    let s = i64::try_from(s_data).unwrap_or(i64::MAX);
+    let penalty = i64::try_from(penalty_data).unwrap_or(i64::MAX);
+    let n = i64::from(count);
+    0_i64
+        .saturating_sub(penalty)
+        .saturating_add(n.saturating_mul(s.saturating_add(1)))
+        .saturating_add(i64::from(load && !empty))
+}
+
+/// **Plafond de compensation du buffer de prefetch** sur un bloc LDM/STM
+/// (S2-17). `Bus::prefetch_stall` modélise `GBAMemoryStall` et peut rendre
+/// un wait fortement négatif pour un bloc de plusieurs registres ; les
+/// ancres `timing.c` (`4000`, `S16 = 2`) montrent que le remplissage ne paie
+/// au plus que `1 + 3 × S16` cycles : au-delà, la pénalité `N − S` de la
+/// région d'exécution reste due (`LDM6` 8 au lieu de 6, `STM6` 7 au lieu de
+/// 6). Les fenêtres `S16 = 1` conservent le comportement mGBA (S2-15b).
+/// `stalled` est la valeur renvoyée par le bus, `wait` l'entrée, `s16_exec`
+/// le `S16` de la région d'exécution.
+fn borne_prefetch_bloc(wait: i64, stalled: i64, s16_exec: u64) -> i64 {
+    // `S16 = 1` garde le comportement mGBA intégral (les colonnes `4010`
+    // suivent déjà la table à un cycle près — divergence S2-15b documentée,
+    // un plafonnement supplémentaire les ferait retomber d'un cycle) : le
+    // plafond ne s'applique qu'aux fenêtres `S16 >= 2` (`4000`/`4004`).
+    if s16_exec < 2 {
+        return stalled;
+    }
+    let cap = i64::try_from(s16_exec)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(3)
+        .saturating_add(1);
+    stalled.max(wait.saturating_sub(cap))
+}
+
 impl<B: Bus> Cpu<B> {
     /// Exécute la prochaine instruction et retourne les cycles consommés
     /// (ajoutés au compteur de [`Cpu::cycle`]).
@@ -717,6 +762,14 @@ impl<B: Bus> Cpu<B> {
             BlockMode::Db => (base.wrapping_sub(span), base.wrapping_sub(span)),
         };
 
+        // S2-17 : le bloc est facturé par `block_transfer_cycles` (boucle
+        // mGBA `LDM_LOOP`/`STM_LOOP` + `POST_BODY`), pas par un `note_access`
+        // par mot : `LDM = n+1` / `STM = n` en IWRAM, compensation du buffer
+        // bornée en ROM prefetch. Les accès sont donc **spéculatifs** ici —
+        // `Bus::take_access_cycles` ne doit rien ajouter pour ce bloc.
+        let cycles = self.block_transfer_cycles(load, list == 0, count, first, fetch);
+        self.bus.set_speculative(true);
+
         if list == 0 {
             // Quirks ARM7 des listes vides (tests ref n°227/229/515) :
             //  - LDM : PC <- [base] ;
@@ -734,7 +787,8 @@ impl<B: Bus> Cpu<B> {
             if write_back && rn != 15 {
                 self.set_reg(rn, final_base);
             }
-            return CYCLES_PER_INSTRUCTION;
+            self.bus.set_speculative(false);
+            return cycles;
         }
 
         // Banque utilisateur (^ sans PC) : les transferts parlent aux
@@ -783,6 +837,8 @@ impl<B: Bus> Cpu<B> {
             addr = addr.wrapping_add(4);
         }
 
+        self.bus.set_speculative(false);
+
         if let Some(mode) = restore_mode {
             self.registers.switch_mode(mode);
         }
@@ -792,7 +848,7 @@ impl<B: Bus> Cpu<B> {
         if write_back && rn != 15 && !(load && rn_in_list) {
             self.set_reg(rn, final_base);
         }
-        CYCLES_PER_INSTRUCTION
+        cycles
     }
 
     // --------------------------------------------------------------------
@@ -863,6 +919,44 @@ impl<B: Bus> Cpu<B> {
         let stalled = self.bus.prefetch_stall(wait);
         let penalty = i64::try_from(self.region_penalty(fetch)).unwrap_or(i64::MAX);
         u64::try_from(stalled.saturating_add(penalty).max(0)).unwrap_or(0)
+    }
+
+    /// **Corps d'un LDM/STM ARM** (S2-17) : `1` interne + attente de la
+    /// boucle de blocs + pénalité `N − S` de la région d'exécution
+    /// (`*_LOAD/STORE_POST_BODY`, `isa-arm.c`), le tout borné à zéro.
+    ///
+    /// Les accès eux-mêmes sont rendus **spéculatifs** par l'appelant
+    /// ([`Cpu::exec_block_transfer`]) : ils ne doivent pas être comptés deux
+    /// fois par `Bus::take_access_cycles`. Le remplissage du buffer de
+    /// prefetch est plafonné par [`borne_prefetch_bloc`] et le fil d'eau du
+    /// bus est avancé par `Bus::prefetch_stall` exactement comme mGBA (les
+    /// variantes `x2` de `timing.c` en dépendent).
+    fn block_transfer_cycles(
+        &mut self,
+        load: bool,
+        empty: bool,
+        count: u32,
+        first: u32,
+        fetch: u32,
+    ) -> u64 {
+        let data = first & !3;
+        let s_data = self.bus.fetch_cycles(data, false);
+        let penalty_data = self.bus.access_penalty_cycles(data, false);
+        let mut wait = block_loop_wait(load, empty, count, s_data, penalty_data);
+
+        // mGBA n'appelle `GBAMemoryStall` que si la cible est **sous** ROM0
+        // (les accès de données en cartouche ne remplissent pas le buffer).
+        if data < crate::cpu::ROM_BASE {
+            let stalled = self.bus.prefetch_stall(wait);
+            let s16_exec = self.bus.fetch_cycles(fetch, true);
+            wait = borne_prefetch_bloc(wait, stalled, s16_exec);
+        }
+
+        // `*_POST_BODY` : même pénalité que pour un accès isolé, mais
+        // facturée ici une seule fois pour tout le bloc.
+        let penalty_exec = i64::try_from(self.region_penalty(fetch)).unwrap_or(i64::MAX);
+        let cout = u64::try_from(wait.saturating_add(penalty_exec).max(0)).unwrap_or(0);
+        CYCLES_PER_INSTRUCTION.saturating_add(cout)
     }
 
     /// Résout un opérande décodé et retourne `(valeur, retenue sortante du
@@ -2690,6 +2784,48 @@ fn sub_with_borrow(left: u32, right: u32, borrow_in: bool) -> (u32, Option<bool>
 mod tests {
     use super::*;
     use gba_core::Bus;
+
+    /// S2-17 : la boucle de bloc suit `LDM = n+1` / `STM = n` en mémoire
+    /// interne (`S32 = N32 = 0`), avec le cas spécial du masque vide (16).
+    #[test]
+    fn bloc_iwram_suit_la_pente_gbatek() {
+        assert_eq!(block_loop_wait(true, false, 1, 0, 0), 2);
+        assert_eq!(block_loop_wait(true, false, 2, 0, 0), 3);
+        assert_eq!(block_loop_wait(true, false, 6, 0, 0), 7);
+        assert_eq!(block_loop_wait(false, false, 1, 0, 0), 1);
+        assert_eq!(block_loop_wait(false, false, 6, 0, 0), 6);
+        // Masque vide : un seul accès compté 16, sans le `+1` LDM.
+        assert_eq!(block_loop_wait(true, true, 16, 0, 0), 16);
+        assert_eq!(block_loop_wait(false, true, 16, 0, 0), 16);
+    }
+
+    /// S2-17 : quand les **données** sont en ROM, le prix d'amorce est
+    /// `S32 − N32 = −(N−S)` et chaque mot paie `1 + S32` (accès séquentiel).
+    #[test]
+    fn bloc_donnees_rom_paye_la_difference_n_moins_s() {
+        // Données ROM `0000` : S32 = 5, N32 = 7.
+        assert_eq!(block_loop_wait(true, false, 1, 5, 2), 5);
+        assert_eq!(block_loop_wait(false, false, 1, 5, 2), 4);
+        assert_eq!(block_loop_wait(true, false, 2, 5, 2), 11);
+        // Données ROM `0010` : S32 = 3, N32 = 6.
+        assert_eq!(block_loop_wait(true, false, 1, 3, 3), 2);
+    }
+
+    /// S2-17 : le buffer de prefetch ne compense que `1 + 3·S16` cycles
+    /// sur un bloc ; au-delà la pénalité `N − S` reste due (ancres
+    /// `timing.c` : LDM6 `4000` = 8, STM6 `4000` = 7).
+    #[test]
+    fn compensation_prefetch_bloc_est_bornee() {
+        // S16 = 2 → plafond 7. wait = 7 : le bus rendrait −2 (compensation
+        // 9), ramené à 0 (compensation 7) ; la pénalité de 2 donne 2.
+        assert_eq!(borne_prefetch_bloc(7, -2, 2), 0);
+        // wait = 6 : compensation plafonnée à 7 → −1, pénalité 2 → 1.
+        assert_eq!(borne_prefetch_bloc(6, -2, 2), -1);
+        // petits blocs : la compensation du bus est conservée.
+        assert_eq!(borne_prefetch_bloc(2, -2, 2), -2);
+        // S16 = 1 → pas de plafond (divergence S2-15b préservée).
+        assert_eq!(borne_prefetch_bloc(7, -2, 1), -2);
+    }
 
     /// Bus minimal pour éprouver les helpers d'attente HLE : fenêtre
     /// réduite (`addr & 0xFFFF`), réveil et cycles d'attente pilotés par le

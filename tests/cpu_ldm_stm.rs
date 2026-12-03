@@ -177,7 +177,6 @@ fn cout_sur(cpu: &mut Cpu<FlatBus>, pas: usize) -> u64 {
 ///
 /// **RED mesuré sur `efe3642`** : `left: [3, 5, 13]`, `right: [3, 4, 8]`.
 #[test]
-#[ignore = "WIP"]
 fn ldm_iwram_est_lineaire_en_n() {
     let largeurs: [(u16, usize); 3] = [(LISTE_1, 1), (LISTE_2, 2), (LISTE_6, 6)];
     let mut mesures = Vec::new();
@@ -230,7 +229,6 @@ fn ldm_iwram_est_lineaire_en_n() {
 /// le buffer absorbe trop (6 au lieu de 7 à 6 registres) : la pénalité
 /// `N−S` est annulée même quand le buffer sature.
 #[test]
-#[ignore = "WIP"]
 fn stm_iwram_est_lineaire_en_n_et_le_prefetch_rom_absorbe_le_bloc() {
     let largeurs: [(u16, usize); 3] = [(LISTE_1, 1), (LISTE_2, 2), (LISTE_6, 6)];
 
@@ -294,7 +292,6 @@ fn stm_iwram_est_lineaire_en_n_et_le_prefetch_rom_absorbe_le_bloc() {
 /// **RED mesuré sur `efe3642`** : témoin `left: [10, 9, 9, 6]` =
 /// `right` ; largeur 2 `left: [12, 11, 11]`, `right: [11, 10, 10]`.
 #[test]
-#[ignore = "WIP"]
 fn ldm_en_rom_paye_n_moins_s_et_le_prefetch_la_compense() {
     let configurations: [u16; 4] = [0x0000, 0x0004, 0x0010, 0x4000];
     let mut mesures = Vec::new();
@@ -353,7 +350,6 @@ fn ldm_en_rom_paye_n_moins_s_et_le_prefetch_la_compense() {
 /// **RED mesuré sur `efe3642`** : témoins `left: [20, 12]` = `right` ;
 /// largeurs 2/6 `left: [24, 13]`, `right: [22, 16]`.
 #[test]
-#[ignore = "WIP"]
 fn deux_ldm_consecutifs_en_rom_accumulent_sans_perte_ni_double() {
     let configurations: [u16; 2] = [0x0000, 0x4000];
     let mut mesures = Vec::new();
@@ -413,7 +409,6 @@ fn deux_ldm_consecutifs_en_rom_accumulent_sans_perte_ni_double() {
 ///
 /// **RED mesuré sur `efe3642`** : `left: 7`, `right: 6`.
 #[test]
-#[ignore = "WIP"]
 fn ldm_avec_pc_dans_la_liste_ajoute_arm_write_pc() {
     const CIBLE_PC: u32 = 0x0300_0200;
     let mut cpu = machine_iwram(&[ldmia(0x8004)], 0x0000); // {r2, r15}
