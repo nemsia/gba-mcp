@@ -31,7 +31,6 @@ fn historique_quatre_frames() -> RingBuffer<Frame> {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m1_rewind_retourne_etat_precedent() {
     let mut buffer = historique_quatre_frames();
 
@@ -44,7 +43,6 @@ fn m1_rewind_retourne_etat_precedent() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m2_rewind_au_dela_de_l_historique_reste_sans_effet() {
     let mut buffer = historique_quatre_frames();
 
@@ -72,7 +70,6 @@ fn m2_rewind_au_dela_de_l_historique_reste_sans_effet() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m3_serde_aller_retour_preserve_historique() {
     let mut buffer = historique_quatre_frames();
     assert_eq!(buffer.len(), 4, "prealable : quatre frames empilees");
