@@ -107,3 +107,7 @@ consigné** (tableau avant/après, `TOTAL`, `PC final`) · absence de collision
 de tag · cohérence des versions. Sans `--verdict`, ce dernier contrôle rend
 `N/A (aucun fichier de verdict fourni)` : l'orchestrateur joint la sortie réelle
 du verdict à la PR, jamais une valeur inventée.
+
+Le ledger de tests est régénéré par `python3 tests/tools/update_ledger.py`
+(section délimitée dans `tests/README.md` ; statuts et verdict dérivés des
+sorties réelles, `UNKNOWN` sans preuve).
