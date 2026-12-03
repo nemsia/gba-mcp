@@ -279,7 +279,6 @@ fn machine_avec_acces() -> Cpu<MemoryMap> {
 /// `cpuBlocked`. La troisième étape est bloquée puis le drapeau est levé à la
 /// finalisation (`GBADMAUpdate`, L255).
 #[test]
-#[ignore = "WIP"]
 fn b1_le_front_d_enable_ne_bloque_pas_le_cpu_et_le_marqueur_s_execute() {
     let mut cpu = machine(Source::Iwram, 16);
     let t_enable = cpu.bus().scheduler().now();
@@ -375,7 +374,6 @@ fn b1_le_front_d_enable_ne_bloque_pas_le_cpu_et_le_marqueur_s_execute() {
 /// ajouterait des waitstates au compteur de la fenêtre suivante et masquerait
 /// la RED.
 #[test]
-#[ignore = "WIP"]
 fn b2_l_horloge_de_reprise_est_la_fin_du_dernier_service_dma() {
     let cas: [(Source, u16, u64); 4] = [
         (Source::Iwram, 1, 7),   // 3 + 2 + 2
@@ -424,7 +422,6 @@ fn b2_l_horloge_de_reprise_est_la_fin_du_dernier_service_dma() {
 /// l'enable) et n'est pas re-tickée par le bus : `t1 − t0 == cycles`, avec
 /// `Cpu::cycle()` suivi.
 #[test]
-#[ignore = "WIP"]
 fn b3_les_cycles_de_blocage_sont_rapportes_une_seule_fois() {
     let mut cpu = machine_avec_gap_nop(Source::Iwram, 16);
     let _ = cpu.step_instruction(); // enable : 2 cycles, now = 3.
@@ -496,7 +493,6 @@ fn b3_les_cycles_de_blocage_sont_rapportes_une_seule_fois() {
 /// `13−11 = 2`) : on ne la compare plus. L'observable est l'**horloge finale
 /// `fin`**, identique dans les deux runs et égale à la dérivation mGBA.
 #[test]
-#[ignore = "WIP"]
 fn b4_l_horloge_finale_est_identique_avec_et_sans_waitstates_cpu() {
     /// Mesure `(bloqué avant l'étape, cycles retournés, t_avant, t_final)`
     /// de l'étape qui doit être bloquée.
@@ -557,7 +553,6 @@ fn b4_l_horloge_finale_est_identique_avec_et_sans_waitstates_cpu() {
 /// conservés ; l'instruction `STR r5,[r4]`, repoussée après cet écart,
 /// s'exécute à la reprise, écrit `0x42` et avance le PC d'un pas de 4 octets.
 #[test]
-#[ignore = "WIP"]
 fn b5_la_reprise_execute_l_instruction_suivante_sans_perte_de_cycles() {
     let mut cpu = machine_avec_gap_nop(Source::Rom, 16);
     let _ = cpu.step_instruction(); // enable.

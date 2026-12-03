@@ -171,6 +171,18 @@ impl<B: Bus> Cpu<B> {
     /// Les deux modes sont exécutés (S1-05 ARM, S1-06 Thumb) ; un encodage
     /// indéfini est ignoré : le PC avance et la machine continue.
     pub fn step_instruction(&mut self) -> u64 {
+        // Blocage CPU par DMA (S2-19c, mGBA `GBAProcessEvents` L331-359) :
+        // tant qu'un transfert est en cours, aucune instruction n'est
+        // décodée — ni fetch, ni entrée IRQ, ni avancement du PC. Le bus a
+        // déjà avancé son Scheduler lui-même : ces cycles ne lui sont PAS
+        // repassés (`Bus::tick`), ils sont seulement ajoutés au total et au
+        // compteur CPU (anti-double-comptage, contrat B3/B4).
+        let attente = self.bus.tick_until_cpu_ready();
+        if attente > 0 || self.bus.cpu_blocked() {
+            self.cycles = self.cycles.saturating_add(attente);
+            return attente;
+        }
+
         let fetch = self.registers.pc();
 
         // Waitstates (ADR-004 §3) : compteur d'accès propre à chaque

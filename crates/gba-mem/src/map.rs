@@ -145,6 +145,13 @@ const ROM_REGION: u32 = 8;
 /// haute de la plage « source cartouche » `[08000000h, 0E000000h)` où mGBA
 /// **force l'incrément source** quel que soit le réglage (R3, `dma.c`).
 const SRAM_BASE: u32 = 0x0E00_0000;
+/// **Garde anti-boucle** de l'attente CPU pendant un DMA (S2-19c) : le pire
+/// cas matériel est DMA3 avec `CNT_L = 0` (65 536 unités, GBATEK), soit un
+/// service par unité puis la finalisation. La borne vaut donc ce maximum
+/// plus une marge pour les événements PPU et les 4 canaux : déterministe,
+/// jamais atteinte sur un transfert valide, elle interdit toute boucle sans
+/// échéance.
+const PAS_MAX_BLOCAGE_CPU: usize = 0x1_0000 + 16;
 
 /// Régions physiques mappées.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1566,6 +1573,21 @@ impl MemoryMap {
         }
     }
 
+    /// Prochaine échéance utile à l'attente CPU (S2-19c) : la **finalisation**
+    /// `fin` d'un canal actif dès qu'elle est datée (elle inclut la pénalité
+    /// `+2` de `_dmaEvent`), sinon le plus proche événement du Scheduler — un
+    /// `DmaRequest` pour un transfert actif. `None` = aucune échéance, cas
+    /// dégénéré où l'attente s'arrête (déterminisme, zéro panique).
+    fn dma_echeance_attente(&self) -> Option<CycleCount> {
+        let fin = self
+            .dma
+            .iter()
+            .filter(|etat| etat.actif)
+            .filter_map(|etat| etat.fin)
+            .max();
+        fin.or_else(|| self.scheduler.next_cycle())
+    }
+
     /// Coût d'un mot DMA (S2-19b, mGBA `GBADMAService` L259+) : `2` cycles
     /// internes plus les waitstates de la source **et** de la destination,
     /// non séquentiels pour le premier mot, séquentiels pour les suivants.
@@ -2271,6 +2293,52 @@ impl Bus for MemoryMap {
         MemoryMap::tick_during_instruction(self, cycles);
     }
 
+    /// **Blocage CPU par DMA** (S2-19c) : mGBA ne pose `gba->cpuBlocked =
+    /// true` que dans `GBADMAService` (`src/gba/dma.c` L270), au **premier
+    /// service réel** — ni à l'écriture de `CNT_H` (`GBADMAWriteCNT_HI` ne
+    /// fait que dater `when = now + 3`), ni au déclenchement PPU
+    /// (`GBADMARunHblank`/`RunVblank`). Le drapeau est dérivé de l'état réel
+    /// des canaux : `premier` reste vrai jusqu'au service du premier mot,
+    /// `actif` reste vrai jusqu'à la finalisation **datée** `fin` (pénalité
+    /// `+2` incluse). Aucun drapeau dupliqué : `dma` est déjà
+    /// `Serialize`/`Deserialize` (Time-Travel), donc l'état reste cohérent à
+    /// la restauration d'un instantané.
+    fn cpu_blocked(&self) -> bool {
+        self.dma.iter().any(|etat| etat.actif && !etat.premier)
+    }
+
+    /// Avance le `Scheduler` **elle-même** jusqu'à la levée du blocage CPU
+    /// (S2-19c, mGBA `GBAProcessEvents` L331-359) et retourne les cycles
+    /// ainsi avancés. Ces cycles sont **déjà portés par le bus** : le CPU ne
+    /// doit pas les repasser à [`Bus::tick`], seulement les ajouter à son
+    /// total — d'où l'appel à [`MemoryMap::advance_time`] (et non à
+    /// [`MemoryMap::tick`], qui cloîtrait la fenêtre S2-16).
+    ///
+    /// Un saut vise la finalisation `fin` dès qu'elle est connue ; sinon il
+    /// vise le service suivant — `advance_time` y consomme les événements
+    /// dus, y compris les PPU, dans l'ordre chronologique. La garde
+    /// [`PAS_MAX_BLOCAGE_CPU`] borne la boucle de façon déterministe (jamais
+    /// d'attente sans échéance).
+    fn tick_until_cpu_ready(&mut self) -> u64 {
+        if !self.cpu_blocked() {
+            return 0;
+        }
+        let debut = self.scheduler.now();
+        for _ in 0..PAS_MAX_BLOCAGE_CPU {
+            if !self.cpu_blocked() {
+                break;
+            }
+            let Some(echeance) = self.dma_echeance_attente() else {
+                break; // aucune échéance : repli sans boucle ni panique
+            };
+            let maintenant = self.scheduler.now();
+            // `saturating_sub` : une échéance déjà passée est consommée par
+            // `advance_time(0)`, qui vide la file des événements dus.
+            self.advance_time(echeance.saturating_sub(maintenant));
+        }
+        self.scheduler.now().saturating_sub(debut)
+    }
+
     /// **Fenêtre d'exécution imbriquée** (ticket count-up, contrat PR #41,
     /// ADR-004 §3) : sauvegarde LIFO de l'état de l'instruction externe dans
     /// [`MemoryMap::fenetres`], puis remise de la fenêtre de travail à
@@ -2713,5 +2781,69 @@ mod tests {
             "la pile résiduelle ne casse pas les paires suivantes"
         );
         assert!(map.in_instruction);
+    }
+
+    /// Montage DMA1 NOW (`STRH` latché à `now`) : 32 bits, source IWRAM,
+    /// destination IWRAM, `mots` unités. Aucune lecture n'avance l'horloge.
+    fn dma1_iwram(map: &mut MemoryMap, mots: u16) {
+        map.write16(0x0400_0204, 0x0014); // WAITCNT (N=3 / S=1)
+        for index in 0..u32::from(mots) {
+            map.write32(
+                0x0300_1000_u32.wrapping_add(index.wrapping_mul(4)),
+                0x1100_0000_u32.wrapping_add(index),
+            );
+        }
+        map.write32(0x0400_00BC, 0x0300_1000); // SAD
+        map.write32(0x0400_00C0, 0x0300_2000); // DAD
+        map.write16(0x0400_00C4, mots); // CNT_L
+        map.write16(0x0400_00C6, 0x8000 | 0x0400); // CNT_H : enable + 32 bits
+    }
+
+    /// Le blocage dérivé de `dma` suit le **premier service** (mGBA
+    /// `GBADMAService` L270) puis la finalisation datée (pénalité `+2`
+    /// comprise) — aucun état dupliqué.
+    #[test]
+    fn blocage_cpu_suit_premier_service_et_finalisation_dma() {
+        let mut map = MemoryMap::new();
+        assert!(!map.cpu_blocked());
+        dma1_iwram(&mut map, 1);
+        map.tick(2); // now = 2 ; le service est dû à 3
+        assert!(
+            !map.cpu_blocked(),
+            "l'armement seul ne bloque pas le CPU (mGBA : `when = now + 3`)"
+        );
+        map.tick(1); // now = 3 : 1er mot servi
+        assert!(map.cpu_blocked(), "le 1er service pose `cpuBlocked`");
+        map.tick(4); // now = 7 = 3 + 2 + 2 (pénalité incluse)
+        assert_eq!(map.scheduler().now(), 7);
+        assert!(
+            !map.cpu_blocked(),
+            "plus aucun canal actif à la finalisation"
+        );
+    }
+
+    /// Bus sans DMA : les défauts du trait sont préservés (aucune attente).
+    #[test]
+    fn attente_cpu_sans_dma_est_nulle() {
+        let mut map = MemoryMap::new();
+        assert!(!map.cpu_blocked());
+        assert_eq!(map.tick_until_cpu_ready(), 0);
+        assert_eq!(map.scheduler().now(), 0);
+    }
+
+    /// L'attente avance le scheduler jusqu'à la fin **datée** et ramène
+    /// exactement les cycles déjà portés par le bus (pas de re-tick).
+    #[test]
+    fn attente_cpu_consomme_les_mots_une_seule_fois() {
+        let mut map = MemoryMap::new();
+        dma1_iwram(&mut map, 16);
+        map.tick(3); // now = 3 : le 1er service a eu lieu, le CPU est bloqué
+        assert!(map.cpu_blocked());
+        let cycles = map.tick_until_cpu_ready();
+        assert_eq!(cycles, 34, "3 + 2 + 15×2 + 2 − 3");
+        assert_eq!(map.scheduler().now(), 37);
+        assert!(!map.cpu_blocked());
+        assert_eq!(map.read32(0x0300_2000), 0x1100_0000, "1er mot servi");
+        assert_eq!(map.read32(0x0300_203C), 0x1100_000F, "dernier mot servi");
     }
 }
