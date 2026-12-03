@@ -77,7 +77,6 @@ fn sans_commentaires(source: &str) -> String {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_arm_mov_immediat() {
     let sortie = disassemble_arm(0xE3A0_0042);
     assert_eq!(
@@ -88,7 +87,6 @@ fn mcp_arm_mov_immediat() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_arm_ldr_offset_registre() {
     let sortie = disassemble_arm(0xE791_0002);
     assert_eq!(
@@ -99,7 +97,6 @@ fn mcp_arm_ldr_offset_registre() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_arm_push() {
     let sortie = disassemble_arm(0xE92D_4FF0);
     assert_eq!(
@@ -110,7 +107,6 @@ fn mcp_arm_push() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_thumb_mov_registre_haut() {
     let sortie = disassemble_thumb(0x46C0);
     assert_eq!(
@@ -121,7 +117,6 @@ fn mcp_thumb_mov_registre_haut() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_thumb_branch_exchange() {
     let sortie = disassemble_thumb(0x4770);
     assert_eq!(
@@ -132,7 +127,6 @@ fn mcp_thumb_branch_exchange() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_totalite_et_purete() {
     // 0xFFFF_FFFF (condition NV) et 0xFFFF (Thumb non décodé) sont des
     // encodages indéfinis : la désassemblage doit rester total et déterministe.
@@ -172,7 +166,6 @@ fn mcp_totalite_et_purete() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_garde_purete_sans_etat_ni_reseau() {
     let code = sans_commentaires(&lire("crates/gba-mcp/src/lib.rs"));
     for interdit in [
