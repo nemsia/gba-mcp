@@ -226,7 +226,6 @@ fn delta(a: u64, b: u64) -> i64 {
 /// Sur la base HLE (`45`), les trois `left` sont courts de **16** cycles,
 /// uniformément — c'est le surcoût `ARMRaiseSWI + dispatch + routine réelle`.
 #[test]
-#[ignore = "WIP"]
 fn c1_cpufastset_arm_inclut_le_cout_du_chemin_swi_reel() {
     let mut iwram = machine_copie(BASE_IWRAM, SWI_CPUFASTSET_ARM, COUNT_ORACLE, 0x0000);
     garde_decodage(&mut iwram, SWI_CPUFASTSET_ARM, COUNT_ORACLE);
@@ -278,7 +277,6 @@ fn c1_cpufastset_arm_inclut_le_cout_du_chemin_swi_reel() {
 /// S2-21 (« écart uniforme de 16 cycles … sur les deux modes »), pas d'une
 /// colonne distincte de l'oracle.
 #[test]
-#[ignore = "WIP"]
 fn c2_cpuset_et_cpufastset_paient_le_meme_surcout_de_dispatch() {
     let mut cpuset = machine_copie(BASE_IWRAM, SWI_CPUSET_ARM, 0, 0x0000);
     garde_decodage(&mut cpuset, SWI_CPUSET_ARM, 0);
@@ -316,7 +314,6 @@ fn c2_cpuset_et_cpufastset_paient_le_meme_surcout_de_dispatch() {
 /// **Déjà vert en RED** : ces assertions ne visent pas le résidu ; elles
 /// échoueraient si un correctif touchait `bus_copy`/aux waitstates.
 #[test]
-#[ignore = "WIP"]
 fn c3_non_regression_prefetch_et_deltas_par_region() {
     let mut rom_sans = machine_copie(ROM_BASE, SWI_CPUFASTSET_ARM, COUNT_ORACLE, 0x0000);
     garde_decodage(&mut rom_sans, SWI_CPUFASTSET_ARM, COUNT_ORACLE);
@@ -369,7 +366,6 @@ fn c3_non_regression_prefetch_et_deltas_par_region() {
 /// **Déjà vert en RED** : garde contre un correctif qui étalerait le surcoût
 /// sur la longueur de la copie au lieu de le payer une seule fois.
 #[test]
-#[ignore = "WIP"]
 fn c4_non_regression_lineabilite_en_la_longueur() {
     let mut nul = machine_copie(BASE_IWRAM, SWI_CPUSET_ARM, 0, 0x0000);
     let cout_nul = cout(&mut nul);
@@ -411,7 +407,6 @@ fn c4_non_regression_lineabilite_en_la_longueur() {
 /// **Déjà vert en RED** : aucun échec artificiel ; la base satisfait déjà ces
 /// invariants.
 #[test]
-#[ignore = "WIP"]
 fn c5_non_regression_autres_swi_et_anti_derive() {
     for (nom, swi) in [
         ("Div", SWI_DIV_ARM),
