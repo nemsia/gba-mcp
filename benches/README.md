@@ -2,10 +2,10 @@
 
 Benchmarks `criterion` du workspace.
 
-**Objectif** (ticket **S2-11**, `⬜ À faire` — voir [`docs/roadmap/backlog-sprint2.md`](../docs/roadmap/backlog-sprint2.md)) : détecter toute
+**Objectif** (ticket **S2-11** — voir [`docs/roadmap/backlog-sprint2.md`](../docs/roadmap/backlog-sprint2.md)) : détecter toute
 régression de coût dans les boucles chaudes (CPU/PPU/APU) et garantir le maintien
-des **60 FPS** (≈ 280 896 cycles CPU par trame). Cet objectif n'est **pas encore
-couvert** : seul l'ordonnanceur est mesuré aujourd'hui.
+des **60 FPS** (≈ 280 896 cycles CPU par trame). L'ordonnanceur et le bus mémoire
+sont mesurés ; le décodage CPU, le PPU et l'APU restent à couvrir.
 
 ## Bancs existants
 
@@ -13,14 +13,16 @@ couvert** : seul l'ordonnanceur est mesuré aujourd'hui.
 | :--- | :--- | :--- |
 | `scheduler_schedule_1k_then_drain` | `scheduler.rs` | Planification de 1 000 événements puis drainage complet. |
 | `scheduler_advance_600_frames` | `scheduler.rs` | `advance` sur 600 trames (228 scanlines × 1 232 cycles). |
+| `cpu_bus/cout_par_appel_memoire` | `cpu_bus.rs` | **Coût par appel mémoire** : 1 024 lectures puis 1 024 écritures 32 bits sur l'IWRAM de `MemoryMap` (`gba-mem`) ; bus et adresses pré-alloués hors de la boucle mesurée, sans ROM externe. |
 
-> **À venir** (S2-11 puis Sprints 3-4) : `cpu_decode.rs` (coût du décodage),
-> `cpu_bus.rs` (coût d'un appel mémoire), `ppu_scanline.rs`, `apu_sample.rs`.
+> **À venir** (Sprints 3-4) : `cpu_decode.rs` (coût du décodage),
+> `ppu_scanline.rs`, `apu_sample.rs`.
 
 ## Exécution
 
 ```bash
 cargo bench --bench scheduler
+cargo bench --bench cpu_bus  # coût par appel mémoire (S2-11)
 cargo bench --workspace   # tous les bancs d'essai
 ```
 
