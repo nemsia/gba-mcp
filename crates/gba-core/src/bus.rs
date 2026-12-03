@@ -423,4 +423,43 @@ pub trait Bus {
     fn wake_dispatchable(&self) -> bool {
         self.wake_pending()
     }
+
+    /// **Blocage CPU par DMA** (S2-19c) : `true` pendant qu'au moins un
+    /// transfert DMA est en cours. mGBA pose `gba->cpuBlocked = true` dans
+    /// `GBADMAService` (`src/gba/dma.c` L270) et ne le remet à `false` que
+    /// dans `GBADMAUpdate` (L255), quand plus aucun canal n'est actif.
+    ///
+    /// `GBAProcessEvents` (`src/gba/gba.c` L331-359) ne rend pas la main au
+    /// CPU tant que ce drapeau est posé : l'horloge avance, les services DMA
+    /// sont consommés, puis l'instruction interrompue reprend à l'échéance.
+    /// Ce prédicat est destiné à `Cpu::step_instruction`, avant le fetch.
+    ///
+    /// Implémentation par défaut : `false` — un bus sans DMA (`FlatBus`, bus
+    /// de test) ne bloque jamais le CPU.
+    fn cpu_blocked(&self) -> bool {
+        false
+    }
+
+    /// Avance l'horloge du bus jusqu'à la fin du blocage CPU et retourne le
+    /// nombre de cycles matériels consommés (S2-19c).
+    ///
+    /// Pendant un DMA, mGBA continue de faire ticker le `Scheduler` sans
+    /// décoder d'instruction (`GBAProcessEvents`, L337-343). L'implémentation
+    /// doit donc :
+    ///
+    /// - ne rien faire et retourner `0` quand [`Bus::cpu_blocked`] est faux ;
+    /// - avancer **elle-même** l'horloge du bus jusqu'à la levée du drapeau ;
+    /// - retourner exactement les cycles ainsi avancés, **déjà portés par le
+    ///   bus** : l'appelant ne doit PAS les repasser à [`Bus::tick`], sous
+    ///   peine de double comptage. Il les ajoute seulement au total de cycles
+    ///   rapporté par l'instruction.
+    ///
+    /// Le résultat doit être déterministe et borné par la fin du transfert
+    /// matériel — jamais de boucle sans échéance.
+    ///
+    /// Implémentation par défaut : `0`, cohérent avec le défaut de
+    /// [`Bus::cpu_blocked`].
+    fn tick_until_cpu_ready(&mut self) -> u64 {
+        0
+    }
 }
