@@ -26,10 +26,13 @@
 //! sonde d'étape 0 de `ref_mgba_suite.rs`
 //! (`sonde_suite_dma_9_ventile_les_echecs_par_famille`).
 //!
-//! Exécution : `cargo test --test mem_dma_values -- --ignored --nocapture`
-//! — les trois contrats sont `#[ignore = "WIP"]` tant que
-//! `feat/mem-dma-values` n'est pas livré (**RED 3/3** constaté sur cette
-//! branche ; voir le commit).
+//! **Alignment S2-19b (PR QA dédiée)** : les observations de valeurs sont
+//! déplacées **après** les échéances dérivées d'oracle (setup `+3`, service
+//! mot par mot, pénalité finale `+2` — `GBADMAWriteCNT_HI` / `GBADMAService`
+//! / `_dmaEvent`, `src/gba/dma.c`). Aucune valeur attendue n'est assouplie.
+//!
+//! Exécution : `cargo test --test mem_dma_values` (verts sur la base
+//! synchrone `68236b4` comme sur l'implémentation datée).
 
 use gba_core::Bus;
 use gba_mem::MemoryMap;
@@ -52,6 +55,63 @@ const WORD32: u16 = 0x0400;
 /// Source **fixe** (bits 7-8 = 2) — le réglage que R3 doit écraser en ROM.
 const SRC_FIXED: u16 = 0x0100;
 
+/// Waitstates d'un accès DMA (mGBA `memory.c`, `WAITCNT = 0`) : EWRAM 2/5,
+/// ROM0 N16 4 / S16 2 / N32 7 / S32 5, BIOS et IWRAM 0.
+fn attente(addr: u32, word32: bool, premier: bool) -> u64 {
+    match addr >> 24 {
+        0x02 => {
+            if word32 {
+                5
+            } else {
+                2
+            }
+        }
+        0x08 | 0x09 => match (word32, premier) {
+            (true, true) => 7,
+            (true, false) => 5,
+            (false, true) => 4,
+            (false, false) => 2,
+        },
+        _ => 0,
+    }
+}
+
+/// Échéance finale d'un transfert immédiat : 1er service à `t_enable + 3`,
+/// un mot par échéance (`2 + attente(src) + attente(dst)`, N puis S), puis
+/// pénalité `+2` si une extrémité est sous ROM0 (`_dmaEvent` L347-349).
+fn cycle_fin_dma(sad: u32, dad: u32, unités: u32, word32: bool) -> u64 {
+    let cout1 = 2 + attente(sad, word32, true) + attente(dad, word32, true);
+    let coutn = 2 + attente(sad, word32, false) + attente(dad, word32, false);
+    let n = u64::from(unités);
+    let dernier_service = 3 + if n > 1 { cout1 + (n - 2) * coutn } else { 0 };
+    let cout_dernier = if n > 1 { coutn } else { cout1 };
+    let pénalité = if sad < 0x0800_0000 || dad < 0x0800_0000 {
+        2
+    } else {
+        0
+    };
+    dernier_service + cout_dernier + pénalité
+}
+
+/// Avance de `cycles` depuis l'instant courant en consommant les échéances
+/// du scheduler une à une : avec un transfert daté mot par mot, un seul
+/// chunk qui enjambe plusieurs échéances repousserait les services suivants.
+/// Sur la base synchrone, c'est un `tick(cycles)` unique.
+fn tick_jusqu_a_echeance(map: &mut MemoryMap, cycles: u64) {
+    let cible = map.scheduler().now().saturating_add(cycles);
+    while let Some(at) = map.scheduler().next_cycle() {
+        if at > cible {
+            break;
+        }
+        let now = map.scheduler().now();
+        map.tick(at.saturating_sub(now));
+    }
+    let now = map.scheduler().now();
+    if now < cible {
+        map.tick(cible - now);
+    }
+}
+
 /// **C1 (R2)** — latch 16 bits dupliqué sur une lecture DMA 32 bits depuis
 /// la BIOS (source `< 02000000h` : latch **non rafraîchi**, mGBA `dma.c`).
 #[test]
@@ -64,6 +124,7 @@ fn c1_le_latch_16_bits_est_duplique_sur_une_lecture_32_bits_depuis_la_bios() {
     map.write32(DMA1_DAD, 0x0300_0300);
     map.write16(DMA1_CNT_L, 1);
     map.write16(DMA1_CNT_H, ENABLE); // immédiat, 16 bits
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0300_0000, 0x0300_0300, 1, false)); // 7
     assert_eq!(
         map.read16(0x0300_0300),
         0xBABE,
@@ -77,6 +138,7 @@ fn c1_le_latch_16_bits_est_duplique_sur_une_lecture_32_bits_depuis_la_bios() {
     map.write32(DMA1_DAD, 0x0300_0310);
     map.write16(DMA1_CNT_L, 1);
     map.write16(DMA1_CNT_H, ENABLE | WORD32);
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0000_0100, 0x0300_0310, 1, true)); // 7
 
     assert_eq!(
         map.read32(0x0300_0310),
@@ -92,6 +154,10 @@ fn c1_le_latch_16_bits_est_duplique_sur_une_lecture_32_bits_depuis_la_bios() {
     vierge.write32(DMA1_DAD, 0x0300_0320);
     vierge.write16(DMA1_CNT_L, 1);
     vierge.write16(DMA1_CNT_H, ENABLE | WORD32);
+    tick_jusqu_a_echeance(
+        &mut vierge,
+        cycle_fin_dma(0x0000_0100, 0x0300_0320, 1, true),
+    ); // 7
     assert_eq!(
         vierge.read32(0x0300_0320),
         0,
@@ -121,6 +187,8 @@ fn c2_source_rom_force_l_incrementation_meme_avec_un_reglage_fixe() {
     map.write32(DMA3_DAD, 0x0300_0410);
     map.write16(DMA3_CNT_L, 4);
     map.write16(DMA3_CNT_H, ENABLE | WORD32 | SRC_FIXED);
+    // ROM→IWRAM, 4 mots : 3 + 9 + 2×7 + 7 + 2 = 35.
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0800_0000, 0x0300_0410, 4, true));
 
     let lus = [
         map.read32(0x0300_0410),
@@ -143,6 +211,8 @@ fn c2_source_rom_force_l_incrementation_meme_avec_un_reglage_fixe() {
     map.write32(DMA3_DAD, 0x0300_0420);
     map.write16(DMA3_CNT_L, 4);
     map.write16(DMA3_CNT_H, ENABLE | WORD32 | SRC_FIXED);
+    // IWRAM→IWRAM, 4 mots : 3 + 2 + 2×2 + 2 + 2 = 13.
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0300_0010, 0x0300_0420, 4, true));
 
     let controle = [
         map.read32(0x0300_0420),
@@ -185,6 +255,9 @@ fn c3_le_latch_est_conserve_entre_les_deux_passages_rom_puis_bios() {
     map.write32(DMA1_DAD, 0x0200_0100);
     map.write16(DMA1_CNT_L, 4);
     map.write16(DMA1_CNT_H, ENABLE | SRC_FIXED); // 16 bits, immédiat
+    // ROM→EWRAM, 4 demi-mots (N16 = 4, S16 = 2 ; EWRAM 2) :
+    // 3 + 8 + 2×6 + 6 + 2 = 31.
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0800_000C, 0x0200_0100, 4, false));
     map.write16(DMA1_CNT_H, 0); // fin de passe (dma.c : `dma[2] = 0`)
 
     // Passe 2 : 32 bits, SAD = 0x10 (BIOS), DAD = destination finale —
@@ -193,6 +266,8 @@ fn c3_le_latch_est_conserve_entre_les_deux_passages_rom_puis_bios() {
     map.write32(DMA1_DAD, 0x0300_0500);
     map.write16(DMA1_CNT_L, 4);
     map.write16(DMA1_CNT_H, ENABLE | WORD32 | SRC_FIXED);
+    // BIOS→IWRAM, 4 mots : 3 + 2 + 2×2 + 2 + 2 = 13.
+    tick_jusqu_a_echeance(&mut map, cycle_fin_dma(0x0000_0010, 0x0300_0500, 4, true));
 
     let lus = [
         map.read32(0x0300_0500),

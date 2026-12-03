@@ -207,8 +207,11 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
         "T2(a) : 1 mot interne = 2 cycles, échéance finale 3+2+2 = 7"
     );
 
-    // (b) IWRAM → IWRAM, 4 mots : mêmes deadlines intermédiaires 3/5/7/9,
-    //     terminale 11 — la pente est bien de 2 cycles par mot supplémentaire.
+    // (b) IWRAM → IWRAM, 4 mots : setup 3 + 1er mot 2 + 2×2 = 9 pour le
+    //     dernier mot servi, puis coût du mot 2 + pénalité 2 → échéance
+    //     finale 13 (modèle de l'en-tête, identique à T2(a)/T3(a)/T6).
+    //     Le service du dernier mot programme directement la finalisation :
+    //     il n'y a pas d'événement intermédiaire à 11.
     let mut b = carte(WS0_NS);
     for (i, mot) in [0x1111_1111_u32, 0x2222_2222, 0x3333_3333, 0x4444_4444]
         .iter()
@@ -223,16 +226,24 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
     let quatre_mots = releve_echeances(&mut b, &[3, 5, 7, 9, 11]);
     assert_eq!(
         quatre_mots,
-        vec![Some(5), Some(7), Some(9), Some(11), None],
-        "T2(b) : 4 mots internes = 3,5,7,9 puis terminale 11"
+        vec![Some(5), Some(7), Some(9), Some(13), Some(13)],
+        "T2(b) : 4 mots internes = services à 3,5,7,9 puis échéance finale 13"
+    );
+    // 11 n'est pas une échéance : la finalisation est programmée dès le
+    // service du 4ᵉ mot (9 + 2 + 2 = 13), elle reste donc annoncée à 11.
+    let finale = releve_echeances(&mut b, &[13]);
+    assert_eq!(
+        finale,
+        vec![None],
+        "T2(b) : l'événement final est consommé à 13"
     );
 
     // Contrôle négatif : 1 mot ≠ 4 mots — l'écart entre les échéances
     // terminales mesure exactement 3 mots × 2 cycles.
     assert_eq!(
         quatre_mots[3].unwrap_or(0) - un_mot[0].unwrap_or(0),
-        4,
-        "T2 contrôle négatif : 11 − 7 = 4 cycles pour 3 mots de plus"
+        6,
+        "T2 contrôle négatif : 13 − 7 = 6 cycles pour 3 mots de plus"
     );
     assert_eq!(
         mots(&mut b, 0x0300_0520, 4),
@@ -242,7 +253,9 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
 
     // (c) ROM → IWRAM, 4 mots : 1er = 2+5+0 = 7, suivants = 2+3+0 = 5.
     //     C'est la différence N32(5) vs S32(3) qui prouve le basculement
-    //     nonseq → seq (un plateau à 7 serait un coût constant).
+    //     nonseq → seq (un plateau à 7 serait un coût constant). Services
+    //     à 3,10,15,20 puis échéance finale 20+5+2 = 27 : le service du
+    //     4ᵉ mot programme directement la finalisation (pas d'événement à 25).
     let mut c = carte(WS0_NS);
     let image: Vec<u8> = [0xA0A0_A0A0_u32, 0xB0B0_B0B0, 0xC0C0_C0C0, 0xD0D0_D0D0]
         .iter()
@@ -256,8 +269,14 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
     let rom_iwram = releve_echeances(&mut c, &[3, 10, 15, 20, 25]);
     assert_eq!(
         rom_iwram,
-        vec![Some(10), Some(15), Some(20), Some(25), Some(27)],
+        vec![Some(10), Some(15), Some(20), Some(27), Some(27)],
         "T2(c) : ROM→IWRAM — 1er mot 7, suivants 5 (N32=5, S32=3), finale 27"
+    );
+    let finale_c = releve_echeances(&mut c, &[27]);
+    assert_eq!(
+        finale_c,
+        vec![None],
+        "T2(c) : l'événement final ROM→IWRAM est consommé à 27"
     );
 
     // (d) EWRAM → IWRAM, 1 mot : 1er = 2+5+0 = 7 → mot à 10, finale 12.
@@ -268,7 +287,10 @@ fn t2_premier_mot_nonseq_et_mots_suivants_seq_avec_waitcnt_explicite() {
     d.write32(DMA1_DAD, 0x0300_0560);
     d.write16(DMA1_CNT_L, 1);
     d.write16(DMA1_CNT_H, ENABLE | WORD32);
-    let ewram_iwram = releve_echeances(&mut d, &[3, 10]);
+    // `Scheduler::pop_due()` ne consomme que `at <= now` : à 10
+    // l'échéance 12 est encore annoncée (`[Some(12), Some(12)]`) ; il faut
+    // ticker jusqu'à 12 pour consommer l'événement et observer `None`.
+    let ewram_iwram = releve_echeances(&mut d, &[3, 12]);
     assert_eq!(
         ewram_iwram,
         vec![Some(12), None],
