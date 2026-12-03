@@ -244,6 +244,13 @@ pub struct MemoryMap {
     /// régions BIOS/inutilisées la restituent (suite.gba : `0xFEEDFACE`,
     /// issue du transfert de purge depuis r2). S2-10.
     dma_bus: u32,
+    /// **État des 4 canaux DMA** (S2-19b) : compteur figé au front d'enable
+    /// (mGBA `GBADMAReload`), pointeurs et contrôle latches, service **mot
+    /// par mot** dans le scheduler (`GBADMAService`), échéance finale.
+    dma: [DmaState; 4],
+    /// Cycle du dernier service DMA et PC d'exécution à ce moment — condition
+    /// `GBALoadBad` de mGBA (`memory.c` L447) pour la lecture « bad ».
+    dma_service: Option<(CycleCount, u32)>,
     /// **Open bus** (ADR-004 §2) : dernière instruction pré-fetchée, poussée
     /// par le CPU avant chaque instruction — restituée par les lectures I/O
     /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
@@ -345,6 +352,61 @@ struct FenetreImbree {
     bios_prefetch: u32,
 }
 
+/// État d'un canal DMA en cours de transfert (S2-19b, oracle mGBA
+/// `src/gba/dma.c`) : le front 0→1 de `CNT_H` latche le compteur, la source,
+/// la destination et le contrôle ; le service consomme **un mot par
+/// échéance** (`GBADMAService`) jusqu'au mot final, puis applique la
+/// pénalité `+2` (`_dmaEvent`) avant d'effacer l'enable one-shot.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct DmaState {
+    /// `nextCount` mGBA non nul : un service est programmé pour ce canal.
+    actif: bool,
+    /// Unités restantes (`nextCount` bas) — `0` avec `fin` posé = mot final
+    /// servi, en attente de la finalisation.
+    restant: u32,
+    /// Compte figé au front d'enable (`dma->count`, `GBADMAReload`) puis
+    /// relu à la finalisation d'un transfert `repeat` — GBATEK : `CNT_L`
+    /// est write-only et n'est pas relu à chaque mot (T4).
+    count: u32,
+    /// Source courante (`nextSource`) — latched puis incrémentée/décrémentée.
+    source: u32,
+    /// Destination courante (`nextDest`) — latched puis incrémentée/décrémentée.
+    destination: u32,
+    /// Destination latched au front d'enable : rechargeée à la finalisation
+    /// quand l'ajustement de destination vaut 3 (mGBA `_dmaEvent` L336).
+    destination_base: u32,
+    /// `CNT_H` latched au front d'enable (mGBA `dma->reg`).
+    control: u16,
+    /// Premier mot du transfert (`count == nextCount` dans mGBA) :
+    /// waitstates **nonseq**.
+    premier: bool,
+    /// Échéance de finalisation (mot final + pénalité éventuelle).
+    fin: Option<CycleCount>,
+    /// Jeton de l'**unique** événement `DmaRequest` programmé pour ce canal.
+    /// mGBA ne possède qu'un `dmaEvent` dans `mTiming` : `GBADMAUpdate` le
+    /// déschedule avant de le replacer. Sans jeton, chaque écriture/front
+    /// HBlank empilerait des services concurrents pour le même canal, qui se
+    /// re-armeraient mutuellement (embalement du verdict 14 suites, S2-19b).
+    token: Option<u64>,
+}
+
+impl Default for DmaState {
+    fn default() -> Self {
+        Self {
+            actif: false,
+            restant: 0,
+            count: 0,
+            source: 0,
+            destination: 0,
+            destination_base: 0,
+            control: 0,
+            premier: true,
+            fin: None,
+            token: None,
+        }
+    }
+}
+
 /// Résultat de l'avance **O(1)** d'un Timer sur un chunk (S2-16b, ADR-004
 /// §3 « granularité exacte »).
 ///
@@ -434,6 +496,8 @@ impl MemoryMap {
             in_instruction: false,
             pre_ticked: 0,
             dma_bus: 0,
+            dma: std::array::from_fn(|_| DmaState::default()),
+            dma_service: None,
             open_bus: 0,
             // Latence de dispatch IRQ (S2-18 lot A) : aucun événement
             // programmé, aucun réveil dû au démarrage.
@@ -618,6 +682,9 @@ impl MemoryMap {
     // ---- Corps des accès (appelés par les enveloppes du trait) ----
 
     fn read8_body(&mut self, addr: u32) -> u8 {
+        if self.dma_bus_visible(addr) {
+            return u8::try_from((self.dma_bus >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0);
+        }
         match Self::locate(addr) {
             // DISPSTAT réel (S2-08) : drapeaux VBlank/HBlank/VCount calculés
             // depuis l'horloge — remplace le hack temporaire de l'ADR-003.
@@ -644,17 +711,44 @@ impl MemoryMap {
             // lectures 16/32 bits s'assemblent par ce chemin. Dans la
             // région `>= 4000h` (slot BIOS hors image), comportement
             // inchangé : `is_unused` du CPU intercepte les accès données.
-            Some((Region::Bios, _))
-                if !self.bios_exec && addr < u32::try_from(BIOS_SIZE).unwrap_or(u32::MAX) =>
-            {
-                u8::try_from((self.bios_prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
+            Some((Region::Bios, _)) if !self.bios_exec => {
+                if addr < u32::try_from(BIOS_SIZE).unwrap_or(u32::MAX) {
+                    u8::try_from((self.bios_prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
+                } else {
+                    // Au-delà des 16 Ko de BIOS, le slot n'est **pas** un
+                    // miroir : mGBA `LOAD_BIOS` appelle `GBALoadBad`, dont la
+                    // valeur est portée par le CPU (`prefetch[1]`) ou par le
+                    // bus DMA (`dma_bus_visible` ci-dessus). Renvoyer 0 ici
+                    // laisse le CPU retomber sur son pré-fetch au lieu de
+                    // lire une image BIOS inexistante.
+                    0
+                }
             }
             Some((region, offset)) => self.slice_of(region).get(offset).copied().unwrap_or(0),
             None => 0,
         }
     }
 
+    /// Valeur laissée sur le bus par une DMA récente pour une lecture CPU
+    /// « bad » (GBATEK « Unpredictable Things », mGBA `GBALoadBad`,
+    /// `memory.c` L447) : la condition matérielle est `PC − dmaPC == 4`
+    /// en ARM (instruction suivant immédiatement le store d'enable).
+    /// Hors de cette fenêtre, la lecture inutilisée rend 0 et le CPU
+    /// retombe sur son pré-fetch (ADR-004 §2).
+    fn dma_bus_visible(&self, addr: u32) -> bool {
+        if Self::locate(addr).is_some() {
+            return false;
+        }
+        let Some((at, pc)) = self.dma_service else {
+            return false;
+        };
+        self.scheduler.now() >= at && self.exec_pc.wrapping_sub(pc) == 4
+    }
+
     fn read16_body(&mut self, addr: u32) -> u16 {
+        if self.dma_bus_visible(addr) {
+            return u16::try_from(self.dma_bus & 0xFFFF).unwrap_or(0);
+        }
         // Bus 8 bits du SRAM : l'octet de l'adresse EXACTE est DUPliqué
         // sur les deux lanes (GBATEK + mGBA `GBALoad8(as-given)` ;
         // suite.gba : 06100061h après LDRH à l'adresse impaire).
@@ -671,6 +765,9 @@ impl MemoryMap {
     }
 
     fn read32_body(&mut self, addr: u32) -> u32 {
+        if self.dma_bus_visible(addr) {
+            return self.dma_bus;
+        }
         if matches!(Self::locate(addr), Some((Region::Sram, _))) {
             let byte = u32::from(self.read8(addr));
             return byte | (byte << 8) | (byte << 16) | (byte << 24);
@@ -1122,22 +1219,67 @@ impl MemoryMap {
         //    est le chemin chaud — aucune allocation.
         let (mut flux, mut flux_len) = self.update_timers(cycles, chunk_start);
 
-        // 3-4. Merge chronologique Timer × PPU, consommation intercalée.
+        // Événements du Scheduler (services DMA, S2-19b) déjà arrivés à
+        // échéance. Un service peut en programmer un autre **dans le même
+        // chunk** : la file est donc vidée à chaque itération du merge.
+        let mut planifies: Vec<(CycleCount, Event)> = Vec::new();
+
+        // 3-4. Merge chronologique Scheduler × Timer × PPU, consommation
+        // intercalée (ordonnanceur en tête à cycle égal : la DMA a la
+        // priorité sur le CPU et les effets PPU — DMAs take 3 cycles).
         loop {
             /// Prochaine levée à traiter.
             enum Choix {
+                Planifie(usize, CycleCount),
                 Ppu(CycleCount, Event),
                 Flux(usize, CycleCount),
             }
 
+            while let Some((at, event)) = self.scheduler.pop_due() {
+                planifies.push((at, event));
+            }
+            // À cycle égal, priorité DMA0 > DMA1 > DMA2 > DMA3 (invariant),
+            // puis services DMA avant effets PPU (`GBADMAUpdate` choisit le
+            // canal d'`when` minimal, à égalité le plus petit index).
+            planifies.sort_by_key(|(at, event)| {
+                (
+                    *at,
+                    match event {
+                        Event::DmaRequest(canal) => (0_u8, *canal),
+                        _ => (1, 0),
+                    },
+                )
+            });
+
             let mut choix: Option<Choix> = None;
+            for (index, (at, _)) in planifies.iter().enumerate() {
+                let remplacer = match &choix {
+                    None => true,
+                    Some(Choix::Planifie(_, best) | Choix::Ppu(best, _) | Choix::Flux(_, best)) => {
+                        *at < *best
+                    }
+                };
+                if remplacer {
+                    choix = Some(Choix::Planifie(index, *at));
+                }
+            }
             if let Some((at, event)) = self.next_event() {
-                choix = Some(Choix::Ppu(at, event));
+                let remplacer = match &choix {
+                    None => true,
+                    Some(Choix::Planifie(_, best) | Choix::Ppu(best, _) | Choix::Flux(_, best)) => {
+                        at < *best
+                    }
+                };
+                if remplacer {
+                    choix = Some(Choix::Ppu(at, event));
+                }
             }
             for (index, (at, _)) in flux.iter().take(flux_len).enumerate() {
                 let remplacer = match &choix {
                     None => true,
-                    Some(Choix::Ppu(best, _) | Choix::Flux(_, best)) => *at < *best,
+                    Some(Choix::Planifie(_, best) | Choix::Ppu(best, _) | Choix::Flux(_, best)) => {
+                        *at < *best
+                    }
                 };
                 if remplacer {
                     choix = Some(Choix::Flux(index, *at));
@@ -1146,6 +1288,21 @@ impl MemoryMap {
             let Some(choix) = choix else { break };
 
             match choix {
+                Choix::Planifie(index, at) => {
+                    self.consume_irq_deadline(at);
+                    if let Some((_, event)) = planifies.get(index).copied() {
+                        match event {
+                            Event::DmaRequest(canal) => {
+                                self.dma_service(usize::from(canal), at);
+                            }
+                            _ => {
+                                self.pending.push(event);
+                                self.record_at(event, at);
+                            }
+                        }
+                        planifies.swap_remove(index);
+                    }
+                }
                 Choix::Ppu(at, event) => {
                     // Consomme AVANT de poser la nouvelle levée : une échéance
                     // déjà due ne doit jamais masquer cet événement (A1/G4).
@@ -1367,40 +1524,101 @@ impl MemoryMap {
         value
     }
 
-    /// Exécute le transfert du canal `index` (ticket S2-05, revue GBATEK
-    /// S2-10).
-    ///
-    /// - `CNT_H` : carte GBATEK (type bit 10, destination 5-6, source 7-8,
-    ///   IRQ bit 14) ;
-    /// - `CNT_L` : 14 bits pour DMA0-2 (zéro = 16384), **16 bits pour DMA3**
-    ///   (zéro = 65536) ;
-    /// - adresses : masque 27/28 bits par canal (DMA0SAD n'atteint que la
-    ///   mémoire interne) puis alignement sur l'unité (GBATEK : le
-    ///   matériel n'utilise pas les bits de poids faible) ;
-    /// - source cartouche `[08000000h, 0E000000h)` : incrément **forcé**
-    ///   quel que soit le réglage d'ajustement (R3, mGBA `dma.c`) ;
-    /// - lecture des régions BIOS/inutilisées = **traces de bus**
-    ///   ([`MemoryMap::dma_read`]).
-    ///
-    /// Les registres sont relus à chaque déclenchement — équivalent au
-    /// latching matériel pour les transferts one-shot ; la continuité du
-    /// pointeur source à travers les `repeat` reste à modéliser (S2-12).
-    fn run_dma(&mut self, index: usize, at: CycleCount) {
+    /// Annule l'unique événement DMA programmé pour `index` et retire le
+    /// transfert en cours — mGBA `GBADMAUpdate` déschedule `dmaEvent` dès que
+    /// le canal n'est plus éligible (`enable` effacé par une écriture CNT_H,
+    /// fin d'un transfert one-shot).
+    fn dma_annule(&mut self, index: usize) {
+        let Some(etat) = self.dma.get(index).copied() else {
+            return;
+        };
+        if let Some(token) = etat.token {
+            // `cancel` est sans effet sur un événement déjà consommé : c'est
+            // précisément le cas du service en cours (`token` remis à None).
+            let _ = self.scheduler.cancel(token);
+        }
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.actif = false;
+            etat.restant = 0;
+            etat.fin = None;
+            etat.token = None;
+        }
+    }
+
+    /// Programme (ou décale) l'**unique** service du canal `index` au cycle
+    /// absolu `at` — mGBA `GBADMAUpdate` : `mTimingDeschedule` puis
+    /// `mTimingSchedule`. Le `Scheduler` ne connaît que des délais relatifs :
+    /// un `at` déjà dépassé est servi au cycle courant (délai 0), exactement
+    /// comme un `mTiming` programmé dans le passé.
+    fn dma_programme_service(&mut self, index: usize, at: CycleCount) {
+        if let Some(etat) = self.dma.get(index).copied() {
+            if let Some(token) = etat.token {
+                let _ = self.scheduler.cancel(token);
+            }
+        }
+        let now = self.scheduler.now();
+        let canal = u8::try_from(index).unwrap_or(3);
+        let token = self
+            .scheduler
+            .schedule(at.saturating_sub(now), Event::DmaRequest(canal));
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.token = Some(token);
+        }
+    }
+
+    /// Coût d'un mot DMA (S2-19b, mGBA `GBADMAService` L259+) : `2` cycles
+    /// internes plus les waitstates de la source **et** de la destination,
+    /// non séquentiels pour le premier mot, séquentiels pour les suivants.
+    fn dma_cout_mot(&self, source: u32, destination: u32, word: bool, premier: bool) -> u64 {
+        let (n16_s, s16_s, n32_s, s32_s) = self.region_waits(source);
+        let (n16_d, s16_d, n32_d, s32_d) = self.region_waits(destination);
+        let (att_s, att_d) = match (word, premier) {
+            (true, true) => (n32_s, n32_d),
+            (true, false) => (s32_s, s32_d),
+            (false, true) => (n16_s, n16_d),
+            (false, false) => (s16_s, s16_d),
+        };
+        2_u64.saturating_add(att_s).saturating_add(att_d)
+    }
+
+    /// Pénalité finale de `_dmaEvent` (mGBA `dma.c` L347-349) : `+2` cycles
+    /// dès qu'une extrémité est **sous ROM0** (`source < 08000000h` ou
+    /// `destination < 08000000h`). ROM→ROM n'en paie aucune.
+    fn dma_penalite(source: u32, destination: u32) -> u64 {
+        if source < ROM_BASE || destination < ROM_BASE {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// Compte figé de `CNT_L` (mGBA `GBADMAReload`) : `CNT_L` est un registre
+    /// **write-only** (lecture = 0), sa valeur est relue ici au front
+    /// d'enable puis à la finalisation d'un transfert `repeat`.
+    fn dma_count_latch(&self, index: usize) -> u32 {
+        let base = DMA_BASE + index * DMA_STRIDE;
+        let mask = if index == 3 { 0xFFFF_u16 } else { 0x3FFF };
+        let field = self.dma_control16(base + 8) & mask;
+        if field == 0 {
+            if index == 3 { 0x1_0000 } else { 0x4000 }
+        } else {
+            u32::from(field)
+        }
+    }
+
+    /// Front 0→1 de l'enable (mGBA `GBADMAWriteCNT_HI` L100-139) : latche
+    /// SAD/DAD/CNT_L/CNT_H, mémorise le compte dans `count` (`GBADMAReload`)
+    /// et ne programme un service immédiat que pour un DMA `NOW` (`when =
+    /// now + 3`). Un DMA VBlank/HBlank reste **armé** : son service sera daté
+    /// au déclenchement PPU (T4a). Le transfert n'est jamais synchrone à
+    /// l'écriture.
+    fn dma_latch_enable(&mut self, index: usize, now: CycleCount) {
+        self.dma_annule(index);
         let base = DMA_BASE + index * DMA_STRIDE;
         let control = self.dma_control16(base + 10);
-        let word_transfer = control & DMA_WORD32 != 0;
-        let count_field = self.dma_control16(base + 8);
-        let count_mask = if index == 3 { 0xFFFF_u16 } else { 0x3FFF };
-        let mut count = u32::from(count_field & count_mask);
-        if count == 0 {
-            // GBATEK : zéro = longueur max (4000h, 10000h pour DMA3).
-            count = if index == 3 { 0x1_0000 } else { 0x4000 };
-        }
-
-        let dest_adjust = (control >> DMA_DEST_SHIFT) & 3;
-        let src_adjust = (control >> DMA_SRC_SHIFT) & 3;
-        let step = if word_transfer { 4_u32 } else { 2 };
-        // Masque par canal (GBATEK SAD/DAD) + alignement sur l'unité.
+        let word = control & DMA_WORD32 != 0;
+        let step = if word { 4_u32 } else { 2 };
+        let count = self.dma_count_latch(index);
         let src_mask = if index == 0 {
             DMA_ADDR_INTERNAL
         } else {
@@ -1411,46 +1629,177 @@ impl MemoryMap {
         } else {
             DMA_ADDR_INTERNAL
         };
-        let mut source = self.dma_address32(base) & src_mask & !step.wrapping_sub(1);
-        let mut destination = self.dma_address32(base + 4) & dst_mask & !step.wrapping_sub(1);
-
-        for _ in 0..count {
-            let value = self.dma_read(source, word_transfer);
-            if word_transfer {
-                self.write32(destination, value);
-            } else {
-                self.write16(destination, u16::try_from(value & 0xFFFF).unwrap_or(0));
-            }
-            // **R3 (S2-19a)** — mGBA `dma.c` (`GBADMAWriteCNT_HI` /
-            // `GBADMAService`) : quand la source tombe dans la cartouche
-            // `[08000000h, 0E000000h)`, `sourceOffset = width` **quel que
-            // soit** le réglage d'ajustement (bits 7-8 du CNT_H) —
-            // l'incrément est donc FORCÉ ; hors ROM, l'ajustement littéral
-            // reste appliqué (contrôle négatif C2).
-            source = if (ROM_BASE..SRAM_BASE).contains(&source) {
-                source.wrapping_add(step)
-            } else {
-                match src_adjust {
-                    0 => source.wrapping_add(step),
-                    1 => source.wrapping_sub(step),
-                    _ => source, // 2/3 : accès fixe (3 = prohibé en GBATEK)
-                }
-            };
-            destination = match dest_adjust {
-                // 3 = « incrément + rechargement » : équivalent incrément
-                // pour un transfert unique.
-                0 | 3 => destination.wrapping_add(step),
-                1 => destination.wrapping_sub(step),
-                _ => destination,
+        let source = self.dma_address32(base) & src_mask & !step.wrapping_sub(1);
+        let destination = self.dma_address32(base + 4) & dst_mask & !step.wrapping_sub(1);
+        let actif = (control >> DMA_TIMING_SHIFT) & 3 == 0;
+        if let Some(etat) = self.dma.get_mut(index) {
+            *etat = DmaState {
+                actif,
+                restant: count,
+                count,
+                source,
+                destination,
+                destination_base: destination,
+                control,
+                premier: true,
+                fin: None,
+                token: None,
             };
         }
+        if actif {
+            self.dma_programme_service(index, now.saturating_add(3));
+        }
+    }
 
-        if control & DMA_IRQ != 0 {
-            // GBA : fin de transfert DMA0..3 = IF bits 8..11. Le transfert
-            // est instantané dans ce modèle : `at` est le cycle de fin
-            // (événement PPU déclencheur) ou `now` (DMA immédiate), donc
-            // l'échéance vaut `at + 7` (S2-16b).
-            self.set_interrupt_flag_at(8 + u8::try_from(index).unwrap_or(0), at);
+    /// Déclenchement VBlank/HBlank (mGBA `GBADMARunVblank` L163 /
+    /// `GBADMARunHblank` L183) : `when = at + 3`, et `nextCount` n'est
+    /// rechargé depuis `count` que s'il est nul. Les pointeurs ne sont **pas**
+    /// réinitialisés : un transfert `repeat` continue depuis la fin du
+    /// précédent (contrat `dmaCountLatch` de `misc-edge.c`).
+    fn dma_declenche(&mut self, index: usize, at: CycleCount) {
+        if let Some(etat) = self.dma.get(index).copied() {
+            if !etat.actif {
+                if let Some(etat) = self.dma.get_mut(index) {
+                    etat.restant = etat.count;
+                    etat.premier = true;
+                    etat.fin = None;
+                }
+            }
+        }
+        self.dma_programme_service(index, at.saturating_add(3));
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.actif = true;
+        }
+    }
+
+    /// Service d'**un mot** (`GBADMAService`) à l'échéance `at`. Le mot est
+    /// servi **à** `at` (T1), puis l'échéance suivante est `at + 2 +
+    /// waitstates[src] + waitstates[dst]` ; au dernier mot s'ajoute la
+    /// pénalité finale avant l'effacement de l'enable one-shot et la levée
+    /// IRQ (datée à l'échéance finale, `cyclesLate` inclus — T6).
+    fn dma_service(&mut self, index: usize, at: CycleCount) {
+        let Some(etat) = self.dma.get(index).copied() else {
+            return;
+        };
+        if !etat.actif {
+            return;
+        }
+        // L'événement qui vient d'être consommé n'est plus programmé : son
+        // jeton est périmé (mGBA `_triggerIRQ` retire l'événement de `mTiming`).
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.token = None;
+        }
+        // Finalisation (le mot final a déjà été servi) : IRQ datée à la fin
+        // du transfert, effacement de l'enable et rechargement éventuel du
+        // compte (mGBA `_dmaEvent` L317-351).
+        if etat.restant == 0 {
+            let control = etat.control;
+            let timing = (control >> DMA_TIMING_SHIFT) & 3;
+            // mGBA : `noRepeat |= timing == NOW` — un DMA immédiat ne se
+            // réarme jamais, même avec le bit repeat posé.
+            let no_repeat = control & DMA_REPEAT == 0 || timing == 0;
+            if no_repeat {
+                let base = DMA_BASE + index * DMA_STRIDE;
+                if let Some(slot) = self.io.get_mut(base + 11) {
+                    *slot &= !DMA_ENABLE_HIGH;
+                }
+            }
+            if let Some(fin) = etat.fin {
+                if control & DMA_IRQ != 0 {
+                    self.set_interrupt_flag_at(8 + u8::try_from(index).unwrap_or(0), fin);
+                }
+            }
+            // `GBADMAReload` lit CNT_L (write-only) à la finalisation d'un
+            // transfert repeat — calculé avant d'emprunter `self.dma` en
+            // mutable (le registre n'est pas modifié par cette lecture).
+            let compte_recharge = if no_repeat {
+                None
+            } else {
+                Some(self.dma_count_latch(index))
+            };
+            if let Some(etat) = self.dma.get_mut(index) {
+                etat.actif = false;
+                etat.restant = 0;
+                etat.fin = None;
+                if (control >> DMA_DEST_SHIFT) & 3 == 3 {
+                    // « increment + reload » : la destination repart de la
+                    // valeur latched au front d'enable (mGBA `_dmaEvent`).
+                    etat.destination = etat.destination_base;
+                }
+                if let Some(count) = compte_recharge {
+                    etat.count = count;
+                }
+            }
+            // Un transfert `repeat` VBlank/HBlank n'est PAS ré-armé ici :
+            // mGBA attend le prochain événement PPU (`GBADMARunVblank`). C'est
+            // la différence avec l'ancien `+1` qui empilait des services
+            // concurrents et faisait tourner la machine en boucle.
+            return;
+        }
+
+        let word = etat.control & DMA_WORD32 != 0;
+        let source = etat.source;
+        let destination = etat.destination;
+        let etat_premier = etat.premier;
+        let cout = self.dma_cout_mot(source, destination, word, etat_premier);
+        let src_adjust = (etat.control >> DMA_SRC_SHIFT) & 3;
+        let dst_adjust = (etat.control >> DMA_DEST_SHIFT) & 3;
+        let step = if word { 4_u32 } else { 2 };
+
+        // Les accès DMA ne sont **pas** facturés au compteur de waitstates
+        // de l'instruction CPU en cours : le temps est porté par les
+        // échéances du scheduler (fenêtre spéculative locale).
+        let era_speculatif = self.speculative;
+        self.speculative = true;
+        let valeur = self.dma_read(source, word);
+        if word {
+            self.write32(destination, valeur);
+        } else {
+            self.write16(destination, u16::try_from(valeur & 0xFFFF).unwrap_or(0));
+        }
+        self.speculative = era_speculatif;
+
+        // `GBALoadBad` (mGBA `memory.c` L447) : la valeur laissée sur le bus
+        // par la DMA est visible à l'instruction suivante (`PC − dmaPC == 4`
+        // en ARM). On horodate le service et son PC d'exécution.
+        self.dma_service = Some((at, self.exec_pc));
+
+        let source_suivant = if (ROM_BASE..SRAM_BASE).contains(&source) {
+            source.wrapping_add(step)
+        } else {
+            match src_adjust {
+                0 => source.wrapping_add(step),
+                1 => source.wrapping_sub(step),
+                _ => source,
+            }
+        };
+        let destination_suivante = match dst_adjust {
+            0 | 3 => destination.wrapping_add(step),
+            1 => destination.wrapping_sub(step),
+            _ => destination,
+        };
+
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.premier = false;
+            etat.restant = etat.restant.saturating_sub(1);
+            etat.source = source_suivant;
+            etat.destination = destination_suivante;
+        }
+
+        let suivant = at.saturating_add(cout);
+        if self
+            .dma
+            .get(index)
+            .map(|etat| etat.restant == 0)
+            .unwrap_or(false)
+        {
+            let fin = suivant.saturating_add(Self::dma_penalite(source, destination));
+            if let Some(etat) = self.dma.get_mut(index) {
+                etat.fin = Some(fin);
+            }
+            self.dma_programme_service(index, fin);
+        } else {
+            self.dma_programme_service(index, suivant);
         }
     }
 
@@ -1503,8 +1852,10 @@ impl MemoryMap {
     }
 
     /// Déclenchement par événement (VBlank = 1, HBlank = 2) — ordre croissant
-    /// des canaux (priorité DMA0 > DMA1 > DMA2 > DMA3) ; sans bit `repeat`,
-    /// l'enable est automatiquement effacé après le transfert (GBATEK).
+    /// des canaux (priorité DMA0 > DMA1 > DMA2 > DMA3, invariant du projet).
+    /// mGBA `GBADMARunHblank`/`RunVblank` : le transfert est **daté** à
+    /// `at + 3 + cyclesLate` (T1/T4a), l'enable one-shot n'est effacé qu'à
+    /// l'échéance finale (T3).
     fn trigger_dma_for_event(&mut self, timing: u8, at: CycleCount) {
         for index in 0..4 {
             let base = DMA_BASE + index * DMA_STRIDE;
@@ -1515,20 +1866,16 @@ impl MemoryMap {
             if (control >> DMA_TIMING_SHIFT) & 3 != u16::from(timing) {
                 continue;
             }
-            self.run_dma(index, at);
-            if control & DMA_REPEAT == 0 {
-                if let Some(slot) = self.io.get_mut(base + 11) {
-                    *slot &= !DMA_ENABLE_HIGH;
-                }
-            }
+            self.dma_declenche(index, at);
         }
     }
 
     /// Écriture du registre de contrôle DMA (par octet).
     ///
-    /// Le déclenchement immédiat a lieu sur le **front 0→1 de l'enable**
-    /// (GBATEK : « After changing the Enable bit from 0 to 1 ») ; un
-    /// transfert one-shot (sans `repeat`) efface ensuite l'enable.
+    /// Le front 0→1 de l'enable latche SAD/DAD/CNT_L/CNT_H (T4) et programme
+    /// le premier service à `now + 3` pour un DMA immédiat (T1) — le
+    /// transfert n'est **jamais** synchrone à l'écriture. Un DMA
+    /// VBlank/HBlank reste armé ; son service sera daté au déclenchement.
     fn write_dma_control(&mut self, offset: usize, value: u8) {
         let base = DMA_BASE + (offset - DMA_BASE) / DMA_STRIDE * DMA_STRIDE;
         let old_high = self.io.get(base + 11).copied().unwrap_or(0);
@@ -1539,23 +1886,28 @@ impl MemoryMap {
             return;
         }
         let index = (base - DMA_BASE) / DMA_STRIDE;
-        let edge = value & DMA_ENABLE_HIGH != 0 && old_high & DMA_ENABLE_HIGH == 0;
-        if !edge {
+        // mGBA `GBADMAWriteCNT_HI` : `reg` est écrit à CHAQUE écriture, même
+        // sans front d'enable ; les bits de timing/repeat peuvent donc être
+        // modifiés en cours de transfert.
+        let control = self.dma_control16(base + 10);
+        if let Some(etat) = self.dma.get_mut(index) {
+            etat.control = control;
+        }
+        let was_enabled = old_high & DMA_ENABLE_HIGH != 0;
+        let enabled = value & DMA_ENABLE_HIGH != 0;
+        if !enabled {
+            // `REG_DMA3CNT = 0` (misc-edge.c) : mGBA `GBADMAUpdate` retire
+            // l'événement et le canal n'est plus actif immédiatement — le
+            // transfert en cours ne doit pas survivre à la désactivation.
+            if was_enabled {
+                self.dma_annule(index);
+            }
             return;
         }
-        let control = self.dma_control16(base + 10);
-        if (control >> DMA_TIMING_SHIFT) & 3 != 0 {
-            return; // armé pour VBlank/HBlank/Special
+        if was_enabled {
+            return; // pas de front 0→1
         }
-        // DMA immédiate : le transfert se termine à l'instant de l'écriture
-        // (le cycle du store est déjà consommé), donc `at = now` (S2-16b).
-        let at = self.scheduler.now();
-        self.run_dma(index, at);
-        if control & DMA_REPEAT == 0 {
-            if let Some(slot) = self.io.get_mut(base + 11) {
-                *slot &= !DMA_ENABLE_HIGH;
-            }
-        }
+        self.dma_latch_enable(index, self.scheduler.now());
     }
 
     /// Prochain événement si son cycle d'échéance est atteint.

@@ -2235,7 +2235,12 @@ impl<B: Bus> Cpu<B> {
     /// assemblé (isolement GBATEK selon l'adresse), sinon bus.
     fn read_data8(&mut self, addr: u32) -> u8 {
         if Self::is_unused(addr) {
-            return u8::try_from((self.prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0);
+            let trace = self.bus.read8(addr);
+            return if trace != 0 {
+                trace
+            } else {
+                u8::try_from((self.prefetch >> ((addr & 3) * 8)) & 0xFF).unwrap_or(0)
+            };
         }
         self.bus.read8(addr)
     }
@@ -2244,7 +2249,12 @@ impl<B: Bus> Cpu<B> {
     /// pré-fetch isolé selon l'adresse (GBATEK), sinon bus.
     fn read_data16(&mut self, addr: u32) -> u16 {
         if Self::is_unused(addr) {
-            return u16::try_from((self.prefetch >> ((addr & 2) * 8)) & 0xFFFF).unwrap_or(0);
+            let trace = self.bus.read16(addr);
+            return if trace != 0 {
+                trace
+            } else {
+                u16::try_from((self.prefetch >> ((addr & 2) * 8)) & 0xFFFF).unwrap_or(0)
+            };
         }
         self.bus.read16(addr)
     }
@@ -2253,7 +2263,8 @@ impl<B: Bus> Cpu<B> {
     /// (ARM : `[$+8]` ; Thumb : `[$+4]` dupliqué), sinon bus.
     fn read_data32(&mut self, addr: u32) -> u32 {
         if Self::is_unused(addr) {
-            return self.prefetch;
+            let trace = self.bus.read32(addr);
+            return if trace != 0 { trace } else { self.prefetch };
         }
         self.bus.read32(addr)
     }
