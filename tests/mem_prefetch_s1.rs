@@ -42,8 +42,9 @@
 //!   uniquement**. C'est une divergence structurelle mGBA/matériel, à
 //!   corriger par la règle GBATEK, pas par un calage.
 //!
-//! Tous les tests sont `#[ignore = "WIP"]` : ils compilent sur `main` et
-//! doivent échouer (RED) quand on les active avant l'implémentation.
+//! Les contrats ont été écrits `#[ignore = "WIP"]` sur `main` (PR #99, révision
+//! #100) : RED prouvé avant l'implémentation, puis `#[ignore]` retirés par la
+//! PR d'implémentation de la vague W2. Aucune assertion n'a été modifiée.
 
 use gba_core::Bus;
 use gba_mem::MemoryMap;
