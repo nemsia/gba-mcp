@@ -43,9 +43,10 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
    L'objectif est court (crate, branche, tests ciblés du backlog) ; la session retire les `#[ignore]` des tests ciblés (seul retrait autorisé : **ajouter** un `#[ignore]` est bloqué en CI par `scripts/check-perimeter.sh`) et travaille jusqu'à `gate.sh` = 0. Le reviewer interne du goal (`done` / `continue` / `blocked`) ne fait que piloter la boucle.
    L'orchestrateur rapporte l'ID de session à l'humain et s'arrête ; **il ne pousse pas, n'ouvre pas de PR et ne merge pas** à cette étape.
    > **Prérequis :** OpenCode **≥ 2.2.1** pour `/goal`. La commande n'est **pas** disponible dans `opencode run` (mode non interactif) ; l'API est le chemin scriptable.
-4. **Vérification indépendante (CI Gate) :**
-   Quand l'humain annonce « gate vert », l'orchestrateur **relance lui-même** `scripts/gate.sh` dans le worktree (validation machine indépendante du verdict du reviewer) : code de sortie **0 exigé**. La CI rejoue ensuite les contrôles sur la PR.
-   Échec → retour en étape 3 avec un nouvel objectif goal court citant l'échec. **Après 3 échecs identiques** → le reviewer rend `blocked`, le goal passe en pause et l'escalade vers `@architect` ou le Chef de Projet est déclenchée (jamais un 4ᵉ contournement).
+4. **Vérification indépendante (CI Gate + verdict ROM) :**
+   Quand l'humain annonce « gate vert », l'orchestrateur **relance lui-même** `scripts/gate.sh` dans le worktree (validation machine indépendante du verdict du reviewer) : code de sortie **0 exigé**. Il lance ensuite le **verdict 14 suites**, seul juge des cycles matériels :
+   `GBA_REF_ROMS=1 GBA_REF_MAX_STEPS=2000000000 cargo test --release --test ref_mgba_suite ref_mgba_suite_demarre -- --ignored --nocapture` — le tableau avant/après, le **TOTAL** et le **PC final** sont joints à la PR. `gate.sh` ne couvre pas ce verdict (retour d'expérience S2-17) : un goal `done` ne dispense jamais de ce re-run. La CI rejoue ensuite ses contrôles sur la PR.
+   Échec de l'un ou l'autre → retour en étape 3 avec un nouvel objectif goal court citant l'échec exact. **Après 3 échecs identiques** → le reviewer rend `blocked`, le goal passe en pause et l'escalade vers `@architect` ou le Chef de Projet est déclenchée (jamais un 4ᵉ contournement).
 5. **Audit & Merge (`@qa-reviewer` -> Chef de Projet) :**
    `@qa-reviewer` publie un rapport d'audit sur la PR. Le Chef de Projet effectue le **Squash and Merge** vers `main` et supprime la branche de travail.
 

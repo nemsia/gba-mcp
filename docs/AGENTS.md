@@ -75,6 +75,14 @@ l'orchestrateur qui s'en charge à l'étape 5.
 `--no-default-features`, tests). Le verdict du reviewer ne suffit **jamais** :
 il pilote la boucle, il ne valide pas la livraison.
 
+> **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
+> de référence `ref_mgba_suite` (`GBA_REF_ROMS=1`), qui est la seule à mesurer
+> les cycles matériels. Un goal `done` sur un gate vert peut donc masquer une
+> **régression de verdict** (S2-17 : Timing +34 mais count-up −78, total −44).
+> L'orchestrateur ajoute systématiquement le verdict 14 suites à sa
+> vérification indépendante (§3.4 du workflow), et l'audit l'exige dans son
+> rapport. Le reviewer du goal ne juge que la boucle, jamais l'acceptation.
+
 ### Pilotage
 
 Le reviewer du goal rend `done`, `continue` ou `blocked`. `done` ne vaut que si
