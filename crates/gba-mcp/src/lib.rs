@@ -28,7 +28,8 @@
 //!
 //! `RingBuffer` est opérationnel (vague W1) : historique borné par une
 //! capacité, rembobinage non destructif et aller-retour `serde`. Le
-//! désassembleur et le serveur MCP restent à livrer dans les tickets suivants.
+//! désassembleur est amorcé par des signatures non fonctionnelles (vague W3) ;
+//! l'implémentation et le serveur MCP restent à livrer dans les tickets suivants.
 
 use std::collections::VecDeque;
 
@@ -84,4 +85,32 @@ impl<T> RingBuffer<T> {
     pub fn is_empty(&self) -> bool {
         self.states.is_empty()
     }
+}
+
+/// Amorce d'API non fonctionnelle — implémentation par le ticket S4-02.
+///
+/// La dépendance `gba-cpu` est déjà déclarée dans `crates/gba-mcp/Cargo.toml` :
+/// l'implémentation déléguera à son décodeur pur (`decode_arm`) pour garantir
+/// la cohérence entre le désassemblage affiché et l'instruction exécutée.
+///
+/// Fonction pure, sans état ni horloge système ; la chaîne renvoyée est
+/// volontairement un stub déterministe : aucun mnémonique n'est décodé à ce
+/// stade, afin que les contrats TDD restent rouges une fois activés.
+pub fn disassemble_arm(word: u32) -> String {
+    let _ = word;
+    String::from("<stub>")
+}
+
+/// Amorce d'API non fonctionnelle — implémentation par le ticket S4-02.
+///
+/// La dépendance `gba-cpu` est déjà déclarée dans `crates/gba-mcp/Cargo.toml` :
+/// l'implémentation déléguera à son décodeur pur (`decode_thumb`) pour garantir
+/// la cohérence entre le désassemblage affiché et l'instruction exécutée.
+///
+/// Fonction pure, sans état ni horloge système ; la chaîne renvoyée est
+/// volontairement un stub déterministe : aucun mnémonique n'est décodé à ce
+/// stade, afin que les contrats TDD restent rouges une fois activés.
+pub fn disassemble_thumb(halfword: u16) -> String {
+    let _ = halfword;
+    String::from("<stub>")
 }
