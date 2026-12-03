@@ -19,6 +19,9 @@ cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulati
   d'improviser.
 - Rappelle le périmètre concerné (`docs/AGENTS.md`) avant de lancer qui que ce
   soit.
+- **Preflight de cadrage :** vérifie `.opencode/agents/` et `AGENTS.md` dans le
+  worktree courant avant tout dispatch. Échec → message renvoyant à
+  `ADR-005` §Décision 4, sans proposer de contournement.
 
 ## 2. Spécification exécutable (TDD — AVANT tout code)
 
@@ -57,6 +60,27 @@ ou **`@dev-mcp`**. Le protocole complet est dans `docs/AGENTS.md`
   ```bash
   git worktree add -b feat/<crate>-<sujet> <worktree> main
   ```
+
+### 3.1.1. Preflight avant le dispatch
+
+Avant de lancer le sous-agent, et **de nouveau juste avant l'étape 3** si le
+worktree a pu changer, vérifie dans le worktree :
+
+```bash
+test -d .opencode/agents/ || { echo "ERREUR : .opencode/agents/ absent du worktree — recréer le worktree après la fusion de la branche qui apporte les agents (ADR-005 §Décision 4)."; exit 1; }
+test -f AGENTS.md || { echo "ERREUR : AGENTS.md absent du worktree — même correction (ADR-005 §Décision 4)."; exit 1; }
+git fetch origin
+branche=$(git symbolic-ref -q --short HEAD) || { echo "ERREUR : HEAD détaché — matérialiser la branche feat/… depuis un origin/main à jour (ADR-005 §Décision 4)."; exit 1; }
+case "$branche" in
+  feat/*|fix/*) ;;
+  *) echo "ERREUR : branche '$branche' inattendue pour l'implémentation (ADR-005 §Décision 4)."; exit 1 ;;
+esac
+git merge-base --is-ancestor origin/main HEAD || { echo "ERREUR : la branche ne contient pas les contrats TDD fusionnés à l'étape 2 — refaire la branche depuis origin/main après fetch (ADR-005 §Décision 4)."; exit 1; }
+```
+
+Aucun contournement (`sed -i`, copie manuelle des agents) n'est proposé : la
+création du worktree reste une décision humaine. Les messages d'erreur ne
+recopient pas la recette de l'ADR, ils y renvoient.
 
 ### 3.2. Brief prescriptif au sous-agent
 
