@@ -126,8 +126,10 @@ fn multiply_wait(rs: u32, signed: bool, base: u64) -> u64 {
 /// compense le premier accès non séquentiel.
 ///
 /// `s_data` porte `S32` de la région de données et `penalty_data` son
-/// `N32 − S32`, tous deux servis par le bus. Le **masque vide** est le cas
-/// spécial mGBA : un accès compté `16`, sans le `+1` de fin de LDM.
+/// `N32 − S32`, tous deux servis par le bus. Le **masque vide** est passé
+/// avec `count = 16` (16 accès effectifs dans `LDM_LOOP`/`STM_LOOP`,
+/// `GBATEK` § LDM/STM) et paie le `+1` de fin de boucle comme le LDM —
+/// contrat A6 : `LDM = 1+16+1+2 = 20`, `STM = 1+16+1 = 18` en IWRAM.
 fn block_loop_wait(load: bool, empty: bool, count: u32, s_data: u64, penalty_data: u64) -> i64 {
     let s = i64::try_from(s_data).unwrap_or(i64::MAX);
     let penalty = i64::try_from(penalty_data).unwrap_or(i64::MAX);
@@ -135,7 +137,7 @@ fn block_loop_wait(load: bool, empty: bool, count: u32, s_data: u64, penalty_dat
     0_i64
         .saturating_sub(penalty)
         .saturating_add(n.saturating_mul(s.saturating_add(1)))
-        .saturating_add(i64::from(load && !empty))
+        .saturating_add(i64::from(load || empty))
 }
 
 /// **Plafond de compensation du buffer de prefetch** sur un bloc LDM/STM
@@ -767,7 +769,11 @@ impl<B: Bus> Cpu<B> {
         // par mot : `LDM = n+1` / `STM = n` en IWRAM, compensation du buffer
         // bornée en ROM prefetch. Les accès sont donc **spéculatifs** ici —
         // `Bus::take_access_cycles` ne doit rien ajouter pour ce bloc.
-        let cycles = self.block_transfer_cycles(load, list == 0, count, first, fetch);
+        // GBATEK : une liste vide transfère **16** mots (les 16 accès de
+        // `LDM_LOOP`/`STM_LOOP`) — `count` reste à 0 pour le quirk de
+        // write-back `0x40` ci-dessus, mais le coût est calculé sur 16.
+        let effectif = if list == 0 { 16 } else { count };
+        let cycles = self.block_transfer_cycles(load, list == 0, effectif, first, fetch);
         self.bus.set_speculative(true);
 
         if list == 0 {
@@ -2794,9 +2800,9 @@ mod tests {
         assert_eq!(block_loop_wait(true, false, 6, 0, 0), 7);
         assert_eq!(block_loop_wait(false, false, 1, 0, 0), 1);
         assert_eq!(block_loop_wait(false, false, 6, 0, 0), 6);
-        // Masque vide : un seul accès compté 16, sans le `+1` LDM.
-        assert_eq!(block_loop_wait(true, true, 16, 0, 0), 16);
-        assert_eq!(block_loop_wait(false, true, 16, 0, 0), 16);
+        // Masque vide : 16 accès + le `+1` de fin de boucle (A6).
+        assert_eq!(block_loop_wait(true, true, 16, 0, 0), 17);
+        assert_eq!(block_loop_wait(false, true, 16, 0, 0), 17);
     }
 
     /// S2-17 : quand les **données** sont en ROM, le prix d'amorce est
