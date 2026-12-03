@@ -30,9 +30,10 @@ Périmètres disjoints : `gba-ppu` relève de `@dev-media`, `gba-mcp` de
 - `p3_etat_serialisable` : aller-retour `serde` de l'état du PPU conserve le
   tampon et la VRAM.
 
-API supposée : `Ppu::default()`, `vram_mut() -> &mut [u8]`,
-`render_scanline(y: u16) -> [u16; SCREEN_WIDTH]`, `framebuffer()`, type d'état
-dérivant `Serialize` + `Deserialize`. `@dev-media` peut ajouter
+API supposée : `Ppu::default()`, `vram()` / `vram_mut() -> &mut [u8]`,
+`render_scanline(y: u16) -> Vec<u16>` (remplit aussi le framebuffer interne),
+`framebuffer() -> &[u16]`, type d'état dérivant `Serialize` + `Deserialize`.
+`@dev-media` peut ajouter
 `serde = { workspace = true }` dans `crates/gba-ppu/Cargo.toml` (son périmètre).
 Aucune modification de `crates/gba-core/`.
 

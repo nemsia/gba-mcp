@@ -248,7 +248,9 @@ dependencies = [
  "gba-cli",
  "gba-core",
  "gba-cpu",
+ "gba-mcp",
  "gba-mem",
+ "gba-ppu",
  "serde",
  "serde_json",
 ]
@@ -276,6 +278,7 @@ name = "gba-ppu"
 version = "0.1.0"
 dependencies = [
  "gba-core",
+ "serde",
 ]
 
 [[package]]
