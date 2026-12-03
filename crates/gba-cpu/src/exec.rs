@@ -41,6 +41,30 @@ const CYCLES_PER_INSTRUCTION: u64 = 1;
 /// (1 + 45 + 24), « BIOS Sqrt 3 » **1137** = 4 + 3 + (1 + 45 + 1084).
 const BASE_HLE_SWI: u64 = 45;
 
+/// **Surcoût du chemin SWI réel** pour `CpuSet` (0x0B) et `CpuFastSet`
+/// (0x0C) — S2-21. mGBA `src/gba/bios.c`, `GBASwi16`, route ces deux cas
+/// vers `ARMRaiseSWI(cpu); return;` (comme 02/04/05) : la **vraie** routine
+/// `src/gba/hle-bios.s` est exécutée (`swiTable[0x0B]` / `[0x0C]`), et non
+/// le raccourci HLE du bloc `if (!useStall)` facturé par [`BASE_HLE_SWI`].
+///
+/// Décompte dérivé (région BIOS : `N32/S32 = 0`) :
+/// - `ARMRaiseSWI = ARMWritePC(08h)` : **2** ;
+/// - `swiBase` : les **7 `nop`** = **7**, `movne lr,pc` = **1**,
+///   `bxne r12` = **1 + 2** de son `ARMWritePC` = **3**,
+///   `swieq 0xF00000` non pris = **1** ;
+/// - retour de la routine `CpuFastSet` : `ldmfd sp!, {r4-r10, pc}` écrit
+///   `PC` et paie son propre `ARMWritePC` = **2** (vers l'épilogue de
+///   `swiBase`) — terme absent du chemin HLE.
+///
+/// Soit `2 + 7 + 1 + 3 + 1 + 2 = 16`, ce qui porte le coût fixe de `45` à
+/// **61** (`61 − 45 = 16`, uniformément en ARM/Thumb et sur les deux SWI).
+/// Ancrage matériel (`roms/mgba-suite/src/timing.c`, colonne « CpuSet »
+/// exécutée par `swi $0xC0000`, harnais soustrait) : **3390** en ARM/IWRAM
+/// = `1 + 61 + 0 + 0x100×13`, **3411** en ARM/ROM `0000` =
+/// `1 + 61 + 21 + 0x100×13`. Valeur dérivée du matériel, non calée sur un
+/// verdict de suite.
+const SURCOUT_CHEMIN_REEL: u64 = 2 + 7 + 1 + 3 + 1 + 2;
+
 /// Limite haute de la région BIOS (16 Ko) pour le suivi de la région
 /// d'exécution (protection BIOS — ADR-004 §2).
 const BIOS_EXEC_LIMIT: u32 = 0x4000;
@@ -1615,15 +1639,17 @@ impl<B: Bus> Cpu<B> {
     /// (Δ 260) ; « BIOS Sqrt 3 » ARM/ROM = **1192** ; Thumb/IWRAM « BIOS
     /// Sqrt » = **104**.
     ///
-    /// **Résidu connu et documenté** : `CpuSet`/`CpuFastSet` prennent chez
-    /// mGBA le chemin `ARMRaiseSWI` + **vrai** routine BIOS (61 cycles
-    /// fixes, mesurés) là où la base `45` est une approximation du chemin
-    /// sans stall : la colonne « CpuSet » reste **16 cycles courte** (3437
-    /// au lieu de 3453, 3381 au lieu de 3397…), **uniformément** sur les 20
-    /// colonnes et les deux modes. Les contrats B3 ne pinçant que des
-    /// **deltas**, ce résidu est assumé : le couvrir exigerait une seconde
-    /// constante dérivée d'un comptage d'instructions `hle-bios.s`, non
-    /// d'un ajustement empirique (règle du projet).
+    /// **Chemin réel de `CpuSet`/`CpuFastSet` (S2-21)** : mGBA route ces deux
+    /// SWI (0x0B/0x0C) vers `ARMRaiseSWI` + la **vraie** routine `hle-bios.s`,
+    /// là où la base [`BASE_HLE_SWI`] approxime le chemin sans stall. Le
+    /// surcoût dérivé du dispatch ([`SURCOUT_CHEMIN_REEL`] : `ARMRaiseSWI`,
+    /// 7 `nop`, `bxne r12`, `swieq` non pris, `ARMWritePC` du retour de la
+    /// routine) est donc ajouté au fixe pour ces deux numéros seulement :
+    /// `45 + 16 = 61`. L'oracle
+    /// `timing.c` donne alors `1 + 61 + [0|21] + 0x100×13` = **3390** en
+    /// ARM/IWRAM et **3411** en ARM/ROM `0000`. Les autres SWI (02/04/05,
+    /// mathématiques, neutre) conservent la base `45` et le chemin décrit
+    /// ci-dessus ; `bus_copy`, les waitstates et le prefetch sont inchangés.
     ///
     /// Les trois attentes (02/04/05) sont un **fast-forward en une
     /// instruction** (ADR-004 §3) : le temps est sauté par
@@ -1777,14 +1803,19 @@ impl<B: Bus> Cpu<B> {
         //   cf. [`Bus::branch_refill_cycles`] vecteur `08h`) ; le corps
         //   réel de la routine (dont la boucle d'attente) est remplacé par
         //   le fast-forward S2-07 ;
-        // - **tous les autres** (dont CpuSet/CpuFastSet, `_ => {}` et les
-        //   SWI mathématiques) : la constante `45` du bloc
-        //   `if (!useStall)` de mGBA. Le rechargement d'entrée vers le
-        //   vecteur `08h` n'y est **plus** facturé (ancrage « entrée » du
-        //   cadrage §2.3, vérifié : mGBA ne l'applique qu'au chemin à
-        //   stall, où il est déjà absorbé par `45 + stall`).
+        // - **0x0B/0x0C** (CpuSet/CpuFastSet, S2-21) : mGBA les route aussi
+        //   vers `ARMRaiseSWI`, mais exécute la **vraie** routine BIOS au
+        //   lieu du raccourci HLE : `45 + SURCOUT_CHEMIN_REEL` = `61` (cf.
+        //   la constante et sa dérivation en tête de module) ;
+        // - **tous les autres** (`_ => {}` et les SWI mathématiques) : la
+        //   constante `45` du bloc `if (!useStall)` de mGBA. Le rechargement
+        //   d'entrée vers le vecteur `08h` n'y est **plus** facturé (ancrage
+        //   « entrée » du cadrage §2.3, vérifié : mGBA ne l'applique qu'au
+        //   chemin à stall, où il est déjà absorbé par `45 + stall`).
         let fixe = if matches!(number, 0x02 | 0x04 | 0x05) {
             self.bus.branch_refill_cycles(0x0000_0008, false)
+        } else if number == 0x0B || number == 0x0C {
+            BASE_HLE_SWI.saturating_add(SURCOUT_CHEMIN_REEL)
         } else {
             BASE_HLE_SWI
         };
