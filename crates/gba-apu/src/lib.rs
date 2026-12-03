@@ -17,28 +17,35 @@
 //!
 //! Canal 1 PSG (onde carrée, ticket S4-03) opérationnel : les registres
 //! `SOUND1CNT_*` pilotent le duty, la fréquence et le redémarrage de phase.
-//! L'échantillonnage est une fonction pure des cycles écoulés, sans allocation.
+//! L'échantillonnage est une fonction pure de la **phase absolue** sérialisée,
+//! sans allocation. La position dans la demi-période et la polarité en sont
+//! dérivées, si bien qu'un aller-retour `serde` conserve exactement la suite
+//! d'échantillons à venir, sans champ reconstruit.
 //!
 //! **Dettes documentées** (hors contrats S4-03) : l'enveloppe (`SOUND1CNT_H`
 //! bits 8-15), le balayage (`SOUND1CNT_L`), la longueur, les canaux 2 à 4 et
 //! les FIFO Direct Sound ne sont pas encore modélisés ; l'amplitude reste
-//! normalisée en attendant le mixage et le contrôle de volume. La polarité
-//! (alternance des demi-périodes) est reconstruite à l'état initial lors d'une
-//! restauration : dette Time-Travel documentée, voir le champ `polarite`.
+//! normalisée en attendant le mixage et le contrôle de volume.
 
 /// Amplitude normalisée du signal PSG, en attendant le mixage final.
 const AMPLITUDE: i16 = 4096;
 
-/// État de l'APU : registres et phase du canal 1 (PSG à onde carrée).
+/// État de l'APU : registres et phase absolue du canal 1 (PSG à onde carrée).
 ///
 /// Adresses GBATEK : `SOUND1CNT_L` = `0x0400_0060`, `SOUND1CNT_H` =
 /// `0x0400_0062`, `SOUND1CNT_X` = `0x0400_0064`.
 ///
-/// `phase` est la position dans la demi-période courante, en cycles depuis le
-/// dernier redémarrage ; elle est sérialisée. `polarite` est l'alternance des
-/// demi-périodes successives : elle est volontairement reconstruite à l'état
-/// de redémarrage lors d'une désérialisation, afin qu'une restauration
-/// rejoue exactement la séquence d'échantillons conventionnelle (contrat ap5).
+/// `phase_abs` compte les cycles écoulés depuis le dernier redémarrage, bornés
+/// modulo la période complète `2 * 8 * (2048 - x)`. Tout état matériel est
+/// sérialisé : aucun champ n'est exclu ni reconstruit à la désérialisation.
+/// De `phase_abs` on dérive en lecture seule :
+///
+/// - la position dans la demi-période : `phase_abs % demi_periode` ;
+/// - la polarité (alternance des demi-périodes) : `(phase_abs / demi_periode) % 2`.
+///
+/// L'aller-retour `serde` préserve donc la totalité du générateur : les cycles
+/// futurs produisent exactement les mêmes échantillons avant et après
+/// restauration.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Apu {
@@ -51,13 +58,9 @@ pub struct Apu {
     /// `SOUND1CNT_X` (NR13/NR14) — fréquence (bits 0-10) et redémarrage
     /// (bit 15), adresse `0x0400_0064`.
     sound1cnt_x: u16,
-    /// Position dans la demi-période, en cycles (sérialisée).
-    phase: u64,
-    /// Alternance des demi-périodes : `false` sur la première après
-    /// redémarrage, inversée à chaque nouvelle demi-période. Fraction du
-    /// générateur non persistée (dette Time-Travel documentée ci-dessus).
-    #[serde(skip)]
-    polarite: bool,
+    /// Cycles depuis le dernier redémarrage, modulo la période complète.
+    /// Sérialisé comme n'importe quel autre champ d'état matériel.
+    phase_abs: u64,
 }
 
 impl Apu {
@@ -69,7 +72,7 @@ impl Apu {
     /// Stocke une écriture 16 bits dans le registre GBATEK correspondant.
     ///
     /// Une écriture de `SOUND1CNT_X` avec le bit 15 à 1 redémarre la phase
-    /// du canal 1. Toute adresse inconnue est ignorée.
+    /// absolue du canal 1. Toute adresse inconnue est ignorée.
     pub fn write16(&mut self, addr: u32, value: u16) {
         match addr {
             0x0400_0060 => self.sound1cnt_l = value,
@@ -77,8 +80,7 @@ impl Apu {
             0x0400_0064 => {
                 self.sound1cnt_x = value;
                 if value & 0x8000 != 0 {
-                    self.phase = 0;
-                    self.polarite = false;
+                    self.phase_abs = 0;
                 }
             }
             _ => {}
@@ -109,30 +111,29 @@ impl Apu {
         }
     }
 
-    /// Avance la phase du canal 1 de `cycles` cycles.
+    /// Avance la phase absolue du canal 1 de `cycles` cycles.
     ///
-    /// Les franchissements de demi-période inversent la polarité ; le modulo
-    /// est calculé sur la demi-période courante pour rester borné même si la
-    /// fréquence change sans redémarrage.
+    /// Le modulo est calculé sur la période complète : la position dans la
+    /// demi-période et la polarité sont dérivées en lecture seule par
+    /// [`Apu::sample`], sans état auxiliaire à maintenir ni à restaurer.
     pub fn step(&mut self, cycles: u64) {
-        let demi_periode = self.demi_periode_cycles();
-        let avance = cycles % (2 * demi_periode);
-        let total = self.phase + avance;
-        if (total / demi_periode) % 2 == 1 {
-            self.polarite = !self.polarite;
-        }
-        self.phase = total % demi_periode;
+        let periode = 2 * self.demi_periode_cycles();
+        self.phase_abs = self.phase_abs.wrapping_add(cycles % periode) % periode;
     }
 
     /// Échantillon audio courant du canal 1 : `+A`/`-A` selon le duty et la
     /// polarité de la demi-période en cours.
     ///
-    /// Fonction pure de la phase et des registres : aucun état modifié,
-    /// aucune allocation, déterminisme strict.
+    /// La position dans la demi-période vaut `phase_abs % demi_periode` et la
+    /// polarité `(phase_abs / demi_periode) % 2`. Fonction pure de la phase et
+    /// des registres : aucun état modifié, aucune allocation, déterminisme
+    /// strict.
     pub fn sample(&self) -> i16 {
         let demi_periode = self.demi_periode_cycles();
-        let haut = self.phase < self.cycles_haut(demi_periode);
-        if haut != self.polarite {
+        let position = self.phase_abs % demi_periode;
+        let polarite = (self.phase_abs / demi_periode) % 2 == 1;
+        let haut = position < self.cycles_haut(demi_periode);
+        if haut != polarite {
             AMPLITUDE
         } else {
             -AMPLITUDE
