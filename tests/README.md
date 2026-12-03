@@ -197,6 +197,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 
 | Test | Statut |
 | :--- | :--- |
+| `apu_psg.rs` | GREEN (5 passed, 0 ignored) |
 | `cli_headless.rs` | GREEN (6 passed, 0 ignored) |
 | `contract_bus.rs` | GREEN (5 passed, 0 ignored) |
 | `cpu_armwrestler.rs` | WIP (1 ignored) |
@@ -217,6 +218,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `cpu_swi_nested_depth.rs` | GREEN (1 passed, 0 ignored) |
 | `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
+| `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
 | `mcp_ring_buffer.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
@@ -238,6 +240,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
 | `mem_waitstates.rs` | GREEN (8 passed, 0 ignored) |
+| `ppu_mode0.rs` | GREEN (4 passed, 0 ignored) |
 | `ppu_mode3.rs` | GREEN (3 passed, 0 ignored) |
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
@@ -251,7 +254,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | :--- | :--- | :--- |
 | Memory tests | 1552/1552 | 1552/1552 |
 | I/O read tests | 130/130 | 130/130 |
-| Timing tests | 1582/2020 | 1587/2020 |
+| Timing tests | 1587/2020 | 1587/2020 |
 | Timer count-up tests | 450/936 | 450/936 |
 | Timer IRQ tests | 71/90 | 71/90 |
 | Shifter tests | 140/140 | 140/140 |
@@ -263,9 +266,9 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | SIO timing tests | 0/8 | 0/8 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 5950/7002 | 5955/7002 |
+| **TOTAL** | 5955/7002 | 5955/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 2fc46a218275a8856e121b3d30bfb0ce75fd4ae8349d6a8387f04db642290694 -->
+<!-- VERDICT:SHA256 4cf7efdde82d23a1ce5f3d84260e8200667189e301acca47d23642616274d464 -->
 
 <!-- LEDGER:END -->

@@ -110,7 +110,6 @@ fn sans_commentaires(source: &str) -> String {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m0_selection_du_mode_sans_toucher_au_framebuffer() {
     let mut ppu = Ppu::default();
     assert_eq!(
@@ -150,7 +149,6 @@ fn m0_selection_du_mode_sans_toucher_au_framebuffer() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m0_tuile_4bpp_indexe_la_ram_de_palette() {
     let mut ppu = Ppu::default();
     preparer_mode0(&mut ppu);
@@ -169,7 +167,6 @@ fn m0_tuile_4bpp_indexe_la_ram_de_palette() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m0_defilement_bg0_sans_reallocation_du_framebuffer() {
     let mut ppu = Ppu::default();
     preparer_mode0(&mut ppu);
@@ -213,7 +210,6 @@ fn m0_defilement_bg0_sans_reallocation_du_framebuffer() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn m0_garde_serde_et_source_saine() {
     let mut ppu = Ppu::default();
     preparer_mode0(&mut ppu);

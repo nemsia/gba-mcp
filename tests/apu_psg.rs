@@ -114,7 +114,6 @@ fn corps_fonction<'a>(source: &'a str, signature: &str) -> &'a str {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ap1_registres_gbatek_pilotent_le_canal_1() {
     let mut apu = Apu::new();
     // Duty 2 = 50 % ; fréquence 1920, redémarrage au bit 15 de SOUND1CNT_X.
@@ -138,7 +137,6 @@ fn ap1_registres_gbatek_pilotent_le_canal_1() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ap2_demi_periode_50_pourcent_determinee_par_la_frequence() {
     let mut apu = Apu::new();
     configurer(&mut apu, 2, FREQUENCY);
@@ -167,7 +165,6 @@ fn ap2_demi_periode_50_pourcent_determinee_par_la_frequence() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ap3_bits_de_frequence_de_sound1cnt_x() {
     let mut lent = Apu::new();
     // x = 1920 -> 2048 - x = 128 -> demi-periode 1024 cycles.
@@ -192,7 +189,6 @@ fn ap3_bits_de_frequence_de_sound1cnt_x() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ap4_duty_de_sound1cnt_h() {
     let mut formes: Vec<Vec<i16>> = Vec::new();
     for duty in 0..4_u16 {
@@ -232,7 +228,6 @@ fn ap4_duty_de_sound1cnt_h() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ap5_garde_serde_et_chemin_d_echantillonnage_sans_allocation() {
     let mut apu = Apu::new();
     configurer(&mut apu, 2, FREQUENCY);
