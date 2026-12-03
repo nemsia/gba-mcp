@@ -4,13 +4,20 @@
 set -uo pipefail
 
 VERDICT_FILE=""
+VERDICT_AVANT=""
+LEDGER_FILE="tests/README.md"
 while (( $# > 0 )); do
   case "$1" in
     --verdict) VERDICT_FILE="${2:-}"; shift 2 ;;
     --verdict=*) VERDICT_FILE="${1#*=}"; shift ;;
+    --verdict-avant) VERDICT_AVANT="${2:-}"; shift 2 ;;
+    --verdict-avant=*) VERDICT_AVANT="${1#*=}"; shift ;;
+    --ledger) LEDGER_FILE="${2:-}"; shift 2 ;;
+    --ledger=*) LEDGER_FILE="${1#*=}"; shift ;;
     -h|--help)
-      printf 'Usage : %s [--verdict <fichier>]\n' "$0"
-      printf 'Le fichier de verdict doit contenir le tableau avant/après, TOTAL et PC final.\n'
+      printf 'Usage : %s [--verdict <fichier> --verdict-avant <fichier> [--ledger <artefact>]]\n' "$0"
+      printf 'Les deux journaux de verdict (avant, après) sont exigés dès que --verdict est fourni.\n'
+      printf 'L artefact est contrôlé par tests/tools/update_ledger.py --check (défaut : tests/README.md).\n'
       exit 0
       ;;
     *)
@@ -85,26 +92,26 @@ chk_liens_adr() {
 }
 
 chk_verdict() {
-  local manque="" lignes
   if [[ -z "$VERDICT_FILE" ]]; then
     printf 'aucun fichier de verdict fourni (--verdict <fichier>)'
     return 2
   fi
-  if [[ ! -r "$VERDICT_FILE" ]]; then
-    printf 'fichier de verdict illisible : %s' "$VERDICT_FILE"
-    return 1
+  local sortie code diagnostic
+  sortie=$(python3 tests/tools/update_ledger.py --check \
+    --verdict "$VERDICT_FILE" --verdict-avant "$VERDICT_AVANT" \
+    --readme "$LEDGER_FILE" 2>&1)
+  code=$?
+  if (( code == 0 )); then
+    return 0
   fi
-  grep -q 'TOTAL' "$VERDICT_FILE" || manque="$manque TOTAL"
-  grep -q 'PC final' "$VERDICT_FILE" || manque="$manque PC final"
-  lignes=$(grep -cE '^\|[[:space:]]*[0-9]+[[:space:]]*\|' "$VERDICT_FILE" || true)
-  if (( lignes < 2 )); then
-    manque="$manque tableau avant/après"
+  diagnostic=$(printf '%s\n' "$sortie" | grep -m1 -E ':[0-9]+ : ' || true)
+  if [[ -z "$diagnostic" ]]; then
+    printf '%s:0 : contrôle de provenance indisponible (code %s)' \
+      "${LEDGER_FILE##*/}" "$code"
+  else
+    printf '%s' "$diagnostic"
   fi
-  if [[ -n "$manque" ]]; then
-    printf 'preuves absentes :%s' "$manque"
-    return 1
-  fi
-  return 0
+  return 1
 }
 
 chk_tag_collision() {

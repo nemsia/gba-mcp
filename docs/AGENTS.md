@@ -75,7 +75,9 @@ pour un livrable meilleur sans elle).
 **de nouveau par l'orchestrateur** à l'étape 4 — le rapport du sous-agent ne
 remplace jamais ce re-run. `gate.sh` et la CI restent les **seuls juges**. La
 gate de release `scripts/release_check.sh` consolide ces preuves avant la porte
-humaine (`workflow/quality-gates.md` §4).
+humaine (`workflow/quality-gates.md` §4). Ce gate exige les deux journaux de
+verdict dès qu'un verdict est fourni et renvoie à la section LEDGER générée dans
+`tests/README.md`, sans recopier de valeurs dans la prose.
 
 > **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
 > de référence `ref_mgba_suite` (`GBA_REF_ROMS=1`), qui est la seule à mesurer

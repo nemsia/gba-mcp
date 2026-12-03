@@ -92,8 +92,12 @@ Avant la porte humaine de fusion, `scripts/release_check.sh` consolide l'état
 du dépôt :
 
 ```bash
-./scripts/release_check.sh [--verdict <fichier>]
+./scripts/release_check.sh [--verdict <journal_apres> --verdict-avant <journal_avant> [--ledger <artefact>]]
 ```
+
+Sans `--verdict`, le contrôle de verdict rend `N/A`. Dès que `--verdict` est
+fourni, `--verdict-avant` est exigé : un journal unique ne prouve pas
+l'authenticité du tableau. `--ledger` défaut : `tests/README.md`.
 
 Le script est **read-only** : aucune modification, aucun push, aucun tag, aucune
 fusion. Chaque contrôle est affiché par son **nom** avec `OK`, `FAIL` ou `N/A`
@@ -103,14 +107,20 @@ uniquement lorsqu'aucun contrôle n'est en `FAIL`.
 Contrôles : arbre git propre · branche `main` · `scripts/gate.sh` à 0 (le
 script est consommé, ses contrôles ne sont pas dupliqués) · absence de
 `#[ignore = "WIP"]` résiduel · liens ADR résolus · **verdict 14 suites
-consigné** (tableau avant/après, `TOTAL`, `PC final`) · absence de collision
-de tag · cohérence des versions. Sans `--verdict`, ce dernier contrôle rend
-`N/A (aucun fichier de verdict fourni)` : l'orchestrateur joint la sortie réelle
-du verdict à la PR, jamais une valeur inventée.
+consigné** · absence de collision de tag · cohérence des versions. Ce dernier
+contrôle délègue à `python3 tests/tools/update_ledger.py --check` : la
+dérivation du tableau, du `TOTAL`, du `PC final` et la comparaison à l'artefact
+ont une source unique, sans tableau recopié ni compteur codé en dur ici. Tout
+diagnostic suit `<fichier>:<ligne> : <raison>` et est propagé sous la forme
+`verdict 14 suites consigné : FAIL (<fichier>:<ligne> : <raison>)`.
 
-Le ledger de tests est régénéré par `python3 tests/tools/update_ledger.py`
-(section délimitée dans `tests/README.md` ; statuts et verdict dérivés des
-sorties réelles, `UNKNOWN` sans preuve).
+Le générateur insère un marqueur `<!-- VERDICT:SHA256 ... -->` calculé sur les
+**octets bruts** des deux journaux, dans l'ordre avant puis après, avec
+longueurs préfixées : mêmes journaux ⇒ sortie octet pour octet identique, un
+seul octet modifié ⇒ marqueur différent. Le bloc des statuts de tests n'est
+comparé que si `--tests-log` est fourni ; sans preuve, l'artefact porte
+`UNKNOWN`. Le mode sans `--check` régénère la section délimitée de
+`tests/README.md` en préservant la zone humaine.
 
 ---
 
