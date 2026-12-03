@@ -93,6 +93,7 @@ gba-mem = { workspace = true } # tests de la carte mémoire (tests/mem_map.rs)
 gba-cpu = { workspace = true } # tests d'acceptation CPU (registres, décodeurs)
 gba-ppu = { workspace = true } # contrats TDD de la vague W1 (tests/ppu_mode3.rs)
 gba-mcp = { workspace = true } # contrats TDD de la vague W1 (tests/mcp_ring_buffer.rs)
+gba-apu = { workspace = true } # contrats TDD de la vague W3 (tests/apu_psg.rs)
 serde = { workspace = true } # dérive Serialize/Deserialize dans les fixtures de tests
 serde_json = { workspace = true }
 criterion = { workspace = true }
