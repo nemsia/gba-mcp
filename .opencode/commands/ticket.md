@@ -42,10 +42,14 @@ dans `docs/AGENTS.md` §Boucle goal.
   **worktree** — c'est ce qui évite les collisions de branche.
 - L'outil natif `worktree_create({name:"feat/<crate>-<sujet>"})` crée le
   répertoire (retourné dans `directory`) mais **pas de branche** (HEAD détaché,
-  vérifié sur OpenCode v2.4.2). Matérialise donc la branche :
+  vérifié sur OpenCode v2.4.2). **Fais d'abord un `fetch`** : juste après la
+  fusion humaine de l'étape 2, le `origin/main` local est encore périmé — sans
+  fetch, la branche `feat/*` partirait d'un `main` **sans les contrats TDD**
+  fraîchement fusionnés. Matérialise ensuite la branche **depuis `origin/main`** :
 
   ```bash
-  git -C <worktree> switch -c feat/<crate>-<sujet>
+  git -C <worktree> fetch origin
+  git -C <worktree> switch -c feat/<crate>-<sujet> origin/main
   ```
 
   Fallback si l'outil natif échoue ou si le chemin ne convient pas :
@@ -57,11 +61,21 @@ dans `docs/AGENTS.md` §Boucle goal.
 ### 3.2. Session dev au bon endroit
 
 Crée la session dans le worktree avec l'agent lu au backlog à l'étape 1
-(`dev-core`, `dev-media` ou `dev-mcp`) :
+(`dev-core`, `dev-media` ou `dev-mcp`) et **un modèle explicitement choisi** :
 
 ```bash
-opencode api post /api/session --data '{"location":{"directory":"<worktree>"},"agent":"dev-core","title":"impl <id>"}'
+opencode api post /api/session --data '{"location":{"directory":"<worktree>"},"agent":"dev-core","model":{"id":"<modelID>","providerID":"<providerID>"},"title":"impl <id>"}'
 ```
+
+**Pourquoi le champ `model` est obligatoire dans cette recette :**
+`POST /api/session` ne hérite **pas** du modèle de la session orchestratrice.
+Sans `model`, la session prend `GET /api/model/default` (ici
+`beam-contributor` / `opencode-go`), qui peut être **refusé par la politique de
+confidentialité de l'organisation** (`provider.invalid-request`, HTTP 400) —
+le goal est alors armé mais le premier tour meurt. Choisis un modèle autorisé
+(ex. `opencode-go` / `hy4-flash` au moment de cette correction), vérifiable via
+`GET /api/model` ; la réponse de création doit confirmer
+`"model":{"id":…,"providerID":…}`.
 
 Relève **`data.id`** dans la réponse : c'est l'ID de session (`ses_…`).
 
