@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Garde-fous de code — source unique des commandes et de leur ordre.
+set -uo pipefail
 
-echo "1/5 Vérification du formatage..."
-cargo fmt --all -- --check
+OK=0
+FAIL=0
 
-echo "2/5 Vérification statique stricte (Clippy)..."
-cargo clippy --workspace --all-targets -- -D warnings
+check() {
+  local nom="$1"
+  shift
+  printf 'Contrôle : %s\n' "$nom"
+  if "$@"; then
+    printf '%s : OK\n' "$nom"
+    OK=$((OK + 1))
+  else
+    local code=$?
+    printf '%s : FAIL (code %s)\n' "$nom" "$code"
+    FAIL=$((FAIL + 1))
+  fi
+}
 
-echo "3/5 Vérification de la compilation sans fonctionnalités par défaut..."
-cargo check --workspace --no-default-features
+check "Formatage" cargo fmt --all -- --check
+check "Analyse statique Clippy" cargo clippy --workspace --all-targets -- -D warnings
+check "Compilation sans fonctionnalités par défaut" cargo check --workspace --no-default-features
+check "Tests du workspace" cargo test --workspace -- --nocapture
+check "Intégrité des branches" ./scripts/check-branch-integrity.sh
 
-echo "4/5 Exécution des tests unitaires et d'intégration..."
-cargo test --workspace -- --nocapture
-
-echo "5/5 Contrôle d'intégrité des branches feat/fix..."
-./scripts/check-branch-integrity.sh
-
-echo "SUCCÈS : Tous les garde-fous sont validés."
+printf 'Décompte calculé : %s OK, %s FAIL\n' "$OK" "$FAIL"
+if (( FAIL > 0 )); then
+  exit 1
+fi
+printf 'SUCCÈS : Tous les garde-fous sont validés.\n'

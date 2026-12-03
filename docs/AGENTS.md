@@ -73,7 +73,9 @@ pour un livrable meilleur sans elle).
 `./scripts/gate.sh` = 0 (fmt, clippy `-D warnings`, check
 `--no-default-features`, tests, **contrôle d'intégrité des branches**), exécuté
 **de nouveau par l'orchestrateur** à l'étape 4 — le rapport du sous-agent ne
-remplace jamais ce re-run. `gate.sh` et la CI restent les **seuls juges**.
+remplace jamais ce re-run. `gate.sh` et la CI restent les **seuls juges**. La
+gate de release `scripts/release_check.sh` consolide ces preuves avant la porte
+humaine (`workflow/quality-gates.md` §4).
 
 > **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
 > de référence `ref_mgba_suite` (`GBA_REF_ROMS=1`), qui est la seule à mesurer
