@@ -170,7 +170,6 @@ fn corps_methode<'a>(source: &'a str, signature: &str) -> &'a str {
 /// (ADR-004 §3), la contribution bus doit valoir `3 − 0 − 2 = 1`. Le modèle
 /// actuel donne 0 : `GBAMemoryStall(2) = −3` et `POST_BODY = 3` s'annulent.
 #[test]
-#[ignore = "WIP"]
 fn derivation_materielle_s1_depuis_la_table_timing() {
     assert_eq!(CONTRIBUTION_S1, 1, "écart d'un cycle issu de timing.c");
     let obtenu = contribution(PREFETCH_S1, PC_ROM_THUMB, true, lecture_pile);
@@ -183,7 +182,6 @@ fn derivation_materielle_s1_depuis_la_table_timing() {
 /// C2 — pénalité `S = 1` : le cycle de la table est conservé pour les deux
 /// variantes `4010` (`N = 4`) et `4014` (`N = 3`).
 #[test]
-#[ignore = "WIP"]
 fn penalite_s1_conserve_le_cycle_attendu_pour_4010_et_4014() {
     for (waitcnt, table, calibration) in [
         (PREFETCH_S1, LDRH_THUMB_4010, CALIBRATION_4010),
@@ -203,7 +201,6 @@ fn penalite_s1_conserve_le_cycle_attendu_pour_4010_et_4014() {
 /// gardent leur coût. Le différentiel `S = 1 − S = 2` doit rester exactement
 /// le cycle matériel, sans déplacer les autres colonnes.
 #[test]
-#[ignore = "WIP"]
 fn non_regression_s_superieur_a_1_et_des_acces_hors_rom() {
     for waitcnt in [PREFETCH_S2, PREFETCH_S2_N3] {
         let obtenu = contribution(waitcnt, PC_ROM_THUMB, true, lecture_pile);
@@ -230,7 +227,6 @@ fn non_regression_s_superieur_a_1_et_des_acces_hors_rom() {
 /// (`S32 = 2·S16 + 1`, deux demi-mots par mot) rend `N32 − S32 = N16 − S16` :
 /// le remplissage du buffer compense déjà la pénalité, sans règle dédiée.
 #[test]
-#[ignore = "WIP"]
 fn non_regression_arm_sans_cycle_supplementaire() {
     for (waitcnt, table, calibration) in [
         (PREFETCH_S1, LDRH_ARM_4010, CALIBRATION_ARM_4010),
@@ -256,7 +252,6 @@ fn non_regression_arm_sans_cycle_supplementaire() {
 /// chemin SWI. Les deux méthodes du modèle ne doivent contenir aucune ancre
 /// de suite, aucun accès à l'horloge système et aucune génération aléatoire.
 #[test]
-#[ignore = "WIP"]
 fn correctif_general_sans_special_casing_ni_ancre_de_score() {
     assert_eq!(
         contribution(PREFETCH_S1, PC_ROM_THUMB, true, lecture_pile),
