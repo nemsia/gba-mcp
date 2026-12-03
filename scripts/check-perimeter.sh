@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # Contrôle d'intégrité des périmètres en CI (docs/workflow/quality-gates.md §3).
 #
-# Règles :
+# Règles historiques (contraintes supplémentaires, inchangées) :
 #   1. Une branche feat/ ou fix/ ne touche JAMAIS aux contrats de gba-core
 #      (évolution via arch/* uniquement, voir docs/AGENTS.md).
 #   2. Une branche feat/ ou fix/ ne peut pas AFFAIBLIR les tests de
 #      @qa-reviewer : ajouter un #[ignore] est interdit. En revanche, retirer
 #      un #[ignore] après livraison de l'implémentation est explicitement
 #      autorisé par docs/workflow/git-workflow.md §3, étape 3.
+#
+# Règle déclarative ajoutée : sur feat/* et fix/* uniquement, le rôle est déduit
+# du segment <crate> du nom de branche, puis son champ `perimeter:` (frontmatter
+# YAML de .opencode/agents/<role>.md) est comparé au diff origin/main...HEAD.
+# `tests/` est déclaré chez les rôles @dev-* uniquement pour le retrait autorisé
+# des #[ignore] : l'ajout d'ignore et toute assertion modifiée sont déjà bloqués
+# par scripts/check-branch-integrity.sh, qui n'est pas dupliqué ici.
 set -euo pipefail
 
 BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
@@ -18,6 +25,7 @@ if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
   exit 0
 fi
 
+# Contraintes supplémentaires historiques.
 if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
   echo "ERREUR : une branche feat/ ou fix/ ne peut pas modifier crates/gba-core/."
   exit 1
@@ -28,4 +36,50 @@ if git diff origin/main...HEAD -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; 
   exit 1
 fi
 
-echo "Périmètres respectés (branche : $BRANCH_NAME)."
+# Rôle déduit de la branche (aucun motif global : un crate = un rôle propriétaire).
+case "$BRANCH_NAME" in
+  feat/cpu-*|fix/cpu-*|feat/mem-*|fix/mem-*|feat/cli-*|fix/cli-*) ROLE="dev-core" ;;
+  feat/ppu-*|fix/ppu-*|feat/apu-*|fix/apu-*|feat/app-*|fix/app-*) ROLE="dev-media" ;;
+  feat/mcp-*|fix/mcp-*) ROLE="dev-mcp" ;;
+  *)
+    echo "ERREUR : aucun rôle déclaré pour la branche '$BRANCH_NAME' (crate inconnu)."
+    exit 1
+    ;;
+esac
+
+AGENT_FILE=".opencode/agents/${ROLE}.md"
+if [[ ! -f "$AGENT_FILE" ]]; then
+  echo "ERREUR : fiche d'agent introuvable : $AGENT_FILE."
+  exit 1
+fi
+
+PERIM_LINE=$(grep -m1 '^perimeter:' "$AGENT_FILE" || true)
+if [[ -z "$PERIM_LINE" ]]; then
+  echo "ERREUR : champ 'perimeter:' absent du frontmatter de $AGENT_FILE."
+  exit 1
+fi
+
+mapfile -t PERIMETER < <(printf '%s\n' "$PERIM_LINE" | grep -oE '"[^"]+"' | tr -d '"')
+if (( ${#PERIMETER[@]} == 0 )); then
+  echo "ERREUR : périmètre vide dans $AGENT_FILE."
+  exit 1
+fi
+
+while IFS= read -r file; do
+  [[ -z "$file" ]] && continue
+  # crates/gba-core/ est déjà couvert par la contrainte historique.
+  [[ "$file" == crates/gba-core/* ]] && continue
+  autorise=0
+  for chemin in "${PERIMETER[@]}"; do
+    if [[ "$file" == "$chemin" || "$file" == "$chemin"* ]]; then
+      autorise=1
+      break
+    fi
+  done
+  if (( autorise == 0 )); then
+    echo "ERREUR : '$file' est hors du périmètre déclaré de @$ROLE (branche '$BRANCH_NAME')."
+    exit 1
+  fi
+done <<< "$CHANGED_FILES"
+
+echo "Périmètres respectés (branche : $BRANCH_NAME, rôle : @$ROLE)."

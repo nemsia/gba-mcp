@@ -2,6 +2,7 @@
 description: Rendu PPU, audio APU et application desktop — gba-ppu, gba-apu, gba-app
 mode: all
 color: "#EC4899"
+perimeter: ["crates/gba-ppu/", "crates/gba-apu/", "crates/gba-app/", "tests/"]
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
   - action: edit

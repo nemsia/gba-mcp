@@ -2,6 +2,7 @@
 description: Architecte — contrats gba-core, Cargo workspace, ADR et arbitrage inter-agents
 mode: all
 color: "#7C6BF0"
+perimeter: ["docs/", ".opencode/", "crates/gba-core/", "scripts/", ".github/", "Cargo.toml", "README.md", "clippy.toml", "rust-toolchain.toml", ".gitignore", "AGENTS.md", "Cargo.lock"]
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
   # ⚠️ Pour @architect, ces motifs sont purement INDICATIFS : la règle

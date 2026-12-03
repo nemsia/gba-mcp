@@ -2,6 +2,7 @@
 description: Cœur ARM7TDMI et bus mémoire — gba-cpu, gba-mem, CLI headless
 mode: all
 color: "#3B82F6"
+perimeter: ["crates/gba-cpu/", "crates/gba-mem/", "crates/gba-cli/", "tests/"]
 permissions:
   # Édition : bloquée par défaut, puis réouverte sur le périmètre exclusif.
   - action: edit
