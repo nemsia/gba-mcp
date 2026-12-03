@@ -65,7 +65,7 @@ La convention est au **souligné** : `cpu_armwrestler.rs`, `mem_dma.rs`, etc.
 | `cpu_swi.rs` | ✅ **15 verts** (S2-07 + S2-10 + S2-14) : `Div`/`DivArm`/`Sqrt` HLE + **`CpuSet`/`CpuFastSet`** (copie/remplissage 16/32 bits, alignements ARM7 `LDRH [pair] ROR 8`, arrondi `CpuFastSet` ×8, rejet silencieux de la source BIOS) + **`ArcTan`/`ArcTan2`** (`0x09`/`0x0A`) : **119 vecteurs** de `roms/mgba-suite/src/bios-math.c` verrouillant le polynôme Q14, les secteurs/quadrants, `r1` = rapport, `r3` (accumulateur / `0x170`), la conservation de `r2` et de `NZCV` — **suite BIOS math 292 → 615/615**. |
 | `mem_dma.rs` | ✅ **13 verts** (S2-05 + revue GBATEK S2-10 `fix/mem-dma-gbatek`, **alignés S2-19b** par la PR QA dédiée) : transferts 16/32, `count 0` = 16384 (DMA0-2) / **65536 (DMA3)**, ajustements, VBlank/HBlank one-shot vs repeat, IRQ `IF8..11`, **alignement** src/dest sur l'unité, **masques SAD/DAD** 27/28 bits, **traces de bus** sur sources BIOS/inutilisées. Les valeurs, IRQ et effacements d'enable sont désormais observés **après** l'échéance finale dérivée (`+3` setup, `2 + waitstates[src] + waitstates[dst]` par mot, `+2` pénalité `_dmaEvent`) — verts sur la base synchrone **et** sur l'implémentation datée ; **aucune assertion de valeur n'a été modifiée**. |
 | `mem_dma_values.rs` | ✅ **3 verts** (S2-19a, spec exécutable rédigée sur `test/mem-dma-values`, livrée par `feat/mem-dma-values`) : **C1** latch 16 bits **dupliqué** en 32 bits sur lecture DMA depuis la BIOS (`0xBABEBABE` + variante sans latch préalable → `0`, R2), **C2** source GamePak ROM → **incrément forcé** malgré un réglage fixe (4 mots distincts + contrôle négatif IWRAM : 4× le même mot, R3), **C3** latch **conservé** sur le double passage `R+0x10` (passe 1 ROM puis passe 2 BIOS `SAD=0x10` → `0xDEADDEAD`, R4). Observations déplacées après les échéances calculées dans le fichier (ROM N32/S32 = 7/5, EWRAM 5, IWRAM/BIOS 0) — valeurs inchangées. |
-| `cpu_dma_block.rs` | ⬜ **5 contrats `#[ignore = "WIP"]` (S2-19c, spec exécutable rédigée sur `test/cpu-dma-block`, **RED vérifié** sur `adb43f5`) : B1 blocage/`cpu_blocked`, B2 horloge de reprise (1/16 mots, IWRAM/ROM), B3 cycles comptés une fois, B4 pas de double comptage avec les waitstates, B5 reprise PC/registres — retirés uniquement par `feat/cpu-dma-block`. |
+| `cpu_dma_block.rs` | ⬜ **5 contrats `#[ignore = "WIP"]` (S2-19c, spec exécutable rédigée sur `test/cpu-dma-block`, **RED initial vérifié** sur `adb43f5`, puis **révisés par la PR QA dédiée (option A)** sur `8875d2f` — RED 5/5 rejoué, GREEN 5/5 avec le patch dev `08e8405`) : B1 `CNT_H` ne bloque pas à `now=3`, le 1ᵉʳ service à `now=4` pose le drapeau ; B2 horloge de reprise **inchangée** (1/16 mots, IWRAM/ROM) ; B3 étape bloquée = **34** cycles depuis le 1ᵉʳ service ; B4 horloge finale **identique** avec/sans `LDR` EWRAM (la durée variant) ; B5 reprise PC/registres + marqueur écrit à la reprise. Les 5 `#[ignore]` restent en place sur la branche QA ; retrait uniquement par `feat/cpu-dma-block`. |
 | `mem_dma_cycles.rs` | ⬜ **6 contrats toujours `#[ignore = "WIP"]` sur cette branche QA** (S2-19b, spec exécutable rédigée sur `test/mem-dma-cycles`) : **T1** front d'enable **daté** à `t+3`, **T2** coût par mot et contrôle négatif (échéance finale **13** pour 4 mots IWRAM→IWRAM, écart **6** — ex-11/4 non dérivables), **T3** pénalité finale `+2` si une extrémité `< ROM0`, absente ROM→ROM, **T4** `CNT_L` figé au front d'enable, **T5** lecture « bad » = latch, **T6** IRQ de fin à `at+7`. Les 6 `#[ignore]` restent retirés **uniquement** par la PR d'implémentation `feat/mem-dma-cycles` (exécution QA avec `--include-ignored`). Résidu **O-1** hors périmètre, dette S2-16. |
 | `mem_timers.rs` | ✅ **9 verts** (S2-06 + **correctif carte** `fix/mem-timer-map`) : recharge, préscaleurs, cascade, débordement → `IF 3..6`, démarrage par **écriture 32 bits** (motif `suite.gba`). Carte GBATEK `TMxCNT_H` à **+2** (pas de 4) — l'ancien pas de 8 (contrôle à +4) empêchait le moteur de voir `enable` : hang de la suite « Timer count-up ». |
 | `mem_dispstat.rs` | ✅ **8 verts** (S2-08 livré par `feat/mem-dispstat`) : drapeaux depuis l'horloge, IRQ VCount, lecture seule. |
@@ -108,6 +108,34 @@ déjà spécifiée par S2-19b, sans toucher aux implémentations :
 - Vérification : 13 + 3 + (6 avec `--include-ignored`) verts sur la base
   synchrone `68236b4` **et** avec le patch `feat/mem-dma-cycles` appliqué sur
   un worktree jetable ; `cargo fmt --all -- --check` et `gate.sh` verts.
+
+### Révision S2-19c (PR QA dédiée, option A du Chef de Projet)
+
+Le modèle initial bloquait le CPU au **front d'enable** (`dma[*].actif`) et
+faisait régresser le verdict 14 suites de **5910 → 5866/7002** (Timing 1542 →
+1498). `@dev-core` a livré le modèle mGBA-faithful au commit `08e8405` :
+`cpu_blocked() = actif && !premier`, drapeau posé au **premier service réel**
+(`GBADMAService`, `dma.c` L270) et levé à la finalisation datée
+(`GBADMAUpdate`, L255) ; `GBADMAWriteCNT_HI` (L139) ne date que `when = now+3`
+et `GBAProcessEvents` (`gba.c` L331-359) lit `cpuBlocked` **après** l'instruction
+en cours. Verdict restauré à **5910/7002**, Timing **1542**, PC `0x0800298A`
+et journal SRAM identiques. Le développeur n'ayant aucun droit sur `tests/`,
+c'est la PR QA qui réaligne les cinq contrats (les `#[ignore = "WIP"]` restent
+en place) :
+
+| Contrat | Révision |
+| :--- | :--- |
+| B1 | À la fin de l'enable (`now=3`) `cpu_blocked() == false` et le marqueur est intact ; l'instruction de setup s'exécute normalement (`0x42` écrit), le blocage devient `true` au 1ᵉʳ service (`now=4`) puis se lève à la finalisation (`38`). |
+| B2 | Horloge de reprise **inchangée** `[(8,8),(38,38),(13,13),(88,88)]` pour 1/16 mots IWRAM→IWRAM et 1/16 mots ROM→IWRAM. |
+| B3 | Écart d'enable à 1 cycle (`MOV r0,r0`, `3 → 4`) : l'étape bloquée part du 1ᵉʳ service et rapporte **34** cycles (`37−3`), au lieu de 35 (`37−2`) dans le modèle initial ; `t1−t0 == cycles`, `Cpu::cycle()` suivi. |
+| B4 | On ne compare plus la **durée** de l'étape (8 cycles avec le `STR` IWRAM, 2 avec le `LDR` EWRAM) mais l'**horloge finale `fin`** : `13` dans les deux runs (ROM→IWRAM, 1 mot). |
+| B5 | PC et registres conservés pendant le blocage, marqueur `0x42` écrit à la reprise, PC + 4 après l'instruction de reprise (le marqueur est déplacé après un écart d'un cycle). |
+
+Vérification : **RED 5/5** rejoué sur `8875d2f` (valeurs `left`/`right`
+relevées dans le doc-comment de `cpu_dma_block.rs`), **GREEN 5/5** avec le
+patch `crates/` de `08e8405` appliqué sur un worktree jetable (fichiers QA
+recopiés par-dessus) ; `cargo fmt --all -- --check` et `gate.sh` verts. Aucune
+assertion d'une autre suite n'a été modifiée.
 
 ### Reste à livrer au Sprint 2
 
@@ -154,6 +182,7 @@ déalouer en boucle : échec explicite avec le PC et le registre fautif.
 | :--- | :--- |
 | `cpu_ldm_stm.rs` | S2-17 |
 | `mem_dma_cycles.rs` | S2-19b |
+| `cpu_dma_block.rs` | S2-19c |
 
 <!-- LEDGER:HUMAN:END -->
 

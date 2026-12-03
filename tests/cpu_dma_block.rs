@@ -1,29 +1,32 @@
 //! Contrats de **blocage du CPU pendant un transfert DMA** (ticket S2-19c).
 //!
-//! Périmètre `@qa-reviewer` — spec exécutable (étape 2 du pipeline, branche
-//! `test/cpu-dma-block`) rédigée **avant** tout code d'émulation : les cinq
-//! contrats sont `#[ignore = "WIP"]`, compilent contre le trait modifié par
-//! la PR #76 (`gba-core/src/bus.rs`) et échouent sur la base actuelle parce
-//! que `Bus::cpu_blocked()` répond `false` et `Bus::tick_until_cpu_ready()`
-//! rend `0` (défauts neutres, `MemoryMap` ne surcharge pas encore ces méthodes).
-//!
-//! **RED vérifié** sur la base `adb43f5` : voir les valeurs `left`/`right`
-//! relevées dans chaque contrat ci-dessous et le compte rendu d'étape 2. Aucune
-//! assertion existante n'a été modifiée : ce fichier est nouveau, les autres
-//! suites de `tests/` sont intactes.
+//! Périmètre `@qa-reviewer` — spec exécutable (étape 2 du pipeline) rédigée
+//! **avant** tout code d'émulation, fusionnée sur `main` par la PR #78 avec
+//! cinq `#[ignore = "WIP"]`. **Révision QA (option A, PR dédiée)** : les cinq
+//! contrats sont réalignés sur le modèle mGBA-faithful livré par `@dev-core`
+//! au commit `08e8405` (`feat/cpu-dma-block`). Le développeur n'a aucun droit
+//! sur `tests/` : c'est cette PR QA qui porte les changements d'assertions.
+//! Les cinq `#[ignore = "WIP"]` restent **en place** ici : ils ne sont retirés
+//! que par la PR d'implémentation. Aucun fichier de `crates/` n'est modifié.
 //!
 //! # Oracle (source de vérité : GBATEK, mesures : mGBA)
 //!
 //! - **GBATEK** « DMA » : pendant un transfert DMA le CPU est bloqué ; il ne
 //!   décode aucune instruction tant que le transfert n'est pas achevé.
-//! - mGBA `src/gba/gba.c` `GBAProcessEvents` L331-359 :
-//!   `do { cycles = cpu->cycles; cpu->cycles = 0; nextEvent = mTimingTick(...); }
-//!   while (gba->cpuBlocked && !earlyExit); ... if (gba->cpuBlocked)
-//!   cpu->cycles = cpu->nextEvent;` — le `Scheduler` avance **seul** jusqu'à la
-//!   fin du dernier service DMA ; le CPU reprend à cette échéance, sans
-//!   décode supplémentaire.
-//! - mGBA `src/gba/dma.c` : `GBADMAService` L270 pose `cpuBlocked = true` ;
-//!   `GBADMAUpdate` L255 le remet à `false` quand plus aucun canal n'est actif.
+//! - mGBA `src/gba/dma.c` `GBADMAWriteCNT_HI` L139 : l'écriture de `CNT_H`
+//!   **ne bloque pas** le CPU ; elle date seulement le premier service à
+//!   `when = now + 3`. Le blocage au front d'enable (modèle initial) faisait
+//!   régresser le verdict 14 suites de **5910 → 5866/7002** (Timing 1542 →
+//!   1498) ; le modèle révisé le restaure à **5910/7002**, Timing **1542**,
+//!   PC final `0x0800298A` identique et journal SRAM octet pour octet égal.
+//! - mGBA `src/gba/gba.c` `GBAProcessEvents` L331-359 : `cpuBlocked` est lu
+//!   **après** l'instruction en cours. Le CPU continue donc d'exécuter
+//!   l'instruction qui suit l'enable pendant les 3 cycles de setup : à la fin
+//!   de l'enable (`now = 3`) `cpu_blocked()` est encore `false`.
+//! - mGBA `src/gba/dma.c` `GBADMAService` L270 pose `cpuBlocked = true` au
+//!   **premier mot réellement servi** (`now = 4` ici) ; `GBADMAUpdate` L255 le
+//!   lève quand plus aucun canal n'est actif (finalisation datée, pénalité
+//!   `+2` de `_dmaEvent` incluse).
 //! - Coût DMA déjà livré en S2-19b (`tests/mem_dma_cycles.rs`, **non modifié**)
 //!   : `GBADMAWriteCNT_HI` (`dma.c` L139) date le service à `t_enable + 3` ;
 //!   `GBADMAService` (`dma.c` L259+) facture `2 + waitstates[src] +
@@ -38,18 +41,25 @@
 //!
 //! `fin = 3 + [2 + N_src] + (n−1) × [2 + S_src] + 2`
 //!
-//! | Source | n | Dérivation | `cycle_fin` |
-//! | :--- | -: | :--- | -: |
-//! | IWRAM→IWRAM | 1 | `3 + (2+0+0) + 0×2 + 2` | **7** |
-//! | IWRAM→IWRAM | 16 | `3 + (2+0+0) + 15×(2+0+0) + 2` | **37** |
-//! | ROM→IWRAM | 1 | `3 + (2+5+0) + 0×(2+3+0) + 2` | **12** |
-//! | ROM→IWRAM | 16 | `3 + (2+5+0) + 15×(2+3+0) + 2` | **87** |
+//! | Source | n | Dérivation | `cycle_fin` | Horloge absolue (`t_enable = 1`) |
+//! | :--- | -: | :--- | -: | -: |
+//! | IWRAM→IWRAM | 1 | `3 + (2+0+0) + 0×2 + 2` | **7** | **8** |
+//! | IWRAM→IWRAM | 16 | `3 + (2+0+0) + 15×(2+0+0) + 2` | **37** | **38** |
+//! | ROM→IWRAM | 1 | `3 + (2+5+0) + 0×(2+3+0) + 2` | **12** | **13** |
+//! | ROM→IWRAM | 16 | `3 + (2+5+0) + 15×(2+3+0) + 2` | **87** | **88** |
 //!
 //! Aucune valeur n'est inventée : chaque attente vient des tables GBATEK /
 //! mGBA et de la formule S2-19b déjà verrouillée. Le code d'enable (`STRH`)
 //! coûte **2** cycles en IWRAM (`1` interne + `1` d'écriture I/O, N=0), donc
-//! à la fin de l'instruction d'enable `now = t_enable + 2 < t_enable + 3`
-//! (premier service) : le blocage est bien encore visible au front suivant.
+//! à la fin de l'instruction d'enable `now = t_enable + 2 = 3`, alors que le
+//! premier service n'est dû qu'à `t_enable + 3 = 4`. L'instruction qui suit
+//! l'enable s'exécute normalement dans cet écart : un `STR r5,[r4]` IWRAM
+//! coûte **2** cycles (`3 → 5`), un `MOV r0,r0` **1** cycle (`3 → 4`). Dans
+//! ce dernier montage, l'étape bloquée part du premier service (`now = 4`) et
+//! dure `37 − 3 = 34` cycles — au lieu des `37 − 2 = 35` du modèle initial
+//! qui bloquait dès la fin de l'enable. L'horloge absolue de reprise reste
+//! `t_enable + fin` dans tous les cas : le CPU récupère l'instruction de
+//! setup « gratuitement », sans décaler le service matériel.
 //!
 //! `TM0CNT_L` (Timer0, préscaleur `/1`, activé avant le code et déjà tické
 //! d'un cycle pour consommer le front d'enable du timer) donne une **seconde
@@ -58,19 +68,28 @@
 //! observée à la reprise est bien l'horloge matérielle et non le seul
 //! compteur `Cpu::cycles`.
 //!
-//! # Contrats
+//! # Contrats révisés
 //!
 //! | Id | Observable |
 //! | :--- | :--- |
-//! | **B1** | Front d'enable : `cpu_blocked() == true`, marqueur mémoire inchangé tant que le transfert n'est pas fini. |
-//! | **B2** | Horloge de reprise exacte : 1 et 16 mots, IWRAM→IWRAM et ROM→IWRAM, `scheduler.now()` **et** `TM0CNT_L`. |
-//! | **B3** | Comptabilité : `t1 − t0 == cycles retournés`, cycles déjà portés par le bus (pas de re-tick). |
-//! | **B4** | Pas de double comptage avec `take_access_cycles` : chrono identique avec/sans accès CPU avec waitstates. |
-//! | **B5** | Reprise fidèle : PC/registres conservés pendant le blocage, instruction suivante exécutée après. |
+//! | **B1** | Fin de l'enable (`now = 3`) : `cpu_blocked() == false`, marqueur encore à 0 ; l'instruction suivante s'exécute normalement (`0x42` écrit) ; le blocage devient `true` au premier service (`now = 4`) puis se lève à la finalisation (`38`). |
+//! | **B2** | Horloge de reprise **inchangée** : `[(8,8),(38,38),(13,13),(88,88)]` pour 1/16 mots IWRAM→IWRAM et 1/16 mots ROM→IWRAM, `scheduler.now()` **et** `TM0CNT_L`. |
+//! | **B3** | Comptabilité : l'étape bloquée (1ᵉʳ service à `now = 4`, fin à `38`) rapporte **34** cycles, `t1 − t0 == cycles` et `Cpu::cycle()` suivi. |
+//! | **B4** | Ne plus comparer la **durée** de l'étape (elle dépend de l'instruction jouée dans l'écart : `STR` IWRAM 2 cycles, `LDR` EWRAM 8), mais **l'horloge finale `fin`** : identique avec et sans `LDR` EWRAM. |
+//! | **B5** | Reprise : PC conservé pendant le blocage, PC + 4 après l'instruction de reprise, marqueur `0x42` écrit à la reprise ; registres conservés. |
+//!
+//! # Preuves de la révision
 //!
 //! Exécution : `cargo test --test cpu_dma_block -- --ignored --nocapture`.
-//! Les `#[ignore = "WIP"]` sont retirés **uniquement** par la PR
-//! d'implémentation `feat/cpu-dma-block` (aucune assertion à modifier).
+//! Le RED initial (PR #78, `adb43f5`) venait du défaut neutre du trait
+//! (`cpu_blocked() == false`, `tick_until_cpu_ready() == 0`). Le **RED révisé**
+//! sur la base `8875d2f` donne **5 échecs** : B1 `left: (false, 66)` /
+//! `right: (true, 66)` ; B2 `left: [(6, 6), (6, 6), (6, 6), (6, 6)]` /
+//! `right: [(8, 8), (38, 38), (13, 13), (88, 88)]` ; B3 `left: (false, 4)` /
+//! `right: (true, 4)` ; B4 `left: (false, false)` / `right: (true, true)` ;
+//! B5 `left: (false, 4)` / `right: (true, 4)`. Le **GREEN** est **5 passed /
+//! 0 failed** avec le patch `crates/` de `08e8405` appliqué sur un worktree
+//! jetable, sans modifier le worktree de développement.
 
 use gba_core::{Bus, GBA_HEADER_SIZE};
 use gba_cpu::Cpu;
@@ -112,15 +131,16 @@ const TIMER_ENABLE: u16 = 0x0080;
 /// Front 0→1 de l'enable matérialisé par une instruction CPU (pas une écriture
 /// directe du harnais) : c'est le scénario de `GBAProcessEvents`.
 const OP_ENABLE: u32 = 0xE1C2_30B0;
-/// `STR r5, [r4]` — r4 = `MARQUEUR_ADDR`, r5 = `0x42`. Instruction qui ne doit
-/// **pas** être décodée pendant le blocage (observable B1/B5).
+/// `STR r5, [r4]` — r4 = `MARQUEUR_ADDR`, r5 = `0x42`. Instruction de setup
+/// (B1) ou de reprise (B5) : elle s'exécute normalement hors blocage.
 const OP_MARQUEUR: u32 = 0xE584_5000;
-/// `ADD r0, r0, #1` — instruction de reprise (B5).
+/// `ADD r0, r0, #1` — instruction de reprise dans le montage d'origine.
 const OP_REPRISE: u32 = 0xE280_0001;
 /// `LDR r6, [r7]` — accès de données avec waitstates EWRAM (`N32 = 5`, `+2`)
 /// utilisé par B4 pour faire varier `take_access_cycles`.
 const OP_LDR_EWRAM: u32 = 0xE597_6000;
-/// `MOV r0, r0` — remplissage du pipeline (fetch à `PC + 8` en ARM).
+/// `MOV r0, r0` — remplissage du pipeline (fetch à `PC + 8` en ARM), **1 cycle**
+/// en IWRAM : montage B3/B5 où l'écart d'enable coïncide avec le 1ᵉʳ service.
 const OP_NOP: u32 = 0xE1A0_0000;
 
 const MARQUEUR: u32 = 0x42;
@@ -157,7 +177,7 @@ impl Source {
 
 /// Échéance **finale** du dernier service DMA, relative au front d'enable :
 /// `3` de setup + 1ᵉʳ mot + `(n−1)` mots suivants + `2` de pénalité
-/// (`src` et `dst` sont toujours sous ROM0 ici).
+/// (`_dmaEvent`, extrémité sous `ROM0`).
 fn cycle_fin(source: Source, mots: u16) -> u64 {
     let (n, s) = source.attentes();
     3 + (2 + n) + u64::from(mots.saturating_sub(1)) * (2 + s) + 2
@@ -224,31 +244,43 @@ fn machine(source: Source, mots: u16) -> Cpu<MemoryMap> {
     cpu
 }
 
-/// Variante B4 : l'instruction suivant l'enable est un `LDR` EWRAM (7 cycles
-/// de waitstates) au lieu du `STR` IWRAM. Tout le reste est identique,
-/// notamment `t_enable = 1` et le DMA d'un mot IWRAM→IWRAM.
+/// Variante B3/B5 : l'instruction qui suit l'enable est un `MOV r0,r0`
+/// (1 cycle en IWRAM au lieu des 2 du `STR`). Le premier service à
+/// `t_enable + 3 = 4` coïncide avec la fin de cette étape : l'étape bloquée
+/// suivante part de `now = 4` et le marqueur est exécuté à la reprise.
+fn machine_avec_gap_nop(source: Source, mots: u16) -> Cpu<MemoryMap> {
+    let mut cpu = machine(source, mots);
+    cpu.bus_mut().write32(CODE.wrapping_add(4), OP_NOP);
+    cpu.bus_mut().write32(CODE.wrapping_add(8), OP_MARQUEUR);
+    cpu
+}
+
+/// Variante B4 : l'instruction suivant l'enable est un `LDR` EWRAM (8 cycles
+/// au total : 1 interne + 7 de waitstates) au lieu du `STR` IWRAM (2 cycles).
+/// Le transfert est ROM→IWRAM d'**un** mot (`fin = 13`) : l'écart vaut donc
+/// assez pour que les deux instructions tombent **avant** la finalisation,
+/// qui reste à la même horloge matérielle dans les deux runs.
 fn machine_avec_acces() -> Cpu<MemoryMap> {
-    let mut cpu = machine(Source::Iwram, 1);
+    let mut cpu = machine(Source::Rom, 1);
     cpu.bus_mut().write32(CODE.wrapping_add(4), OP_LDR_EWRAM);
     let _ = cpu.registers_mut().set(7, EWRAM);
     cpu
 }
 
 // ============================================================================
-// B1 — front d'enable : blocage visible + aucune instruction décodée
+// B1 — front d'enable : pas de blocage, instruction de setup exécutée
 // ============================================================================
 
 /// **B1** : l'écriture `STRH` pose le front d'enable du DMA NOW (16 mots
-/// IWRAM→IWRAM, fin à `1 + 37 = 38`). Les gardes de valeur (enable posité,
-/// source intacte, premier mot copié, marqueur encore à zéro) passent **en
-/// RED** : seul le blocage manque.
-///
-/// **RED vérifié sur `adb43f5`** : `left: (false, 66)` / `right: (true, 0)` —
-/// `cpu_blocked()` vaut `false` (défaut du trait) et le `STR r5, [r4]` a été
-/// décodé (marqueur `0x42`). En GREEN : `(true, 0)`.
+/// IWRAM→IWRAM, fin absolue `1 + 37 = 38`) mais **ne bloque pas** le CPU
+/// (`GBADMAWriteCNT_HI`, `dma.c` L139 : `when = now + 3`). À `now = 3` le
+/// marqueur est encore à zéro ; l'instruction suivante s'exécute normalement
+/// (`0x42` écrit à `now = 5`) tandis que le 1ᵉʳ service, à `now = 4`, pose
+/// `cpuBlocked`. La troisième étape est bloquée puis le drapeau est levé à la
+/// finalisation (`GBADMAUpdate`, L255).
 #[test]
 #[ignore = "WIP"]
-fn b1_le_front_d_enable_bloque_le_cpu_et_le_marqueur_reste_intact() {
+fn b1_le_front_d_enable_ne_bloque_pas_le_cpu_et_le_marqueur_s_execute() {
     let mut cpu = machine(Source::Iwram, 16);
     let t_enable = cpu.bus().scheduler().now();
     let fin = t_enable + cycle_fin(Source::Iwram, 16);
@@ -266,7 +298,7 @@ fn b1_le_front_d_enable_bloque_le_cpu_et_le_marqueur_reste_intact() {
     );
     assert_eq!(cpu.bus_mut().read32(DST), 0, "B1 : destination initiale");
 
-    let _ = cpu.step_instruction(); // `STRH` d'enable (2 cycles).
+    let _ = cpu.step_instruction(); // `STRH` d'enable (2 cycles : now = 3).
 
     // En RED comme en GREEN : front d'enable effectif, 1er mot servi à +3.
     assert_eq!(
@@ -279,28 +311,54 @@ fn b1_le_front_d_enable_bloque_le_cpu_et_le_marqueur_reste_intact() {
         motif(0),
         "B1 : la source IWRAM est intacte"
     );
-    assert!(
-        cpu.bus().scheduler().now() < fin,
-        "B1 : le service final (t_enable+37) n'est pas encore dû"
+    assert_eq!(
+        cpu.bus().scheduler().now(),
+        t_enable + 2,
+        "B1 : fin de l'enable à t_enable+2, avant le 1er service à +3"
     );
-    let bloque = cpu.bus().cpu_blocked();
+    assert_eq!(
+        (cpu.bus().cpu_blocked(), cpu.bus_mut().read32(MARQUEUR_ADDR)),
+        (false, 0),
+        "B1 : CNT_H ne bloque pas le CPU (`when = now + 3`)"
+    );
 
-    let _ = cpu.step_instruction(); // doit être consommée par le blocage.
+    let pc = cpu.registers().get(15).unwrap_or(0);
+    let _ = cpu.step_instruction(); // instruction de setup : `STR r5,[r4]`.
 
-    // Le premier mot a été servi (à +3), mais les 15 autres ne le sont pas
-    // encore à +4 : le transfert est bien en cours, pas terminé.
+    // Le premier mot a été servi (à +3 = 4), mais les 15 autres ne le sont
+    // pas encore à +4 : le transfert est bien en cours, pas terminé.
     assert_eq!(
         cpu.bus_mut().read32(DST),
         motif(0),
         "B1 : seul le premier mot est servi au moment observé"
     );
-
+    assert!(
+        cpu.bus().scheduler().now() < fin,
+        "B1 : service final non dû"
+    );
+    assert_eq!(
+        cpu.registers().get(15).unwrap_or(0),
+        pc.wrapping_add(4),
+        "B1 : l'instruction de setup est décodée normalement"
+    );
+    let bloque = cpu.bus().cpu_blocked();
     let marqueur = cpu.bus_mut().read32(MARQUEUR_ADDR);
     assert_eq!(
         (bloque, marqueur),
-        (true, 0),
-        "B1 : cpu_blocked() doit être vrai au front d'enable et le CPU \
-         ne doit pas décoder `STR r5,[r4]` pendant le DMA ({bloque}, {marqueur:#x})"
+        (true, MARQUEUR),
+        "B1 : le 1er service (now = 4) pose cpu_blocked et le marqueur a été écrit \
+         par l'instruction de setup ({bloque}, {marqueur:#x})"
+    );
+
+    let _ = cpu.step_instruction(); // étape bloquée.
+    assert_eq!(
+        cpu.bus().scheduler().now(),
+        fin,
+        "B1 : reprise à la finalisation datée"
+    );
+    assert!(
+        !cpu.bus().cpu_blocked(),
+        "B1 : plus aucun canal actif à la finalisation (`GBADMAUpdate`)"
     );
 }
 
@@ -308,15 +366,14 @@ fn b1_le_front_d_enable_bloque_le_cpu_et_le_marqueur_reste_intact() {
 // B2 — horloge exacte à la reprise (4 montages, formules mGBA)
 // ============================================================================
 
-/// **B2** : après l'étape bloquée, l'horloge vaut la fin du dernier service
-/// DMA ; `TM0CNT_L` (horloge indépendante) le confirme. Aucune lecture du bus
-/// n'est faite entre l'enable et cette étape : elle ajouterait des
-/// waitstates au compteur de la fenêtre suivante et masquerait la RED.
-///
-/// **RED vérifié sur `adb43f5`** (4 montages, `(now, TM0CNT_L)`) :
-/// `[(5, 5), (5, 5), (5, 5), (5, 5)]` au lieu de
-/// `[(8, 8), (38, 38), (13, 13), (88, 88)]` — le CPU décode le marqueur
-/// (2 cycles) au lieu d'attendre la fin du DMA.
+/// **B2** : après l'instruction de setup puis l'étape bloquée, l'horloge vaut
+/// la fin du dernier service DMA ; `TM0CNT_L` (horloge indépendante) le
+/// confirme. Les **attendus sont inchangés** par la révision : le CPU gagne
+/// une instruction pendant les 3 cycles de setup, mais la reprise reste à
+/// `t_enable + fin` (`gba.c` L331-359 lit `cpuBlocked` après l'instruction).
+/// Aucune lecture du bus n'est faite entre l'enable et cette étape : elle
+/// ajouterait des waitstates au compteur de la fenêtre suivante et masquerait
+/// la RED.
 #[test]
 #[ignore = "WIP"]
 fn b2_l_horloge_de_reprise_est_la_fin_du_dernier_service_dma() {
@@ -339,7 +396,8 @@ fn b2_l_horloge_de_reprise_est_la_fin_du_dernier_service_dma() {
             cout,
             "B2 : la dérivation mGBA doit donner l'ancre documentée"
         );
-        let _ = cpu.step_instruction(); // étape bloquée.
+        let _ = cpu.step_instruction(); // instruction de setup (écart 3 → 5).
+        let _ = cpu.step_instruction(); // étape bloquée (5 → fin).
         let maintenant = cpu.bus().scheduler().now();
         let timer = u64::from(cpu.bus_mut().read16(TM0CNT_L));
         observe.push((maintenant, timer));
@@ -356,29 +414,44 @@ fn b2_l_horloge_de_reprise_est_la_fin_du_dernier_service_dma() {
 }
 
 // ============================================================================
-// B3 — comptabilité des cycles (une seule fois, pas de re-tick)
+// B3 — comptabilité des cycles depuis le premier service
 // ============================================================================
 
-/// **B3** : l'étape bloquée ne décode pas (B1) et rapporte exactement les
-/// cycles déjà avancés par le bus (`tick_until_cpu_ready`), sans les
-/// repasser à `Bus::tick`. `t1 − t0 == cycles` et `Cpu::cycle()` suivi.
-///
-/// **RED vérifié sur `adb43f5`** : `left: 2 / right: 35` sur la durée
-/// retournée. Le `t1` observé vaut 5 au lieu de 38 (`t0 = 3`, 16 mots IWRAM,
-/// fin à 38 — même mesure que B2) : l'étape n'a consommé aucun blocage.
+/// **B3** : l'écart d'enable est ici un `MOV r0,r0` d'**1** cycle (`3 → 4`) :
+/// le 1ᵉʳ service tombe exactement à la fin de cette étape et pose
+/// `cpuBlocked`. L'étape bloquée suivante rapporte `37 − 3 = 34` cycles
+/// (au lieu des `37 − 2 = 35` du modèle initial bloqué dès la fin de
+/// l'enable) et n'est pas re-tickée par le bus : `t1 − t0 == cycles`, avec
+/// `Cpu::cycle()` suivi.
 #[test]
 #[ignore = "WIP"]
 fn b3_les_cycles_de_blocage_sont_rapportes_une_seule_fois() {
-    let mut cpu = machine(Source::Iwram, 16);
+    let mut cpu = machine_avec_gap_nop(Source::Iwram, 16);
     let _ = cpu.step_instruction(); // enable : 2 cycles, now = 3.
 
     let t0 = cpu.bus().scheduler().now();
     let cycle0 = cpu.cycle();
-    let duree_blocage = cycle_fin(Source::Iwram, 16) - 2; // 37 − 2 = 35
 
     // Gardes de valeur (vertes en RED) : point de départ cohérent.
     assert_eq!(t0, T_DEPART + 2, "B3 : l'enable s'achève à t_enable+2");
     assert_eq!(cycle0, 2, "B3 : Cpu::cycle() suit l'enable");
+
+    let _ = cpu.step_instruction(); // écart `MOV r0,r0` : 1 cycle, now = 4.
+    let t_service = cpu.bus().scheduler().now();
+    assert_eq!(
+        t_service,
+        t0 + 1,
+        "B3 : le 1er service est dû à t_enable+3 = 4"
+    );
+    assert_eq!(
+        (cpu.bus().cpu_blocked(), t_service),
+        (true, T_DEPART + 3),
+        "B3 : le 1er service à now=4 pose cpuBlocked (`GBADMAService`)"
+    );
+
+    let t1_avant = cpu.bus().scheduler().now();
+    let cycle1_avant = cpu.cycle();
+    let duree_blocage = cycle_fin(Source::Iwram, 16) - 3; // 37 − 3 = 34
 
     let cycles = cpu.step_instruction(); // étape bloquée.
     let t1 = cpu.bus().scheduler().now();
@@ -387,12 +460,12 @@ fn b3_les_cycles_de_blocage_sont_rapportes_une_seule_fois() {
     // `t1 − t0 == cycles` interdit le double tick ; `cycles == durée`
     // interdit de rendre la main sans avoir consommé le blocage.
     assert_eq!(
-        t1.saturating_sub(t0),
+        t1.saturating_sub(t1_avant),
         cycles,
         "B3 : les cycles retournés ne doivent pas être re-tickés par le CPU"
     );
     assert_eq!(
-        cycle1.saturating_sub(cycle0),
+        cycle1.saturating_sub(cycle1_avant),
         cycles,
         "B3 : le compteur CPU doit suivre exactement les cycles retournés"
     );
@@ -405,60 +478,73 @@ fn b3_les_cycles_de_blocage_sont_rapportes_une_seule_fois() {
         T_DEPART + cycle_fin(Source::Iwram, 16),
         "B3 : l'horloge s'arrête à la fin du dernier service DMA"
     );
+    assert!(
+        !cpu.bus().cpu_blocked(),
+        "B3 : le drapeau est levé à la finalisation"
+    );
 }
 
 // ============================================================================
-// B4 — pas de double comptage avec take_access_cycles / waitstates
+// B4 — horloge finale identique avec / sans waitstates CPU dans l'écart
 // ============================================================================
 
-/// **B4** : l'instruction qui suit l'enable est soit un `STR` IWRAM (sans
-/// waitstate), soit un `LDR` EWRAM (`N32 = 5`, `+2`, soit 7 cycles dans
-/// `take_access_cycles`). Les deux runs ont le **même** `t_enable` relatif :
-/// la durée `t1 − t0` de l'étape bloquée doit être identique et égale à
-/// `fin − 2` (1 mot IWRAM→IWRAM : `7 − 2 = 5`). Une implémentation qui
-/// re-tickerait les waitstates ou qui les laisserait fuir dans l'attente
-/// du bus casse l'égalité.
-///
-/// **RED vérifié sur `adb43f5`** : durée mesurée **2** sans accès et **8**
-/// avec accès — `left: 8 / right: 2` sur l'égalité des durées : le `LDR`
-/// EWRAM s'exécute pendant le « blocage » et paie ses 7 waitstates.
+/// **B4** : l'instruction qui suit l'enable est soit un `STR` IWRAM (2
+/// cycles), soit un `LDR` EWRAM (`N32 = 5`, `+2`, soit 8 cycles) ; le
+/// transfert est ROM→IWRAM d'un mot (`fin = 13`), donc dans les deux cas
+/// l'écart se termine **avant** la finalisation et l'étape suivante est
+/// bien bloquée. La **durée** de cette étape change (`13−5 = 8` vs
+/// `13−11 = 2`) : on ne la compare plus. L'observable est l'**horloge finale
+/// `fin`**, identique dans les deux runs et égale à la dérivation mGBA.
 #[test]
 #[ignore = "WIP"]
-fn b4_pas_de_double_comptage_avec_les_waitstates_cpu() {
-    /// Mesure `(t1 − t0, cycles retournés, marqueur)` de l'étape qui doit
-    /// être bloquée.
-    fn mesure(avec_acces_ewram: bool) -> (u64, u64, u32) {
+fn b4_l_horloge_finale_est_identique_avec_et_sans_waitstates_cpu() {
+    /// Mesure `(bloqué avant l'étape, cycles retournés, t_avant, t_final)`
+    /// de l'étape qui doit être bloquée.
+    fn mesure(avec_acces_ewram: bool) -> (bool, u64, u64, u64) {
         let mut cpu = if avec_acces_ewram {
             machine_avec_acces()
         } else {
-            machine(Source::Iwram, 1)
+            machine(Source::Rom, 1)
         };
         let _ = cpu.step_instruction(); // enable, now = 3.
-        let t0 = cpu.bus().scheduler().now();
-        let cycles = cpu.step_instruction(); // doit être bloquée.
-        let t1 = cpu.bus().scheduler().now();
-        (
-            t1.saturating_sub(t0),
-            cycles,
-            cpu.bus_mut().read32(MARQUEUR_ADDR),
-        )
+        let _ = cpu.step_instruction(); // écart : STR IWRAM ou LDR EWRAM.
+        let bloque = cpu.bus().cpu_blocked();
+        let t_avant = cpu.bus().scheduler().now();
+        let cycles = cpu.step_instruction(); // étape bloquée.
+        let t_final = cpu.bus().scheduler().now();
+        (bloque, cycles, t_avant, t_final)
     }
 
     let sans = mesure(false);
     let avec = mesure(true);
 
-    // Prérequis de valeur : les deux scénarios démarrent du même cycle et
-    // le compteur CPU suit le scheduler dans chaque run.
-    assert_eq!(sans.1, sans.0, "B4 : garde de comptabilité, run sans accès");
-    assert_eq!(avec.1, avec.0, "B4 : garde de comptabilité, run avec accès");
+    // Prérequis de valeur : les deux scénarios sont réellement bloqués à
+    // l'entrée de l'étape et le compteur CPU suit le scheduler dans chaque run.
     assert_eq!(
-        avec.0, sans.0,
-        "B4 : le chrono de la reprise est identique avec/sans accès CPU"
+        (sans.0, avec.0),
+        (true, true),
+        "B4 : les deux runs sont bloqués à l'entrée de l'étape"
     );
     assert_eq!(
-        sans.0,
-        cycle_fin(Source::Iwram, 1) - 2,
-        "B4 : la durée bloquée vaut fin − fin_de_l_enable"
+        sans.1,
+        sans.3.saturating_sub(sans.2),
+        "B4 : garde de comptabilité, run sans accès"
+    );
+    assert_eq!(
+        avec.1,
+        avec.3.saturating_sub(avec.2),
+        "B4 : garde de comptabilité, run avec accès"
+    );
+
+    // C'est l'horloge finale qui est invariant, pas la durée de l'étape.
+    assert_eq!(
+        avec.3, sans.3,
+        "B4 : l'horloge de reprise est identique avec/sans accès CPU"
+    );
+    assert_eq!(
+        sans.3,
+        T_DEPART + cycle_fin(Source::Rom, 1),
+        "B4 : fin datée = 1 + (3 + 7 + 2) = 13"
     );
 }
 
@@ -466,23 +552,16 @@ fn b4_pas_de_double_comptage_avec_les_waitstates_cpu() {
 // B5 — reprise fidèle (PC, registres, instruction suivante)
 // ============================================================================
 
-/// **B5** : pendant le blocage (16 mots ROM→IWRAM, fin à 88), PC et les
-/// registres sont conservés ; l'instruction `STR r5,[r4]` s'exécute à la
-/// reprise, puis le PC avance d'un pas de 4 octets, avec `t3 − t2 == cycles`.
-///
-/// **RED vérifié sur `adb43f5`** : `(PC+4, PC+8)` au lieu de `(PC, PC+4)` —
-/// le marqueur est écrit **pendant** le blocage (première étape) et le PC a
-/// déjà avancé de deux instructions à la fin des deux étapes.
+/// **B5** : pendant le blocage (16 mots ROM→IWRAM, fin absolue `1 + 87 =
+/// 88`), PC (tel qu'à la fin de l'écart d'un cycle) et les registres sont
+/// conservés ; l'instruction `STR r5,[r4]`, repoussée après cet écart,
+/// s'exécute à la reprise, écrit `0x42` et avance le PC d'un pas de 4 octets.
 #[test]
 #[ignore = "WIP"]
 fn b5_la_reprise_execute_l_instruction_suivante_sans_perte_de_cycles() {
-    let mut cpu = machine(Source::Rom, 16);
+    let mut cpu = machine_avec_gap_nop(Source::Rom, 16);
     let _ = cpu.step_instruction(); // enable.
 
-    let pc = cpu.registers().get(15).unwrap_or(0);
-    let r0 = cpu.registers().get(0).unwrap_or(0);
-    let r5 = cpu.registers().get(5).unwrap_or(0);
-    assert_eq!(pc, CODE.wrapping_add(4), "B5 : PC après l'enable");
     assert_eq!(
         cpu.bus_mut().read32(MARQUEUR_ADDR),
         0,
@@ -490,16 +569,41 @@ fn b5_la_reprise_execute_l_instruction_suivante_sans_perte_de_cycles() {
     );
     let t1 = cpu.bus().scheduler().now();
 
+    let _ = cpu.step_instruction(); // écart `MOV r0,r0` (1 cycle) : now = 4.
+    assert_eq!(
+        (cpu.bus().cpu_blocked(), cpu.bus().scheduler().now()),
+        (true, T_DEPART + 3),
+        "B5 : le 1er service à now=4 pose cpuBlocked"
+    );
+
+    // Le PC de référence est celui de fin d'écart (CODE+8) : c'est
+    // l'instruction située à CODE+8 qui doit être décodée à la reprise.
+    let pc = cpu.registers().get(15).unwrap_or(0);
+    let r0 = cpu.registers().get(0).unwrap_or(0);
+    let r4 = cpu.registers().get(4).unwrap_or(0);
+    let r5 = cpu.registers().get(5).unwrap_or(0);
+    assert_eq!(pc, CODE.wrapping_add(8), "B5 : PC à la fin de l'écart");
+
     let _ = cpu.step_instruction(); // étape bloquée.
 
     let pc_apres_bloc = cpu.registers().get(15).unwrap_or(0);
     assert_eq!(
-        (pc_apres_bloc, cpu.registers().get(0).unwrap_or(0), r5),
-        (pc, r0, MARQUEUR),
+        (pc_apres_bloc, cpu.registers().get(0).unwrap_or(0), r4, r5),
+        (pc, r0, MARQUEUR_ADDR, MARQUEUR),
         "B5 : PC et registres sont conservés pendant le DMA"
     );
 
     let t2 = cpu.bus().scheduler().now();
+    assert_eq!(
+        t2,
+        T_DEPART + cycle_fin(Source::Rom, 16),
+        "B5 : reprise à la finalisation datée (88)"
+    );
+    assert!(
+        !cpu.bus().cpu_blocked(),
+        "B5 : le drapeau est levé à la reprise"
+    );
+
     let cycles = cpu.step_instruction(); // `STR r5,[r4]` à la reprise.
     let t3 = cpu.bus().scheduler().now();
 
@@ -519,5 +623,5 @@ fn b5_la_reprise_execute_l_instruction_suivante_sans_perte_de_cycles() {
         cycles,
         "B5 : aucun cycle perdu dans l'instruction de reprise"
     );
-    assert_eq!(t1, T_DEPART + 2, "B5 : point de départ de l'étape bloquée");
+    assert_eq!(t1, T_DEPART + 2, "B5 : point de départ de l'écart d'enable");
 }
