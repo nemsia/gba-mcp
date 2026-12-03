@@ -99,7 +99,6 @@ fn banc_cpu_bus_enregistre_sans_harness() {
 /// `gba-mem`, avec un bus pré-alloué hors de `b.iter()`, sans ROM, sans
 /// horloge système et sans allocation dans la boucle mesurée.
 #[test]
-#[ignore = "WIP"]
 fn banc_cpu_bus_deterministe_sans_allocation_dans_iter() {
     let source = lire("benches/cpu_bus.rs");
     assert_eq!(
@@ -164,7 +163,6 @@ fn banc_cpu_bus_deterministe_sans_allocation_dans_iter() {
 /// B3 — le banc porte un libellé explicite de coût par appel mémoire et le
 /// `README.md` de `benches/` référence le nouveau fichier et sa commande.
 #[test]
-#[ignore = "WIP"]
 fn readme_bench_annonce_cpu_bus_et_le_cout_par_appel() {
     let source = lire("benches/cpu_bus.rs");
     assert_eq!(
