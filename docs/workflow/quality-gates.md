@@ -102,3 +102,22 @@ fi
 > l'inverse — cacher un test qui échoue. La revue finale de `@qa-reviewer`
 > (checklist de `agents/qa-reviewer.md`) vérifie en dernier ressort que seuls
 > les `#[ignore]` des tests livrés ont été retirés.
+
+### 3.1 Intégrité de la boucle `/goal`
+
+`scripts/gate.sh` joue aussi `scripts/check-goal-integrity.sh` (étape 5/5), et
+la CI l'exécute donc avec les autres garde-fous. Sur `feat/*` / `fix/*`, il
+refuse :
+
+- une **définition** de helper de calibration empirique dans `crates/*`
+  (`fn calibre…`, `const CALIBRAGE…`, etc.) — retour du commit `8b5d56a` de
+  S2-17, qui gardait un `gate.sh` vert ;
+- une **ancre de score** connue (`528`, `5951`, `5907`) écrite en code
+  (les commentaires de prohibition ne déclenchent pas le contrôle) ;
+- l'ajout d'un `#[ignore]` ou la **suppression / reformulation d'une
+  assertion** (`assert!`, `assert_eq!`, …) dans `tests/`.
+
+> **Limite assumée :** la détection des ancres est une heuristique sur des
+> valeurs connues, pas une preuve d'absence de calibration. Le garde-fou ne
+> remplace ni l'audit `@qa-reviewer`, ni le tableau avant/après du verdict
+> 14 suites, ni la porte humaine de fusion.

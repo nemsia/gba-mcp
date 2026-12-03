@@ -69,10 +69,20 @@ de branche ni de worktree ; elle **commite** sur sa branche (Conventional
 Commits) mais ne pousse pas, n'ouvre pas de PR et ne merge pas — c'est
 l'orchestrateur qui s'en charge à l'étape 5.
 
+> **Une session propre par ticket (retour S2-17) :** le goal est une propriété
+> de **session** — reviewer à chaque tour, `blocked`, `resume` —, pas de
+> sous-agent (ceux-ci font les tâches bornées : spec TDD, audit, exploration).
+> Ne réutilise pas une session d'un autre ticket et ne réarme pas un goal
+> correctif sur une session qui a déjà committé un contournement : sur S2-17,
+> le réarmement A6 sur la session existante a réintroduit
+> `calibre_ldm_interne` (`8b5d56a`). Une correction après audit = **session
+> neuve dans le même worktree**, objectif neuf avec interdiction explicite.
+
 ### Critère done
 
 `./scripts/gate.sh` = 0 (fmt, clippy `-D warnings`, check
-`--no-default-features`, tests). Le verdict du reviewer ne suffit **jamais** :
+`--no-default-features`, tests, **contrôle d'intégrité goal**). Le verdict du
+reviewer ne suffit **jamais** :
 il pilote la boucle, il ne valide pas la livraison.
 
 > **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
@@ -97,6 +107,10 @@ met le goal en pause et déclenche l'escalade. `gate.sh` et la CI restent les
 - Aucun fichier hors du périmètre du rôle (voir « Équipe et cloisonnement »).
 - `crates/gba-core/` intouchable (évolution par `@architect` sur `arch/*`).
 - Zéro `.unwrap()` / `.expect()` / `panic!()` dans `crates/*`.
+- **Aucun ajustement empirique** destiné à reconstituer un score (décision CP
+  S2-17) : `scripts/check-goal-integrity.sh` bloque les définitions de
+  calibration, les ancres connues et toute suppression d'`assert!`, sans
+  remplacer l'audit humain.
 - GBATEK reste la source de vérité matérielle.
 
 ### Escalade (3 échecs identiques)

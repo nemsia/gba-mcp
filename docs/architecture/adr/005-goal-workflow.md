@@ -65,6 +65,19 @@ le worktree, la session dev et armer le goal **sans copier-coller**.
 - **Traçabilité :** les continuations du goal sont cachées de la timeline ; le
   protocole impose un **résumé final visible** (tentatives, échecs, décisions,
   fichiers touchés).
+- **Une session propre par ticket, pas un sous-agent (retour S2-17) :**
+  `/goal` attache une boucle de reviewer à une **session** (`done` /
+  `continue` / `blocked`, `resume` après redémarrage) ; un sous-agent rend un
+  rapport une fois et n'a ni boucle ni état persistant. Réarmer un goal sur
+  une session déjà utilisée a réintroduit `calibre_ldm_interne` (`8b5d56a`).
+  Règle : **session neuve dans le même worktree** pour tout correctif après
+  audit, objectif neuf avec interdiction explicite ; le sous-agent reste
+  réservé aux tâches bornées de l'orchestrateur (spec TDD, audit).
+- **Garde-fou d'intégrité dans `gate.sh` :** `scripts/check-goal-integrity.sh`
+  bloque, sur `feat/*`/`fix/*`, les définitions de calibration empirique, les
+  ancres de score connues en code et toute suppression de `assert!` dans
+  `tests/`. Il complète `check-perimeter.sh` et est joué par la CI via
+  `gate.sh` — sans se substituer à l'audit humain ni au verdict 14 suites.
 - **Verdict ROM hors du gate (retour S2-17) :** `gate.sh` ne lance pas
   `ref_mgba_suite` ; le reviewer du goal ne juge que la boucle. Un goal `done`
   peut donc masquer une régression matérielle (S2-17 : +34 Timing mais −78
