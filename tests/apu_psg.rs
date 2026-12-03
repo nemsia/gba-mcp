@@ -259,9 +259,17 @@ fn ap5_garde_serde_et_chemin_d_echantillonnage_sans_allocation() {
     let Ok(mut restaure) = deserialisation else {
         return;
     };
+    // Time-Travel / GBATEK : l'onde carrée est antipériodique,
+    // sample(phase + demi_periode) = -sample(phase). Exiger que le futur après
+    // restauration reproduise les échantillons déjà consommés imposerait donc
+    // sample(phase) = -sample(phase), impossible avec ±4096. Le champ sérialisé
+    // `phase_abs` doit être conservé tel quel — aucun champ reconstruit, aucun
+    // VOFS ici (registre de défilement du PPU, sans rapport avec le PSG) — :
+    // on compare les futurs depuis le même état courant des deux APU.
+    let futur_avant = echantillons(&mut apu, PAS, 8);
+    let futur_restaure = echantillons(&mut restaure, PAS, 8);
     assert_eq!(
-        echantillons(&mut restaure, PAS, 8),
-        avant,
+        futur_restaure, futur_avant,
         "l'aller-retour serde doit conserver registres et phase du generateur"
     );
 
