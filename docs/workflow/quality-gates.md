@@ -74,7 +74,10 @@ refuse :
 - une **ancre de score** connue (`528`, `5951`, `5907`) écrite en code
   (les commentaires de prohibition ne déclenchent pas le contrôle) ;
 - l'ajout d'un `#[ignore]` ou la **suppression / reformulation d'une
-  assertion** (`assert!`, `assert_eq!`, …) dans `tests/`.
+  assertion** (`assert!`, `assert_eq!`, …) dans `tests/` ;
+- une **sonde de debug** ajoutée sur la branche (`zz_probe*`, `dbg!(`,
+  `println!(` hors `gba-cli` et benches) — motifs détaillés dans le script,
+  non dupliqués ici.
 
 > **Limite assumée :** la détection des ancres est une heuristique sur des
 > valeurs connues, pas une preuve d'absence de calibration. Le garde-fou ne
