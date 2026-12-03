@@ -26,19 +26,21 @@
 //!
 //! # État d'avancement
 //!
-//! Amorce d'API non fonctionnelle pour la vague W1 : `RingBuffer` expose sa
-//! signature publique, mais aucune règle métier n'est encore implémentée. Les
-//! contrats TDD `tests/mcp_ring_buffer.rs` doivent rester rouges tant que la
-//! fonctionnalité n'est pas livrée sur `feat/mcp-ring-buffer`.
+//! `RingBuffer` est opérationnel (vague W1) : historique borné par une
+//! capacité, rembobinage non destructif et aller-retour `serde`. Le
+//! désassembleur et le serveur MCP restent à livrer dans les tickets suivants.
 
-/// Tampon circulaire de *savestates* sérialisés (amorce d'API, vague W1).
+use std::collections::VecDeque;
+
+/// Tampon circulaire de *savestates* sérialisés (vague W1).
 ///
-/// Toutes les méthodes sont intentionnellement des stubs : aucun état n'est
-/// conservé et `rewind` rend toujours `None`.
+/// Les états sont conservés du plus ancien au plus récent ; l'ajout d'un état
+/// à capacité atteinte écarte l'état le plus ancien. Une capacité de zéro ne
+/// conserve aucun état (aucune division n'est effectuée).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RingBuffer<T> {
     capacity: usize,
-    states: Vec<T>,
+    states: VecDeque<T>,
 }
 
 impl<T> RingBuffer<T> {
@@ -46,25 +48,40 @@ impl<T> RingBuffer<T> {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
-            states: Vec::new(),
+            states: VecDeque::new(),
         }
     }
 
-    /// Enregistre un état (stub : rien n'est conservé).
-    pub fn push(&mut self, _state: T) {}
-
-    /// Rembobine de `frames` frames (stub : rend toujours `None`).
-    pub fn rewind(&mut self, _frames: usize) -> Option<&T> {
-        None
+    /// Enregistre l'état le plus récent en écartant, si nécessaire, le plus
+    /// ancien. Une capacité de zéro est un tampon inerte.
+    pub fn push(&mut self, state: T) {
+        if self.capacity == 0 {
+            return;
+        }
+        if self.states.len() >= self.capacity {
+            self.states.pop_front();
+        }
+        self.states.push_back(state);
     }
 
-    /// Nombre d'états conservés (stub : toujours `0`).
+    /// Rembobine de `frames` frames sans modifier l'historique.
+    ///
+    /// Rend l'état daté de `frames` frames avant le plus récent (`rewind(1)`
+    /// rend l'état immédiatement précédent), ou `None` si l'historique est
+    /// trop court. Un rembobinage infructueux ne consomme aucun état.
+    pub fn rewind(&mut self, frames: usize) -> Option<&T> {
+        let recul = frames.checked_add(1)?;
+        let index = self.states.len().checked_sub(recul)?;
+        self.states.get(index)
+    }
+
+    /// Nombre d'états actuellement conservés.
     pub fn len(&self) -> usize {
-        0
+        self.states.len()
     }
 
-    /// Vrai si aucun état n'est conservé (stub : toujours `true`).
+    /// Vrai si aucun état n'est conservé.
     pub fn is_empty(&self) -> bool {
-        true
+        self.states.is_empty()
     }
 }
