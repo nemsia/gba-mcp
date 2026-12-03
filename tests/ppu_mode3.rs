@@ -19,7 +19,6 @@ fn offset_mode3(x: u16, y: u16) -> usize {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p1_framebuffer_noir_au_reset() {
     let ppu = Ppu::default();
     let framebuffer = ppu.framebuffer();
@@ -36,7 +35,6 @@ fn p1_framebuffer_noir_au_reset() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p2_mode3_pixel_egale_vram() {
     let mut ppu = Ppu::default();
     let offset = offset_mode3(X, Y);
@@ -64,7 +62,6 @@ fn p2_mode3_pixel_egale_vram() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn p3_etat_serialisable() {
     let mut ppu = Ppu::default();
     let offset = offset_mode3(X, Y);
