@@ -64,7 +64,24 @@
 //! de WAITCNT (prefetch) absorbe les accès de données **et** la pénalité
 //! `N−S` : `LDM/STM 1 reg` tombent à 6 en ROM `4000`.
 //!
-//! # Contrats (5 tests RED + 1 garde verte, tous nouveaux)
+//! # Masque vide (A6) — dérivation du coût
+//!
+//! Une liste vide (`list = 0`) compte **16 registres** pour GBATEK ; mGBA
+//! `LDM_LOOP`/`STM_LOOP` (`src/gba/memory.c` L1450/L1568) exécute **16 accès**
+//! et ajoute le `+1` final de boucle. En IWRAM (`S32 = N32 = 0`, prefetch
+//! inactif) :
+//!
+//! - `LDM = 1 (corps) + 16 (accès) + 1 (fin de boucle) + 2 (ARMWritePC) = 20` ;
+//! - `STM = 1 + 16 + 1 = 18` (le `+1` final reste dû même sans PC écrit).
+//!
+//! `exec_block_transfer` transmet aujourd'hui `count = list.count_ones() = 0`
+//! à `block_transfer_cycles`, alors que le helper
+//! `block_loop_wait(true, true, 16, …)` exige bien 16 mots : **RED mesuré sur
+//! `e482f28` : `left: [3, 1, 1]`, `right: [20, 18, 18]`** (les 2 cycles de
+//! refill du PC sont déjà inclus dans le `3` du LDM). Les valeurs, elles, sont
+//! correctes en RED : PC ← `[sp]`, `[base] = fetch + 12`, write-back `0x40`.
+//!
+//! # Contrats (6 tests RED + 1 garde verte, tous nouveaux)
 //!
 //! | Test | Ancre | Ce que ça tue |
 //! | :--- | :--- | :--- |
@@ -73,10 +90,14 @@
 //! | **A3** `ldm_en_rom_paye_n_moins_s_et_le_prefetch_la_compense` | 10/9/9/6 + 11/10/10 | largeur 2 : `n+1` non respecté en ROM |
 //! | **A4** `deux_ldm_consecutifs_en_rom_accumulent_sans_perte_ni_double` | 20/12 + 22/16 | pénalité perdue/dupliquée entre deux pas |
 //! | **A5** `ldm_avec_pc_dans_la_liste_ajoute_arm_write_pc` | 6 | refill de PC absent ou facturé deux fois |
+//! | **A6** `masque_vide_facture_seize_acces_et_le_writeback` | 20/18/18 | masque vide facturé `count = 0` au lieu de 16 accès |
 //!
-//! Exécution : `cargo test --test cpu_ldm_stm -- --ignored --nocapture`.
-//! Statut à la rédaction : **RED 5/5** (valeurs `left`/`right` ci-dessous
-//! dans chaque contrat et dans le compte rendu d'étape 2).
+//! Exécution : `cargo test --test cpu_ldm_stm -- --nocapture` (aucun
+//! `#[ignore]` sur `feat/cpu-ldm-stm`, le contrat doit être dans la même PR).
+//! Statut à la rédaction : **RED 5/5** sur `efe3642` (valeurs `left`/`right`
+//! ci-dessous dans chaque contrat et dans le compte rendu d'étape 2) ; après
+//! le correctif S2-17 ces cinq contrats sont **verts** sur `e482f28`, et
+//! **A6 ajouté à l'audit est RED 1/1** (`[3, 1, 1]` au lieu de `[20, 18, 18]`).
 
 mod common;
 
@@ -422,6 +443,75 @@ fn ldm_avec_pc_dans_la_liste_ajoute_arm_write_pc() {
     assert_eq!(
         cycles, 6,
         "LDM 2 registres IWRAM (4) + ARMWritePC IWRAM (2) = 6 cycles"
+    );
+}
+
+// ============================================================================
+// A6 — Masque vide : 16 accès facturés (GBATEK), pas `count_ones() = 0`
+// ============================================================================
+
+/// **A6** : `ldmia sp, {}` / `stmia sp, {}` / `stmia sp!, {}` avec
+/// `list = 0`. GBATEK : une liste vide compte 16 registres ; mGBA
+/// `LDM_LOOP`/`STM_LOOP` (`src/gba/memory.c` L1450/L1568) effectue 16 accès
+/// puis le `+1` final. En IWRAM : `LDM = 1 + 16 + 1 + ARMWritePC 2 = 20`,
+/// `STM = 1 + 16 + 1 = 18`. Le défaut mesuré (`e482f28`) vient de
+/// `count = list.count_ones() = 0` transmis à `block_transfer_cycles` :
+/// **`left: [3, 1, 1]`, `right: [20, 18, 18]`**.
+///
+/// Toutes les assertions de **valeur** (PC ← `[sp]`, `[base] = fetch + 12`
+/// comme dans `cpu_exec_arm.rs`, write-back de `0x40` avec `W=1`) précèdent
+/// l'unique assertion de cycles : elles passent en RED, seul le temps diffère.
+/// Ici `fetch = CODE_IWRAM`, donc `fetch + 12 = CODE_IWRAM + 12`.
+#[test]
+fn masque_vide_facture_seize_acces_et_le_writeback() {
+    const CIBLE_PC: u32 = 0x0300_0200;
+
+    let mut mesures = Vec::new();
+
+    // LDMIA sp, {} : le quirk ARM7 charge PC depuis la PREMIÈRE adresse du
+    // bloc (`first = base`) — cf. `cpu_exec_arm.rs` (refs n°227/229).
+    let mut cpu_ldm = machine_iwram(&[ldmia(0)], 0x0000);
+    cpu_ldm.bus_mut().write32(DONNEES, CIBLE_PC);
+    mesures.push(cpu_ldm.step_instruction());
+    assert_eq!(
+        cpu_ldm.registers().pc(),
+        CIBLE_PC,
+        "LDM masque vide : PC <- [sp], la valeur doit rester correcte en RED"
+    );
+
+    // STMIA sp, {} : `W = 0`, pas de write-back, mais 16 accès + `+1`.
+    let mut cpu_stm = machine_iwram(&[stmia(0)], 0x0000);
+    mesures.push(cpu_stm.step_instruction());
+    assert_eq!(
+        cpu_stm.bus_mut().read32(DONNEES),
+        CODE_IWRAM.wrapping_add(12),
+        "STM masque vide : [base] = fetch + 12 (comme cpu_exec_arm.rs)"
+    );
+    assert_eq!(
+        cpu_stm.registers().get(13),
+        Some(DONNEES),
+        "STMIA sans ! : aucun write-back attendu"
+    );
+
+    // STMIA sp!, {} : même coût, avec le write-back de 0x40 du quirk ARM7.
+    let mut cpu_stm_wb = machine_iwram(&[0xE8AD_0000], 0x0000); // STMIA sp!, {}
+    mesures.push(cpu_stm_wb.step_instruction());
+    assert_eq!(
+        cpu_stm_wb.bus_mut().read32(DONNEES),
+        CODE_IWRAM.wrapping_add(12),
+        "STMIA sp!, {{}} : [base] = fetch + 12"
+    );
+    assert_eq!(
+        cpu_stm_wb.registers().get(13),
+        Some(DONNEES.wrapping_add(0x40)),
+        "STMIA sp!, {{}} : write-back de 64 octets"
+    );
+
+    assert_eq!(
+        mesures,
+        vec![20_u64, 18, 18],
+        "GBATEK/mGBA : LDM 1+16+1+ARMWritePC 2 = 20, STM 1+16+1 = 18 \
+         (mesuré {mesures:?})"
     );
 }
 
