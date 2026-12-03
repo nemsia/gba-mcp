@@ -80,3 +80,27 @@ refuse :
 > valeurs connues, pas une preuve d'absence de calibration. Le garde-fou ne
 > remplace ni l'audit `@qa-reviewer`, ni le tableau avant/après du verdict
 > 14 suites, ni la porte humaine de fusion.
+
+---
+
+## 4. Gate de release (`scripts/release_check.sh`)
+
+Avant la porte humaine de fusion, `scripts/release_check.sh` consolide l'état
+du dépôt :
+
+```bash
+./scripts/release_check.sh [--verdict <fichier>]
+```
+
+Le script est **read-only** : aucune modification, aucun push, aucun tag, aucune
+fusion. Chaque contrôle est affiché par son **nom** avec `OK`, `FAIL` ou `N/A`
+(raison), puis un **décompte calculé** — aucun compteur littéral. Il sort `0`
+uniquement lorsqu'aucun contrôle n'est en `FAIL`.
+
+Contrôles : arbre git propre · branche `main` · `scripts/gate.sh` à 0 (le
+script est consommé, ses contrôles ne sont pas dupliqués) · absence de
+`#[ignore = "WIP"]` résiduel · liens ADR résolus · **verdict 14 suites
+consigné** (tableau avant/après, `TOTAL`, `PC final`) · absence de collision
+de tag · cohérence des versions. Sans `--verdict`, ce dernier contrôle rend
+`N/A (aucun fichier de verdict fourni)` : l'orchestrateur joint la sortie réelle
+du verdict à la PR, jamais une valeur inventée.
