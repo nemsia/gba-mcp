@@ -185,7 +185,6 @@ fn machine(avec_irq: bool) -> MemoryMap {
 /// `tick_until_cpu_ready()` doit aller jusqu'à `2195` et lever le drapeau —
 /// pas s'arrêter à l'ancienne `fin` puis tourner sur `advance_time(0)`.
 #[test]
-#[ignore = "WIP"]
 fn r1_re_declenchement_annule_la_fin_et_reprogramme_le_service() {
     let mut map = machine(false);
 
@@ -242,7 +241,6 @@ fn r1_re_declenchement_annule_la_fin_et_reprogramme_le_service() {
 /// avance de 2 cycles. Le RED épuise `PAS_MAX_BLOCAGE_CPU = 0x1_0000 + 16`
 /// en appelant `advance_time(0)` sur une `fin` déjà atteinte, puis rend `0`.
 #[test]
-#[ignore = "WIP"]
 fn r2_une_fin_perimee_ne_doit_pas_bloquer_la_boucle_d_attente() {
     let mut map = machine(false);
     tick_a(&mut map, cycle_dernier_mot(MOTS));
@@ -294,7 +292,6 @@ fn r2_une_fin_perimee_ne_doit_pas_bloquer_la_boucle_d_attente() {
 /// l'IRQ de l'ancienne fin (`2193 + 7 = 2200`) : le drapeau est déjà
 /// dispatchable à `2201`.
 #[test]
-#[ignore = "WIP"]
 fn r3_l_irq_de_finalisation_suit_le_nouveau_when() {
     let mut map = machine(true);
     tick_a(&mut map, H2);
@@ -359,7 +356,6 @@ fn r3_l_irq_de_finalisation_suit_le_nouveau_when() {
 /// silencieux ne doit figer `run_frame`. Le RED rend `1` puis `0` et le PC
 /// ne bouge pas : `run_frame` s'arrête dès le `0`.
 #[test]
-#[ignore = "WIP"]
 fn r4_la_reprise_cpu_continue_apres_re_declenchement() {
     let mut map = machine(true);
     for offset in [0_u32, 4, 8, 12] {
@@ -424,7 +420,6 @@ fn r4_la_reprise_cpu_continue_apres_re_declenchement() {
 /// d'attente depuis le 1ᵉʳ service (`963`) : `2` de mot, `2` de pénalité,
 /// le setup de `3` cycles n'étant pas bloqué (`cpu_blocked() == false`).
 #[test]
-#[ignore = "WIP"]
 fn r5_sans_re_declenchement_le_comportement_s2_19c_est_inchange() {
     let mut map = MemoryMap::new();
     map.write32(DMA3_SAD, SRC);
