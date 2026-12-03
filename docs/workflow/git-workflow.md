@@ -58,9 +58,9 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
 > **Mode de fusion — source de vérité :** les tickets passent par une **Pull
 > request** fusionnée en **merge-commit** (`Merge pull request #NN`). Ce mode
 > est cohérent avec l'historique existant et avec les réglages du dépôt
-> (`allow_merge_commit: true`). Le *squash-only*, brièvement documenté, était
-> une erreur : il n'est ni prescrit ni appliqué. L'orchestrateur ouvre la PR ;
-> seule la fusion reste humaine.
+> (`allow_merge_commit: true`). La prescription précédente d'un mode de fusion
+> exclusif était erronée : il n'était ni réglé ni cohérent avec l'historique.
+> L'orchestrateur ouvre la PR ; seule la fusion reste humaine.
 >
 > **Mapping escalade :** même échec gate **3 fois de suite** → arrêt du
 > dispatch → escalade `@architect` (contrat `gba-core`) ou Chef de Projet
