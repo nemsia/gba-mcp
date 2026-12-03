@@ -416,7 +416,6 @@ fn bac_sable_release(bac: &BacASable) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn v1_generation_depuis_deux_journaux_sans_valeur_inventee() {
     let bac = BacASable::nouveau();
     let (avant, apres, sans_total) = journaux(&bac);
@@ -492,7 +491,6 @@ fn v1_generation_depuis_deux_journaux_sans_valeur_inventee() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn v2_controle_detecte_toute_divergence_avec_fichier_et_ligne() {
     let bac = BacASable::nouveau();
     let (avant, apres, _) = journaux(&bac);
@@ -596,7 +594,6 @@ fn v2_controle_detecte_toute_divergence_avec_fichier_et_ligne() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn v3_provenance_deterministe_et_sensible_a_un_octet() {
     let bac = BacASable::nouveau();
     let (avant, apres, _) = journaux(&bac);
@@ -698,7 +695,6 @@ fn v3_provenance_deterministe_et_sensible_a_un_octet() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn v4_release_check_refuse_un_verdict_fabrique() {
     let bac = BacASable::nouveau();
     let (_, avant, apres, artefact) = bac_sable_release(&bac);
@@ -802,7 +798,6 @@ fn v4_release_check_refuse_un_verdict_fabrique() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn v5_anti_derive_compteurs_et_decompte_calcule() {
     let bac = BacASable::nouveau();
     let (avant, apres, _) = journaux(&bac);
