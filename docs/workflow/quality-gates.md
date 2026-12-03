@@ -53,6 +53,12 @@ echo "SUCCÈS : Tous les garde-fous sont validés."
 > `blocked`) n'est qu'un **pilote de boucle** : il ne remplace aucun garde-fou
 > et ne vaut jamais validation d'une PR. En particulier, `done` ne remplace pas
 > le re-run indépendant de `gate.sh` par l'orchestrateur.
+>
+> **`gate.sh` ne couvre pas la suite de référence** (`ref_mgba_suite`,
+> `GBA_REF_ROMS=1`) : c'est elle qui mesure les cycles matériels. Le pilote
+> S2-17 a montré qu'un gate vert peut coexister avec une régression de −44 au
+> verdict 14 suites. L'orchestrateur lance donc aussi ce verdict à l'étape 4,
+> et l'audit exige son tableau avant/après (voir `git-workflow.md` §3.4).
 
 ---
 

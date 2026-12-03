@@ -65,5 +65,11 @@ le worktree, la session dev et armer le goal **sans copier-coller**.
 - **Traçabilité :** les continuations du goal sont cachées de la timeline ; le
   protocole impose un **résumé final visible** (tentatives, échecs, décisions,
   fichiers touchés).
+- **Verdict ROM hors du gate (retour S2-17) :** `gate.sh` ne lance pas
+  `ref_mgba_suite` ; le reviewer du goal ne juge que la boucle. Un goal `done`
+  peut donc masquer une régression matérielle (S2-17 : +34 Timing mais −78
+  count-up). L'étape 4 impose désormais le verdict 14 suites à l'orchestrateur
+  et l'audit l'exige ; c'est un contrôle **humain/orchestrateur**, pas une
+  modification du critère `done` du goal.
 - **Aucun impact Rust :** contrats, crates et CI inchangés ; `gate.sh` reste
   vert par construction (éditions docs/config).
