@@ -13,6 +13,7 @@ publish = false
 
 [dependencies]
 gba-core = { workspace = true }
+serde = { workspace = true }
 
 [lints]
 workspace = true
