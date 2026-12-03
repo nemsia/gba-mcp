@@ -60,6 +60,18 @@ branche + worktree → `gate.sh` → audit `@qa-reviewer`.
   [`../AGENTS.md` §Implémentation](../AGENTS.md#implémentation-étapes-3-4-du-pipeline).
   La variante `/goal` a été rejetée (ADR-005 §Rejet).
 
+### Vagues : `/wave <id-de-vague>`
+
+Quand plusieurs tickets indépendants sont cadrés, `/wave` regroupe leurs
+contrats TDD dans une seule PR et leurs implémentations dans une branche
+`integ/<vague>` fusionnée sur `main` en *merge-commit*. Chaque ticket garde son
+worktree, son sous-agent neuf, son brief prescriptif et son verdict 14 suites ;
+l'orchestrateur fusionne les tickets dans la branche d'intégration avec un
+commit de fusion et supprime leur worktree juste après. Deux PR et deux portes
+humaines pour la vague entière, contre deux PR et deux portes par ticket.
+Voir [`../workflow/git-workflow.md` §4](../workflow/git-workflow.md#4-vagues-de-tickets-adr-006)
+et l'ADR-006. `/ticket` reste le repli à ticket unique.
+
 > **Limite vérifiée :** la découverte de `.opencode/` part **du répertoire courant
 > vers la racine** du système de fichiers (doc V2 §Locations). Un worktree créé
 > **avant** l'ajout de `.opencode/agents/` ne les contient donc pas tant que la

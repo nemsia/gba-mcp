@@ -2,42 +2,54 @@
 # Contrôle d'intégrité des périmètres en CI (docs/workflow/quality-gates.md §3).
 #
 # Règles historiques (contraintes supplémentaires, inchangées) :
-#   1. Une branche feat/ ou fix/ ne touche JAMAIS aux contrats de gba-core
-#      (évolution via arch/* uniquement, voir docs/AGENTS.md).
-#   2. Une branche feat/ ou fix/ ne peut pas AFFAIBLIR les tests de
+#   1. Une branche feat/, fix/ ou integ/ ne touche JAMAIS aux contrats de
+#      gba-core (évolution via arch/* uniquement, voir docs/AGENTS.md).
+#   2. Une branche feat/, fix/ ou integ/ ne peut pas AFFAIBLIR les tests de
 #      @qa-reviewer : ajouter un #[ignore] est interdit. En revanche, retirer
 #      un #[ignore] après livraison de l'implémentation est explicitement
 #      autorisé par docs/workflow/git-workflow.md §3, étape 3.
 #
-# Règle déclarative ajoutée : sur feat/* et fix/* uniquement, le rôle est déduit
-# du segment <crate> du nom de branche, puis son champ `perimeter:` (frontmatter
-# YAML de .opencode/agents/<role>.md) est comparé au diff origin/main...HEAD.
+# Règle déclarative : sur feat/* et fix/* uniquement, le rôle est déduit du
+# segment <crate> du nom de branche, puis son champ `perimeter:` (frontmatter
+# YAML de .opencode/agents/<role>.md) est comparé au diff <base>...HEAD.
+# Sur integ/* (branche d'intégration d'une vague, ADR-006), la déduction de
+# rôle n'a pas de sens : les contrôles globaux s'appliquent et le périmètre par
+# crate est vérifié localement sur chaque branche de ticket avant sa fusion.
 # `tests/` est déclaré chez les rôles @dev-* uniquement pour le retrait autorisé
 # des #[ignore] : l'ajout d'ignore et toute assertion modifiée sont déjà bloqués
 # par scripts/check-branch-integrity.sh, qui n'est pas dupliqué ici.
+#
+# GBA_DIFF_BASE (défaut origin/main) est la base du diff : l'orchestrateur la
+# positionne à integ/<vague> pour contrôler une branche de ticket, sinon le
+# diff du ticket inclurait ceux déjà fusionnés dans la vague.
 set -euo pipefail
 
+DIFF_BASE="${GBA_DIFF_BASE:-origin/main}"
 BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
-CHANGED_FILES=$(git diff --name-only origin/main...HEAD)
+CHANGED_FILES=$(git diff --name-only "$DIFF_BASE...HEAD")
 
-if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
+if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* && "$BRANCH_NAME" != integ/* ]]; then
   echo "Périmètres : branche '$BRANCH_NAME', aucun contrôle spécifique."
   exit 0
 fi
 
 # Contraintes supplémentaires historiques.
 if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
-  echo "ERREUR : une branche feat/ ou fix/ ne peut pas modifier crates/gba-core/."
+  echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas modifier crates/gba-core/."
   exit 1
 fi
 
-if git diff origin/main...HEAD -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
-  echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
+if git diff "$DIFF_BASE...HEAD" -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
+  echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas ajouter #[ignore] dans tests/."
   exit 1
 fi
 
 # Rôle déduit de la branche (aucun motif global : un crate = un rôle propriétaire).
 case "$BRANCH_NAME" in
+  integ/*)
+    echo "Périmètres : branche '$BRANCH_NAME' (intégration de vague) — contrôles globaux appliqués, périmètre par ticket vérifié localement."
+    exit 0
+    ;;
   feat/cpu-*|fix/cpu-*|feat/mem-*|fix/mem-*|feat/cli-*|fix/cli-*) ROLE="dev-core" ;;
   feat/ppu-*|fix/ppu-*|feat/apu-*|fix/apu-*|feat/app-*|fix/app-*) ROLE="dev-media" ;;
   feat/mcp-*|fix/mcp-*) ROLE="dev-mcp" ;;

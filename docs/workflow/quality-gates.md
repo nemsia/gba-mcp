@@ -27,7 +27,7 @@ cast_sign_loss = "warn"
 
 ## 2. Script de validation pré-PR (`scripts/gate.sh`)
 
-Tout agent doit exécuter ce script et obtenir un code de sortie `0` avant de soumettre une Pull Request. **`scripts/gate.sh` est la source unique** : ce document ne recopie pas ses commandes ni ses libellés, afin d'éviter toute dérive. Il enchaîne, dans l'ordre défini par le script, le formatage, Clippy, la compilation sans fonctionnalités par défaut, les tests du workspace et le contrôle d'intégrité des branches `feat/*` / `fix/*`.
+Tout agent doit exécuter ce script et obtenir un code de sortie `0` avant de soumettre une Pull Request. **`scripts/gate.sh` est la source unique** : ce document ne recopie pas ses commandes ni ses libellés, afin d'éviter toute dérive. Il enchaîne, dans l'ordre défini par le script, le formatage, Clippy, la compilation sans fonctionnalités par défaut, les tests du workspace et le contrôle d'intégrité des branches `feat/*`, `fix/*` et `integ/*`.
 
 Ce document ne fige aucun libellé numéroté : la dénomination des contrôles et leur décompte appartiennent au script. Toute modification des commandes ou de leur ordre se fait dans `scripts/gate.sh`, puis se propage ici par référence.
 
@@ -47,10 +47,11 @@ Ce document ne fige aucun libellé numéroté : la dénomination des contrôles 
 
 ## 3. Contrôle d'intégrité des périmètres en CI
 
-Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gba-core`, n'**affaiblisse** les tests de `@qa-reviewer` ou sorte du périmètre de son rôle, la CI exécute `scripts/check-perimeter.sh` — **source unique** (ce document ne recopie pas son code). Sur ces branches, le script applique :
+Pour empêcher qu'une branche `feat/*`, `fix/*` ou `integ/*` ne modifie les contrats de `gba-core`, n'**affaiblisse** les tests de `@qa-reviewer` ou sorte du périmètre de son rôle, la CI exécute `scripts/check-perimeter.sh` — **source unique** (ce document ne recopie pas son code). Sur ces branches, le script applique :
 
 - les deux contraintes historiques : pas de modification de `crates/gba-core/`, pas d'ajout de `#[ignore]` dans `tests/` ;
-- la comparaison du diff `origin/main...HEAD` avec le champ `perimeter:` du frontmatter du rôle déduit du nom de branche (`cpu`/`mem`/`cli` → `@dev-core`, `ppu`/`apu`/`app` → `@dev-media`, `mcp` → `@dev-mcp`).
+- sur `feat/*` et `fix/*`, la comparaison du diff `<base>...HEAD` avec le champ `perimeter:` du frontmatter du rôle déduit du nom de branche (`cpu`/`mem`/`cli` → `@dev-core`, `ppu`/`apu`/`app` → `@dev-media`, `mcp` → `@dev-mcp`) ;
+- sur `integ/*`, les contrôles globaux uniquement : la déduction de rôle n'a pas de sens sur une branche de vague (ADR-006).
 
 `tests/` est déclaré chez les rôles `@dev-*` uniquement pour le retrait autorisé des `#[ignore]` ; l'ajout d'attribut et la modification d'assertions restent bloqués par `scripts/check-branch-integrity.sh`, dont les contrôles ne sont pas dupliqués ici. Les branches `arch/*`, `docs/*` et `test/*` ne sont pas soumises au contrôle de périmètre déclaratif. Les permissions OpenCode restent un garde-fou de courtoisie local : c'est la CI qui applique mécaniquement la règle.
 
@@ -65,7 +66,7 @@ Pour empêcher qu'une branche `feat/*` ou `fix/*` ne modifie les contrats de `gb
 ### 3.1 Intégrité des branches `feat/*` / `fix/*`
 
 `scripts/gate.sh` joue aussi `scripts/check-branch-integrity.sh` (dernier
-contrôle du script), et la CI l'exécute donc avec les autres garde-fous. Sur `feat/*` / `fix/*`, il
+contrôle du script), et la CI l'exécute donc avec les autres garde-fous. Sur `feat/*`, `fix/*` et `integ/*`, il
 refuse :
 
 - une **définition** de helper de calibration empirique dans `crates/*`
@@ -83,6 +84,23 @@ refuse :
 > valeurs connues, pas une preuve d'absence de calibration. Le garde-fou ne
 > remplace ni l'audit `@qa-reviewer`, ni le tableau avant/après du verdict
 > 14 suites, ni la porte humaine de fusion.
+
+### 3.2 Base de diff des vagues (`GBA_DIFF_BASE`)
+
+`check-perimeter.sh` et `check-branch-integrity.sh` prennent leur base de
+diff dans `GBA_DIFF_BASE`, dont la valeur par défaut est `origin/main`. Sur une
+branche de ticket appartenant à une vague, l'orchestrateur positionne cette
+variable à `integ/<vague>` : sans cela, le diff du ticket inclurait les tickets
+déjà fusionnés dans la vague et déclencherait des faux positifs (ajout d'un
+`#[ignore]`, ancre de score). Sur la PR finale `integ/<vague>` vers `main`, le
+défaut reste correct puisque le diff couvre toute la vague.
+
+Les branches de ticket ne font pas l'objet d'une PR : l'orchestrateur doit
+donc exécuter lui-même `gate.sh` **et** `check-perimeter.sh` dans chaque
+worktree avant la fusion dans `integ/<vague>`, et en laisser la trace. Sur la
+PR finale, la CI rejoue les deux scripts avec la base par défaut. Les contrôles
+d'intégrité, l'audit `@qa-reviewer` et le verdict mesuré par ticket restent
+exigés (ADR-006).
 
 ---
 

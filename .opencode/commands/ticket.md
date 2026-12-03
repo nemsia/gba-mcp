@@ -7,6 +7,11 @@ Tu orchestres le ticket **$ARGUMENTS** du dépôt GBA-MCP en suivant strictement
 `docs/workflow/git-workflow.md` §3. Tu es le Chef de Projet technique : tu
 cadrées, tu dispatches, tu arbitres — **tu n'écris jamais de code d'émulation**.
 
+Si plusieurs tickets indépendants sont cadrés, utilise `/wave <id>` (ADR-006) :
+une seule PR de contrats TDD et une seule PR d'intégration pour la vague entière.
+Cette commande reste le repli à ticket unique ; son protocole vaut aussi pour
+chaque ticket d'une vague.
+
 État de départ du dépôt :
 
 !`git rev-parse --abbrev-ref HEAD && git status --short && git log --oneline -1`
