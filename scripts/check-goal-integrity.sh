@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Contrôle d'intégrité de la boucle /goal (docs/AGENTS.md §Boucle goal).
+#
+# Ce garde-fou complète `check-perimeter.sh` sur les deux angles morts
+# révélés par le pilote S2-17 :
+#   1. un ajustement empirique destiné à reconstituer un score peut être
+#      commité avec un `gate.sh` vert (`calibre_ldm_interne`, commit 8b5d56a) ;
+#   2. une assertion QA peut être supprimée ou reformulée dans `tests/`.
+#
+# Il ne se substitue pas à l'audit humain : la détection des ancres de score
+# est une heuristique (liste des valeurs connues), pas une preuve d'absence
+# de calibration. Les commentaires de prohibition (« sans ajustement
+# empirique », « calibré sur mGBA ») ne sont pas des définitions et ne
+# déclenchent pas le contrôle.
+set -euo pipefail
+
+BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
+
+if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* ]]; then
+  echo "Intégrité goal : branche '$BRANCH_NAME', aucun contrôle spécifique."
+  exit 0
+fi
+
+DIFF_CRATES=$(git diff origin/main...HEAD -- crates/ || true)
+DIFF_TESTS=$(git diff origin/main...HEAD -- tests/ || true)
+AJOUTS_CRATES=$(printf '%s\n' "$DIFF_CRATES" | grep -E '^\+[^+]' || true)
+AJOUTS_CODE=$(printf '%s\n' "$AJOUTS_CRATES" | grep -vE '^\+[[:space:]]*(//|/\*|\*)' || true)
+
+# 1. Définition d'un helper de calibration empirique.
+if printf '%s\n' "$AJOUTS_CRATES" | grep -qiE '(fn|const|static|let|struct|enum|mod|type)[[:space:]]+[A-Za-z0-9_]*(calibr|empirique|empirical)'; then
+  echo "ERREUR : définition de calibration empirique ajoutée dans crates/ (décision CP S2-17)."
+  exit 1
+fi
+
+# 2. Ancres de score connues, en code uniquement (jamais dans un commentaire).
+if printf '%s\n' "$AJOUTS_CODE" | grep -qE '(^|[^0-9])(528|5951|5907)([^0-9]|$)'; then
+  echo "ERREUR : ancre de score de la suite de référence (528/5951/5907) ajoutée en code dans crates/."
+  exit 1
+fi
+
+# 3. Aucune assertion QA affaiblie dans tests/.
+if printf '%s\n' "$DIFF_TESTS" | grep -qE '^\+[[:space:]]*#\[ignore'; then
+  echo "ERREUR : une branche feat/ ou fix/ ne peut pas ajouter #[ignore] dans tests/."
+  exit 1
+fi
+if printf '%s\n' "$DIFF_TESTS" | grep -qE '^-[^-].*assert(_eq|_ne|_matches|_ok|_err)?!'; then
+  echo "ERREUR : une branche feat/ ou fix/ ne peut pas supprimer ni reformuler une assertion dans tests/."
+  exit 1
+fi
+
+echo "Intégrité goal respectée (branche : $BRANCH_NAME)."

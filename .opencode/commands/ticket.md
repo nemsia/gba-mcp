@@ -77,6 +77,16 @@ le goal est alors armé mais le premier tour meurt. Choisis un modèle autorisé
 `GET /api/model` ; la réponse de création doit confirmer
 `"model":{"id":…,"providerID":…}`.
 
+**Règle — une session propre par ticket.** Le goal est une propriété de
+**session** (reviewer à chaque tour, `blocked`, `resume`), pas de sous-agent :
+les sous-agents restent réservés aux tâches bornées de l'orchestrateur (spec
+TDD, audit, exploration). Ne réutilise jamais une session d'un autre ticket,
+et ne réarme **pas** un goal correctif sur une session qui a déjà committé un
+contournement interdit : sur S2-17, le réarmement A6 sur la session existante
+a réintroduit `calibre_ldm_interne` (`8b5d56a`). Si l'audit demande une
+correction, crée une **session neuve dans le même worktree / même branche**
+avec un objectif neuf qui répète l'interdiction.
+
 Relève **`data.id`** dans la réponse : c'est l'ID de session (`ses_…`).
 
 ### 3.3. Armer le goal
@@ -86,9 +96,12 @@ reste **court** — les contraintes détaillées vivent dans `AGENTS.md §Boucle
 goal`. Le nom exact de la commande est **`goal`**, sans slash :
 
 ```bash
-opencode api post /api/session/<ID>/command --data "{\"name\":\"goal\",\"text\":\"Implémenter <id> sur feat/<crate>-<sujet> jusqu'à ./scripts/gate.sh = 0. Protocole complet : AGENTS.md §Boucle goal. Quand gate = 0, rédige le résumé final.\"}"
+opencode api post /api/session/<ID>/command --data "{\"name\":\"goal\",\"text\":\"Implémenter <id> sur feat/<crate>-<sujet> jusqu'à ./scripts/gate.sh = 0. Contrats : tests/<fichier> <ids> (retirer uniquement les attributs ignore). Interdiction : aucun ajustement empirique (décision CP S2-17), aucune assertion QA modifiée, pas de push/PR/merge. Protocole complet : AGENTS.md §Boucle goal. Quand gate = 0, rédige le résumé final.\"}"
 ```
 
+- L'objectif reste **court** mais répète explicitement les interdictions : le
+  reviewer du goal n'hérite pas du contexte de l'orchestrateur et une session
+  réarmée peut encore porter un historique contaminé (S2-17).
 - Utilise des **guillemets doubles** autour du JSON et échappe les guillemets
   internes : l'objectif peut contenir une apostrophe (`jusqu'à`, `n'est`…).
 - Chaque appel `opencode api …` doit être une commande **isolée** : pas de
