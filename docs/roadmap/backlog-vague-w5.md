@@ -30,9 +30,9 @@ humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S4-06** | W5 | **Corrections serveur MCP** : F1 (id de transport JSON-RPC) et F3 (`#[serde(default)]` des champs de `Session`) | `@dev-mcp` | `test/mcp-fixes` → `feat/mcp-fixes` | `tests/mcp_server.rs` (révision QA) | S4-04 (W4) | ⬜ **Contrats TDD en cours** |
-| **S3-04** | W5 | **Correctif sprites 8bpp** : pas de tuile 2 en 2D et 1D (GBATEK 256 couleurs) | `@dev-media` | `test/ppu-8bpp` → `feat/ppu-8bpp` | `tests/ppu_sprites.rs` (révision QA) | S3-03 (W4) | ⬜ **Contrats TDD en cours** |
-| **S3-05** | W5 | **Noyau applicatif déterministe** : boucle à cycles, accumulateur, framebuffer, clavier, hooks MCP | `@dev-media` | `test/app-core` → `feat/app-core` | `tests/app_desktop.rs` (nouveau, QA) | `gba-core::constants`, PPU W1/W3/W4 | ⬜ **Contrats TDD en cours** |
+| **S4-06** | W5 | **Corrections serveur MCP** : F1 (id de transport JSON-RPC) et F3 (`#[serde(default)]` des champs de `Session`) | `@dev-mcp` | `test/mcp-fixes` → `feat/mcp-fixes` | `tests/mcp_server.rs` (révision QA) | S4-04 (W4) | ✅ **Livré** (contrats #107/#108, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S3-04** | W5 | **Correctif sprites 8bpp** : pas de tuile 2 en 2D et 1D (GBATEK 256 couleurs) | `@dev-media` | `test/ppu-8bpp` → `feat/ppu-8bpp` | `tests/ppu_sprites.rs` (révision QA) | S3-03 (W4) | ✅ **Livré** (contrats #107/#108, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S3-05** | W5 | **Noyau applicatif déterministe** : boucle à cycles, accumulateur, framebuffer, clavier, hooks MCP | `@dev-media` | `test/app-core` → `feat/app-core` | `tests/app_desktop.rs` (nouveau, QA) | `gba-core::constants`, PPU W1/W3/W4 | ✅ **Livré** (contrats #107/#108, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 
 ## Révisions de contrat (F1, F2) — décision du Chef de Projet
 
@@ -103,3 +103,16 @@ impl App {
   journaux réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Révision de contrat et dettes restantes
+
+- **PR #108** — le contrat C1 du noyau applicatif exigeait à tort un reste de
+  1232 cycles après une scanline entière ; le dev avait contourné en ajoutant
+  une scanline surnuméraire (229 par frame). La révision QA a corrigé
+  l'assertion (reste 0, 228 scanlines = 1 frame) avant le re-dispatch ; le
+  accumulateur final est strictement linéaire, sans amorçage.
+- **F4 (W4)** — câblage bus→APU des registres `TMnCNT_*` : non traité dans W5
+  car il touche `gba-mem` (unique ticket de cycles potentiel). Reporté en W6.
+- **GUI** — `eframe`/`egui`/`cpal` ne sont pas ajoutés : W5 livre le noyau
+  déterministe, l'ouverture de fenêtre réelle et la sortie audio système sont
+  tracées pour W6.
