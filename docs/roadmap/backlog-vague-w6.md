@@ -96,3 +96,29 @@ donc ouvert sur `gba-core`.
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague ; la branche orpheline `arch/irq-delay` résorbée.
+
+## Audit final
+
+`@qa-reviewer` : **APPROVE WITH COMMENTS** — aucun blocage, toutes les portes
+rejouées vertes et le verdict mesuré avant/après chaque ticket (table et
+provenance dans le LEDGER généré, PC final inchangé). Findings non bloquants
+à traiter en W7 :
+
+- **[INFO]** la branche a bougé pendant l'audit (commit de documentation
+  régénérant le LEDGER) ; vérifié hors implementation, sans impact.
+- **[LOW]** `crates/gba-mem/src/map.rs` (`sio_write_half`) : le commentaire
+  attribue le routage des données à `GBASIOWriteRegister` alors que les valeurs
+  retenues sont celles de l'oracle `sio-read.c` (cas UART/GPIO/JOYBUS divergents) ;
+  reformuler en « masques/mode dérivés de mGBA, valeurs validées par l'oracle ».
+- **[LOW]** `crates/gba-app/src/lib.rs` : le commentaire de `App::run` affirme
+  qu'un échec d'ouverture laisse le noyau intact, alors que `std::mem::take`
+  transfère l'état ; corriger la documentation (aucune panique introduite).
+- **[LOW/perf]** `crates/gba-app/src/gui.rs` : double copie de l'image par frame
+  (`image.clone()`), à remplacer par une réutilisation de buffer ; bench GUI à
+  ajouter, hors boucles chaudes PPU/APU.
+- **[LOW]** l'en-tête de `tests/app_gui.rs` affirme encore que les tests sont
+  `#[ignore = "WIP"]` alors qu'ils sont réarmés ; mise à jour documentaire en W7.
+
+Dettes W7 déjà tracées : F4 (câblage bus→APU des `TMnCNT_*`, deux périmètres,
+contrat `@architect`), sortie audio `cpal` (reportée : `alsa-sys` exige
+`pkg-config`/libasound absents ici) et les findings ci-dessus.
