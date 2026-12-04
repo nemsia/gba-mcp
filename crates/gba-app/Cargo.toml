@@ -20,10 +20,9 @@ gba-ppu = { workspace = true }
 gba-apu = { workspace = true }
 gba-mcp = { workspace = true } # hooks de pilotage externe
 
-# Sprint 3-4 : fenêtre et sortie audio (à activer au moment de l'implémentation
-# pour ne pas ralentir le build des garde-fous tant que le rendu n'existe pas).
-# eframe = { version = "0.29", features = ["default_fonts", "glow"] }
-# cpal = "0.15"
+# Sprint 3-4 : fenêtre (vague W6) ; sortie audio système reportée (alsa-sys
+# exige pkg-config/libasound, absents de l'environnement).
+eframe = { workspace = true, features = ["default_fonts", "glow"] }
 
 [lints]
 workspace = true
