@@ -101,7 +101,6 @@ fn snapshot(scanline: u16) -> serde_json::Value {
 /// déclaré ; `eframe` est autorisé au workspace et dans `gba-app`, `cpal`
 /// reste reporté en W7 (libasound absent de l'environnement).
 #[test]
-#[ignore = "WIP"]
 fn run_est_declare_et_eframe_sans_cpal() {
     // Signature vérifiée aussi à la compilation : aucun appel, aucune fenêtre.
     let _signature: fn(&mut App) = App::run;
@@ -144,7 +143,6 @@ fn run_est_declare_et_eframe_sans_cpal() {
 /// complétée **exactement une** fois. Ni saut silencieux en release, ni
 /// compteur gonflé des frames entières contenues dans 65535.
 #[test]
-#[ignore = "WIP"]
 fn snapshot_scanline_hors_plage_sans_panique_ni_saut_de_frame() {
     let mut app: App = serde_json::from_value(snapshot(65535)).unwrap_or_default();
     app.advance_cycles(CYCLES_PER_SCANLINE);
@@ -165,7 +163,6 @@ fn snapshot_scanline_hors_plage_sans_panique_ni_saut_de_frame() {
 /// cadencement injecté, ni le framebuffer pré-alloué, ni le clavier. Le noyau
 /// reste déterministe : aucune horloge système, aucun aléa, aucune panique.
 #[test]
-#[ignore = "WIP"]
 fn api_headless_inchangee_et_noyau_sans_horloge() {
     let mut app = App::new();
     let pixels = usize::from(SCREEN_WIDTH) * usize::from(SCREEN_HEIGHT);

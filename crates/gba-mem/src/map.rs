@@ -93,6 +93,29 @@ const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
 /// `TMxCNT_L` à `+0`, `TMxCNT_H` à `+2` (GBATEK « Timers », carte
 /// corrigée par `fix/mem-timer-map`).
 const TIMER_BASE: usize = 0x100;
+/// Début des registres SIO (`04000120h`, GBATEK « Serial I/O (SIO) »).
+const SIO_BASE: usize = 0x120;
+/// `SIOCNT` (`04000128h`) : bits 12-13 = mode, bit 14 = IRQ.
+const SIOCNT_OFFSET: usize = 0x128;
+/// `RCNT` (`04000134h`) : bits 14-15 = mode, bits 0-8 = lignes/directions.
+const RCNT_OFFSET: usize = 0x134;
+/// `JOYCNT` (`04000140h`) : bit 6 lu à 1, bits 0-2 « 1 pour acquitter ».
+const JOYCNT_OFFSET: usize = 0x140;
+/// Fin de la plage SIO traitée (`JOYSTAT`, `0400015Ah`).
+const SIO_END: usize = 0x15A;
+/// Masque d'écriture `SIOCNT` (mGBA `io.c` L479-481) : bit 15 réservé.
+const SIOCNT_WRITE_MASK: u16 = 0x7FFF;
+/// Masque d'écriture `RCNT` (mGBA `io.c` L483-485) : bits 9-13 réservés.
+const RCNT_WRITE_MASK: u16 = 0xC1FF;
+/// `SIOCNT` lu : bits 4-6 non implantés, SI/SO (bits 2-3) tirés au haut.
+const SIOCNT_READ_IDLE: u16 = 0x000C;
+const SIOCNT_READ_MASK: u16 = 0x7F8F;
+/// En UART, `RTS` (bit 5) est haut en l'absence de liaison.
+const SIOCNT_UART_READ_MASK: u16 = 0x7FAF;
+/// `RCNT` lu : en NORMAL, `SD`/`SO` (bits 1, 3) sont à 0 ; en JOYBUS,
+/// `SC`/`SD` (bits 0, 1) sont à 0 (GBATEK + oracle `sio-read.c`).
+const RCNT_NORMAL_READ_MASK: u16 = 0xC1F5;
+const RCNT_JOYBUS_READ_MASK: u16 = 0xC1FC;
 /// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
 const WAITCNT_OFFSET: usize = 0x204;
 /// `TMxCNT_H` : enable (bit 7).
@@ -167,6 +190,19 @@ enum Region {
     Oam,
     Rom,
     Sram,
+}
+
+/// Mode de l'interface série, d'après `_switchMode` (mGBA `sio.c` L40-67) :
+/// `((rcnt & C000h) | (siocnt & 3000h)) >> 12`, puis `& 3` sous 8 et `& 0xC`
+/// au-delà. Simple vue dérivée de l'état — non stockée (l'état reste `io`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum SioMode {
+    Normal8,
+    Normal32,
+    Multi,
+    Uart,
+    Gpio,
+    Joybus,
 }
 
 /// Carte mémoire complète, sérialisable (état *Time-Travel*, ADR-001).
@@ -542,6 +578,120 @@ impl MemoryMap {
         }
     }
 
+    /// Demi-mot I/O brut (sans masque de lecture), pour les registres SIO
+    /// dont la valeur lue dépend du mode courant.
+    fn io_half(&self, offset: usize) -> u16 {
+        let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
+        let high = u16::from(self.io.get(offset + 1).copied().unwrap_or(0));
+        low | (high << 8)
+    }
+
+    /// Écrit un demi-mot I/O brut (sans passer par `write8` : évite toute
+    /// récursion depuis l'enveloppe d'écriture demi-mot).
+    fn set_io_half(&mut self, offset: usize, value: u16) {
+        let [low, high] = value.to_le_bytes();
+        if let Some(slot) = self.io.get_mut(offset) {
+            *slot = low;
+        }
+        if let Some(slot) = self.io.get_mut(offset + 1) {
+            *slot = high;
+        }
+    }
+
+    /// Registres SIO dont l'écriture est traitée par demi-mot complet
+    /// (GBATEK + mGBA `io.c` : `GBAIOWrite8` reconstruit le demi-mot avant
+    /// `GBAIOWrite`). `KEYINPUT` (0x130) est exclu : lecture seule.
+    fn est_registre_sio(offset: usize) -> bool {
+        (SIO_BASE..=SIO_END).contains(&offset)
+            && !matches!(
+                offset,
+                0x12C | 0x12E | 0x130 | 0x132 | 0x138 | 0x13A | 0x13C | 0x13E
+            )
+    }
+
+    /// Mode courant (voir [`SioMode`]) — dérivé des bits de mode bruts de
+    /// `SIOCNT`/`RCNT`, exactement comme mGBA `_switchMode`.
+    fn sio_mode(&self) -> SioMode {
+        let siocnt = self.io_half(SIOCNT_OFFSET);
+        let rcnt = self.io_half(RCNT_OFFSET);
+        let brut = ((rcnt & 0xC000) | (siocnt & 0x3000)) >> 12;
+        let mode = if brut < 8 { brut & 3 } else { brut & 0xC };
+        match mode {
+            0 => SioMode::Normal8,
+            1 => SioMode::Normal32,
+            2 => SioMode::Multi,
+            3 => SioMode::Uart,
+            8 => SioMode::Gpio,
+            _ => SioMode::Joybus,
+        }
+    }
+
+    /// Lecture d'un registre SIO piloté par le mode : `SIOCNT` et `RCNT`
+    /// (mGBA `io.c` L820-822 renvoie `sio.siocnt` / `sio.rcnt`, pas `io[]`).
+    fn sio_read_half(&self, offset: usize) -> u16 {
+        match offset {
+            SIOCNT_OFFSET => {
+                let brut = self.io_half(SIOCNT_OFFSET) & SIOCNT_WRITE_MASK;
+                let masque = if self.sio_mode() == SioMode::Uart {
+                    SIOCNT_UART_READ_MASK
+                } else {
+                    SIOCNT_READ_MASK
+                };
+                (brut & masque) | SIOCNT_READ_IDLE
+            }
+            RCNT_OFFSET => {
+                let brut = self.io_half(RCNT_OFFSET) & RCNT_WRITE_MASK;
+                let masque = match self.sio_mode() {
+                    SioMode::Normal8 | SioMode::Normal32 => RCNT_NORMAL_READ_MASK,
+                    SioMode::Joybus => RCNT_JOYBUS_READ_MASK,
+                    _ => RCNT_WRITE_MASK,
+                };
+                brut & masque
+            }
+            _ => self.io_half(offset),
+        }
+    }
+
+    /// Écriture d'un registre SIO (demi-mot complet). Les masques sont ceux
+    /// de `GBAIOWrite` (`io.c`) ; le routage des registres de données suit
+    /// `GBASIOWriteRegister` (`sio.c` L241-355) et l'oracle matériel
+    /// `sio-read.c` : un registre non valide dans le mode courant conserve
+    /// sa valeur (0 sur carte neuve), aucun pilote extérieur n'étant connecté.
+    fn sio_write_half(&mut self, offset: usize, value: u16) {
+        match offset {
+            SIOCNT_OFFSET => self.set_io_half(SIOCNT_OFFSET, value & SIOCNT_WRITE_MASK),
+            RCNT_OFFSET => self.set_io_half(RCNT_OFFSET, value & RCNT_WRITE_MASK),
+            JOYCNT_OFFSET => {
+                // mGBA `GBASIOWriteRegister` : bit 6 toujours haut, bits 0-2
+                // effacés par écriture « 1 pour effacer ».
+                let old = self.io_half(JOYCNT_OFFSET);
+                let new = (value & 0x0040) | (old & !(value & 0x0007) & !0x0040);
+                self.set_io_half(JOYCNT_OFFSET, new);
+            }
+            // Réserves SIO et registres JOYBUS sans pilote connecté : aucune
+            // écriture n'est retenue (oracle `sio-read.c`, 6 modes × 15 cas).
+            0x136 | 0x142 | 0x150 | 0x152 | 0x154 | 0x156 | 0x15A => {}
+            _ => {
+                let mode = self.sio_mode();
+                let valide = match offset {
+                    0x120 | 0x122 => mode == SioMode::Normal32,
+                    0x12A => matches!(
+                        mode,
+                        SioMode::Normal8
+                            | SioMode::Normal32
+                            | SioMode::Multi
+                            | SioMode::Gpio
+                            | SioMode::Joybus
+                    ),
+                    _ => false,
+                };
+                if valide {
+                    self.set_io_half(offset, value);
+                }
+            }
+        }
+    }
+
     /// Compteur courant du Timer `index` (TMxCNT_L en lecture).
     fn timer_counter(&self, index: usize) -> u16 {
         let offset = TIMER_BASE + index * 4;
@@ -826,6 +976,21 @@ impl MemoryMap {
                 return;
             }
         }
+        // SIO : un accès octet est un read-modify-write du demi-mot complet
+        // (mGBA `GBAIOWrite8`, `io.c` L672-674) avant masquage et routage.
+        if let Some((Region::Io, offset)) = Self::locate(addr) {
+            let base = offset & !1;
+            if Self::est_registre_sio(base) {
+                let old = self.io_half(base);
+                let value16 = if offset & 1 == 0 {
+                    (old & 0xFF00) | u16::from(value)
+                } else {
+                    (old & 0x00FF) | (u16::from(value) << 8)
+                };
+                self.sio_write_half(base, value16);
+                return;
+            }
+        }
         // Timers : recharge (TMxCNT_L) et contrôle (TMxCNT_H) par octet.
         if let Some((Region::Io, offset)) = Self::locate(addr) {
             if (TIMER_BASE..TIMER_BASE + 0x20).contains(&offset) {
@@ -898,6 +1063,15 @@ impl MemoryMap {
                 if let Some(high) = self.io.get_mut(IF_OFFSET + 1) {
                     *high &= !u8::try_from(mask >> 8).unwrap_or(0);
                 }
+                return;
+            }
+        }
+        // SIO : masque d'écriture et routage par mode appliqués au demi-mot
+        // entier — la décomposition en deux `write8` contournerait le routage
+        // (registre invalide = valeur conservée).
+        if let Some((Region::Io, offset)) = Self::locate(addr & !1) {
+            if Self::est_registre_sio(offset) {
+                self.sio_write_half(offset, value);
                 return;
             }
         }
@@ -2075,6 +2249,14 @@ impl MemoryMap {
             return self.open_bus_byte(offset);
         }
         let slot = u16::try_from(offset & !1).unwrap_or(0);
+        if matches!(offset & !1, SIOCNT_OFFSET | RCNT_OFFSET) {
+            let half = self.sio_read_half(offset & !1);
+            return if offset & 1 == 0 {
+                u8::try_from(half & 0xFF).unwrap_or(0)
+            } else {
+                u8::try_from(half >> 8).unwrap_or(0)
+            };
+        }
         if io_is_write_only(slot) {
             return self.open_bus_byte(offset);
         }

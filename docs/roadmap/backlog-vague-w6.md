@@ -33,8 +33,8 @@ humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S3-06** | W6 | **Fenêtre desktop** (`eframe`/`egui`) et durcissement F-A du snapshot `scanline` | `@dev-media` | `test/app-gui` → `feat/app-gui` | `tests/app_gui.rs` (nouveau, QA) | noyau App W5 | ⬜ **Contrats TDD en cours** |
-| **S2-22** | W6 | **Registres SIO R/W** : valeurs de lecture par mode (`SIOCNT`, `RCNT`, `SIODATA*`, `JOY*`) conformes à l'oracle `sio-read.c` | `@dev-core` | `test/mem-sio-read` → `feat/mem-sio-read` | `tests/mem_sio_read.rs` (nouveau, QA) | open bus I/O (S2-10) | ⬜ **Contrats TDD en cours** |
+| **S3-06** | W6 | **Fenêtre desktop** (`eframe`/`egui`) et durcissement F-A du snapshot `scanline` | `@dev-media` | `test/app-gui` → `feat/app-gui` | `tests/app_gui.rs` (nouveau, QA) | noyau App W5 | ✅ **Livré** (contrats #110, implémenté et verdict rejoué par ticket ; table et provenance dans le LEDGER généré) |
+| **S2-22** | W6 | **Registres SIO R/W** : valeurs de lecture par mode (`SIOCNT`, `RCNT`, `SIODATA*`, `JOY*`) conformes à l'oracle `sio-read.c` | `@dev-core` | `test/mem-sio-read` → `feat/mem-sio-read` | `tests/mem_sio_read.rs` (nouveau, QA) | open bus I/O (S2-10) | ✅ **Livré** (contrats #110, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 | ~~S2-18A~~ | — | **Branche `arch/irq-delay` close** : son contrat (`irq_dispatchable`/`wake_dispatchable`, ADR-004 §3) est déjà livré sur `main` ; aucune fusion supplémentaire nécessaire | — | — | — | — | ✅ **Résorbé** (branche obsolète supprimée, aucun contenu perdu) |
 
 ## Surfaces d'API
@@ -96,3 +96,29 @@ donc ouvert sur `gba-core`.
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague ; la branche orpheline `arch/irq-delay` résorbée.
+
+## Audit final
+
+`@qa-reviewer` : **APPROVE WITH COMMENTS** — aucun blocage, toutes les portes
+rejouées vertes et le verdict mesuré avant/après chaque ticket (table et
+provenance dans le LEDGER généré, PC final inchangé). Findings non bloquants
+à traiter en W7 :
+
+- **[INFO]** la branche a bougé pendant l'audit (commit de documentation
+  régénérant le LEDGER) ; vérifié hors implementation, sans impact.
+- **[LOW]** `crates/gba-mem/src/map.rs` (`sio_write_half`) : le commentaire
+  attribue le routage des données à `GBASIOWriteRegister` alors que les valeurs
+  retenues sont celles de l'oracle `sio-read.c` (cas UART/GPIO/JOYBUS divergents) ;
+  reformuler en « masques/mode dérivés de mGBA, valeurs validées par l'oracle ».
+- **[LOW]** `crates/gba-app/src/lib.rs` : le commentaire de `App::run` affirme
+  qu'un échec d'ouverture laisse le noyau intact, alors que `std::mem::take`
+  transfère l'état ; corriger la documentation (aucune panique introduite).
+- **[LOW/perf]** `crates/gba-app/src/gui.rs` : double copie de l'image par frame
+  (`image.clone()`), à remplacer par une réutilisation de buffer ; bench GUI à
+  ajouter, hors boucles chaudes PPU/APU.
+- **[LOW]** l'en-tête de `tests/app_gui.rs` affirme encore que les tests sont
+  `#[ignore = "WIP"]` alors qu'ils sont réarmés ; mise à jour documentaire en W7.
+
+Dettes W7 déjà tracées : F4 (câblage bus→APU des `TMnCNT_*`, deux périmètres,
+contrat `@architect`), sortie audio `cpal` (reportée : `alsa-sys` exige
+`pkg-config`/libasound absents ici) et les findings ci-dessus.

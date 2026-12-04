@@ -282,37 +282,31 @@ fn verifie(mode: &Mode) {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_multi() {
     verifie(&modes()[0]);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_normal8() {
     verifie(&modes()[1]);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_normal32() {
     verifie(&modes()[2]);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_uart() {
     verifie(&modes()[3]);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_gpio() {
     verifie(&modes()[4]);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sio_lectures_mode_joybus() {
     verifie(&modes()[5]);
 }
@@ -321,7 +315,6 @@ fn sio_lectures_mode_joybus() {
 /// restent intactes (aucun `#[ignore]`, aucune assertion retirée), et aucun
 /// ajustement ne dépend du nom de la ROM, du PC ou d'une touche particulière.
 #[test]
-#[ignore = "WIP"]
 fn garde_non_regression_io_et_sans_special_casing() {
     // Quelques registres GBATEK déjà validés : masque, réserve et open bus.
     let mut map = MemoryMap::new();

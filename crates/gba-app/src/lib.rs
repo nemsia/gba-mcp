@@ -18,7 +18,9 @@
 //!
 //! Noyau applicatif déterministe (S3-05, vague W5) : l'avance est cadencée
 //! uniquement par les cycles injectés via [`App::advance_cycles`]. La fenêtre
-//! `eframe`/`egui` et la sortie audio `cpal` restent tracées pour W6.
+//! `eframe`/`egui` est livrée en S3-06 (vague W6) : l'horloge réelle n'alimente
+//! que cet adaptateur, sous forme de cycles réinjectés dans le noyau. La sortie
+//! audio `cpal` reste reportée en W7 (`alsa-sys` exige `pkg-config`).
 //!
 //! Le temps est **injecté** par `advance_cycles` : aucune horloge système ni
 //! génération aléatoire n'est utilisée dans ce crate, tout est cadencé par
@@ -28,6 +30,12 @@
 
 use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};
 use gba_ppu::Ppu;
+
+// Adaptateur graphique isolé du noyau déterministe : les contrats incluent
+// cette source comme module privé dans un binaire compilé avec `cfg(test)`,
+// où `eframe` n'est pas une dépendance. Le module n'y est donc pas compilé.
+#[cfg(not(test))]
+mod gui;
 
 /// Noyau applicatif déterministe.
 ///
@@ -55,8 +63,29 @@ pub struct App {
     /// Indice de la prochaine ligne à rendre dans la frame courante, dans
     /// `[0, SCANLINES_PER_FRAME)`. Fait partie de l'état Time-Travel ;
     /// `#[serde(default)]` accepte les instantanés antérieurs au noyau.
-    #[serde(default)]
+    /// Une valeur saturée hors plage est ramenée à la dernière ligne valide
+    /// à la désérialisation, sans débordement ni saut de frame (F-A).
+    #[serde(default, deserialize_with = "normaliser_scanline")]
     scanline: u16,
+}
+
+/// Ramène un indice de scanline désérialisé dans la plage matérielle GBATEK.
+///
+/// Une valeur hors de `[0, SCANLINES_PER_FRAME)` (instantané Time-Travel
+/// saturé ou corrompu) est ramenée à la dernière ligne valide : la frame en
+/// cours sera complétée par la prochaine scanline, sans saut silencieux en
+/// release ni gonflement du compteur avec les frames contenues dans la valeur
+/// brute (F-A).
+fn normaliser_scanline<'de, D>(deserialiseur: D) -> Result<u16, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let brut = <u16 as serde::Deserialize>::deserialize(deserialiseur)?;
+    Ok(if brut < SCANLINES_PER_FRAME {
+        brut
+    } else {
+        SCANLINES_PER_FRAME - 1
+    })
 }
 
 impl Default for App {
@@ -106,13 +135,18 @@ impl App {
     /// boucle l'indice à la fin de la frame (228 scanlines, GBATEK).
     ///
     /// Sans allocation : le PPU écrit directement dans son framebuffer
-    /// pré-alloué ; seule la ligne courante est consultée.
+    /// pré-alloué ; seule la ligne courante est consultée. L'incrément est
+    /// saturant et l'indice est borné avant l'appel, pour qu'un état sérialisé
+    /// hors plage ne puisse jamais déborder (F-A), même en mode débogage.
     fn rendre_ligne(&mut self) {
+        if self.scanline >= SCANLINES_PER_FRAME {
+            self.scanline = SCANLINES_PER_FRAME - 1;
+        }
         if self.scanline < VISIBLE_SCANLINES {
             let _ = self.ppu.render_scanline(self.scanline);
         }
-        self.scanline += 1;
-        if self.scanline == SCANLINES_PER_FRAME {
+        self.scanline = self.scanline.saturating_add(1);
+        if self.scanline >= SCANLINES_PER_FRAME {
             self.scanline = 0;
             self.frame_count = self.frame_count.saturating_add(1);
         }
@@ -145,18 +179,27 @@ impl App {
         self.cycle_remainder
     }
 
-    /// Amorce d'API de la fenêtre desktop : implémentation par le ticket
-    /// S3-06 (vague W6).
+    /// Ouvre la fenêtre desktop et boucle sur ses événements (S3-06, W6).
     ///
-    /// Le corps reste inerte : aucune fenêtre n'est ouverte et aucune boucle
-    /// d'événements n'est démarrée à ce stade. L'horloge réelle n'entre que
-    /// dans l'adaptateur GUI, jamais dans le noyau déterministe cadencé par
-    /// [`App::advance_cycles`].
+    /// L'horloge réelle n'entre que dans l'adaptateur `gui` : le delta de
+    /// temps d'une frame y est converti en cycles puis injecté dans
+    /// [`App::advance_cycles`], seule avancée du noyau déterministe. L'API
+    /// headless reste inchangée : aucun contrat n'appelle cette méthode.
     ///
-    /// API publique intentionnellement encore non appelée ; les contrats
-    /// incluent cette source comme module privé, d'où l'attribut local.
+    /// En compilation de test (`cfg(test)`), le corps reste inerte : aucun
+    /// test n'ouvre de fenêtre et `eframe` n'est pas requis par le binaire.
     #[allow(dead_code)]
     pub fn run(&mut self) {
-        let _ = self;
+        #[cfg(not(test))]
+        {
+            // Transfert du noyau dans l'adaptateur : la fenêtre le possède
+            // pendant la boucle d'événements, sans emprunt à durée de vie.
+            let noyau = std::mem::take(self);
+            gui::lancer(noyau);
+        }
+        #[cfg(test)]
+        {
+            let _ = self;
+        }
     }
 }
