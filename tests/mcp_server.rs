@@ -495,7 +495,6 @@ fn rpc_save_et_load_snapshot_deterministes() {
 /// `load_snapshot` doivent échoer l'id de transport, exactement comme les autres
 /// outils déjà couverts par `rpc_enveloppe_json_rpc_2_0_et_id_conserve`.
 #[test]
-#[ignore = "WIP"]
 fn rpc_save_et_load_snapshot_echouent_l_id_de_transport() {
     let session = session_avec_etat();
     let mut serveur = serveur_avec(&session);
