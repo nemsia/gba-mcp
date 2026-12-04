@@ -16,42 +16,47 @@
 //!
 //! # État d'avancement
 //!
-//! Squelette initial (Sprint 3 « PPU & Affichage ») : la boucle et la fenêtre
-//! sont à implémenter.
-//!
-//! # Amorce d'API (PR A de la vague W5 — ticket S3-05)
-//!
-//! Le noyau applicatif ci-dessous est une **amorce d'API non fonctionnelle** :
-//! l'implémentation est prévue par le ticket S3-05. Aucune boucle, aucun rendu
-//! de ligne et aucune avancée de cycles ne sont réalisés ici.
+//! Noyau applicatif déterministe (S3-05, vague W5) : l'avance est cadencée
+//! uniquement par les cycles injectés via [`App::advance_cycles`]. La fenêtre
+//! `eframe`/`egui` et la sortie audio `cpal` restent tracées pour W6.
 //!
 //! Le temps est **injecté** par `advance_cycles` : aucune horloge système ni
-//! génération aléatoire n'est utilisée dans ce crate, tout sera cadencé par
-//! les cycles transmis par l'appelant.
+//! génération aléatoire n'est utilisée dans ce crate, tout est cadencé par
+//! les cycles transmis par l'appelant. Le rythme est dérivé de GBATEK via
+//! `gba-core::constants` : 1232 cycles par scanline, 228 scanlines par frame,
+//! 160 lignes visibles.
 
+use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};
 use gba_ppu::Ppu;
 
-/// Amorce d'API du noyau applicatif — implémentation par le ticket S3-05.
+/// Noyau applicatif déterministe.
 ///
 /// État complet sérialisable pour le mode Time-Travel : unité de rendu, reste
-/// de cycles, compteur de frames et masque du registre `KEYINPUT`.
+/// de cycles, compteur de frames, masque du registre `KEYINPUT` et indice de
+/// la prochaine scanline. Tous les champs sont sérialisés (aucun `skip`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct App {
     /// Unité de rendu. Son framebuffer est pré-alloué à
     /// `SCREEN_WIDTH × SCREEN_HEIGHT` demi-mots RGB555 (constantes de
-    /// `gba-core::constants`) ; l'amorce le laisse à zéro.
+    /// `gba-core::constants`).
     #[serde(default)]
     ppu: Ppu,
-    /// Cycles injectés mais non encore consommés : l'implémentation S3-05
-    /// conservera le reste entre deux appels, sans perte ni double comptage.
+    /// Cycles injectés mais non encore consommés. Le reste est conservé entre
+    /// deux appels, sans perte ni double comptage (GBATEK : 1232 cycles par
+    /// scanline).
     #[serde(default)]
     cycle_remainder: u64,
-    /// Nombre de frames complètes avancées (amorce : toujours à zéro).
+    /// Nombre de frames complètes avancées (228 scanlines par frame).
     #[serde(default)]
     frame_count: u64,
     /// Masque du registre `KEYINPUT` (bit à zéro = touche pressée).
     #[serde(default)]
     keypad: u16,
+    /// Indice de la prochaine ligne à rendre dans la frame courante, dans
+    /// `[0, SCANLINES_PER_FRAME)`. Fait partie de l'état Time-Travel ;
+    /// `#[serde(default)]` accepte les instantanés antérieurs au noyau.
+    #[serde(default)]
+    scanline: u16,
 }
 
 impl Default for App {
@@ -61,40 +66,65 @@ impl Default for App {
 }
 
 impl App {
-    /// Construit un état neutre.
-    ///
-    /// Amorce d'API, implémentation par le ticket S3-05.
+    /// Construit un état neutre : écran noir, aucune frame, clavier relâché.
     pub fn new() -> Self {
         Self {
             ppu: Ppu::default(),
             cycle_remainder: 0,
             frame_count: 0,
             keypad: 0,
+            scanline: 0,
         }
     }
 
     /// Injecte le temps dans l'émulateur ; c'est l'appelant qui le fournit,
     /// sans lecture d'une horloge système.
     ///
-    /// Amorce d'API, implémentation par le ticket S3-05 : cette méthode est
-    /// **inerte** — aucune ligne n'est rendue, ni le compteur de frames ni le
-    /// reste de cycles ne sont modifiés.
+    /// Dérivation GBATEK : une scanline dure 1232 cycles, soit 960 cycles de
+    /// HDraw (dessin) suivis de 272 cycles de HBlank ; une frame complète
+    /// compte 228 scanlines (160 lignes visibles et 68 lignes de VBlank).
+    /// L'accumulateur est strictement linéaire : chaque tranche entière de
+    /// 1232 cycles consomme exactement une scanline, et le reste inférieur à
+    /// une scanline est conservé tel quel pour être repris à l'appel suivant
+    /// — ni perte, ni double comptage, aucun amorçage.
+    ///
+    /// Chaque scanline acquise rend sa ligne via `Ppu::render_scanline`
+    /// lorsqu'elle est visible (`y < VISIBLE_SCANLINES`). Les lignes
+    /// `y >= VISIBLE_SCANLINES` sont des lignes de HBlank/VBlank : elles font
+    /// progresser la frame mais ne touchent pas au framebuffer (GBATEK).
     pub fn advance_cycles(&mut self, cycles: u64) {
-        let _ = cycles;
+        let disponible = self.cycle_remainder.saturating_add(cycles);
+        let scanlines = disponible / CYCLES_PER_SCANLINE;
+        self.cycle_remainder = disponible % CYCLES_PER_SCANLINE;
+
+        for _ in 0..scanlines {
+            self.rendre_ligne();
+        }
+    }
+
+    /// Avance d'une scanline : rend la ligne visible correspondante, puis
+    /// boucle l'indice à la fin de la frame (228 scanlines, GBATEK).
+    ///
+    /// Sans allocation : le PPU écrit directement dans son framebuffer
+    /// pré-alloué ; seule la ligne courante est consultée.
+    fn rendre_ligne(&mut self) {
+        if self.scanline < VISIBLE_SCANLINES {
+            let _ = self.ppu.render_scanline(self.scanline);
+        }
+        self.scanline += 1;
+        if self.scanline == SCANLINES_PER_FRAME {
+            self.scanline = 0;
+            self.frame_count = self.frame_count.saturating_add(1);
+        }
     }
 
     /// Framebuffer RGB555 pré-alloué, `SCREEN_WIDTH × SCREEN_HEIGHT` demi-mots
     /// (constantes de `gba-core::constants`).
-    ///
-    /// Amorce d'API, implémentation par le ticket S3-05 : tous les pixels sont
-    /// à zéro.
     pub fn framebuffer(&self) -> &[u16] {
         self.ppu.framebuffer()
     }
 
-    /// Nombre de frames avancées.
-    ///
-    /// Amorce d'API, implémentation par le ticket S3-05.
+    /// Nombre de frames complètes avancées.
     pub fn frame_count(&self) -> u64 {
         self.frame_count
     }
@@ -105,17 +135,12 @@ impl App {
     }
 
     /// Stocke le masque du registre `KEYINPUT`.
-    ///
-    /// Seule partie fonctionnelle de l'amorce, nécessaire à la compilation
-    /// des contrats.
     pub fn set_keypad(&mut self, bits: u16) {
         self.keypad = bits;
     }
 
-    /// Cycles injectés non encore consommés.
-    ///
-    /// Amorce d'API, implémentation par le ticket S3-05 : le reste reste à
-    /// zéro, aucune avancée n'étant effectuée.
+    /// Cycles injectés non encore consommés, toujours inférieurs à une
+    /// scanline (1232 cycles) : aucune ligne entière n'est laissée en attente.
     pub fn cycle_remainder(&self) -> u64 {
         self.cycle_remainder
     }

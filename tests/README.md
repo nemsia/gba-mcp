@@ -197,6 +197,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 
 | Test | Statut |
 | :--- | :--- |
+| `app_desktop.rs` | GREEN (4 passed, 0 ignored) |
 | `apu_fifo.rs` | GREEN (5 passed, 0 ignored) |
 | `apu_psg.rs` | GREEN (5 passed, 0 ignored) |
 | `cli_headless.rs` | GREEN (6 passed, 0 ignored) |
@@ -221,7 +222,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
 | `mcp_ring_buffer.rs` | GREEN (3 passed, 0 ignored) |
-| `mcp_server.rs` | GREEN (9 passed, 0 ignored) |
+| `mcp_server.rs` | GREEN (10 passed, 0 ignored) |
 | `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
@@ -244,7 +245,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_waitstates.rs` | GREEN (8 passed, 0 ignored) |
 | `ppu_mode0.rs` | GREEN (4 passed, 0 ignored) |
 | `ppu_mode3.rs` | GREEN (3 passed, 0 ignored) |
-| `ppu_sprites.rs` | GREEN (6 passed, 0 ignored) |
+| `ppu_sprites.rs` | GREEN (7 passed, 0 ignored) |
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
@@ -272,6 +273,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 5955/7002 | 5955/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 40d43d9fafbc64a835a45ea2299bc3d61e24e26022bcd44db46fc3f130be3961 -->
+<!-- VERDICT:SHA256 c9be5e6ec705ff3a80a1b7e04573af3534ab4fcdaa2f0a4dee60ad666d983016 -->
 
 <!-- LEDGER:END -->
