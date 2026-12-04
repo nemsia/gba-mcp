@@ -206,6 +206,7 @@ dependencies = [
  "gba-mcp",
  "gba-mem",
  "gba-ppu",
+ "serde",
 ]
 
 [[package]]
