@@ -144,4 +144,19 @@ impl App {
     pub fn cycle_remainder(&self) -> u64 {
         self.cycle_remainder
     }
+
+    /// Amorce d'API de la fenêtre desktop : implémentation par le ticket
+    /// S3-06 (vague W6).
+    ///
+    /// Le corps reste inerte : aucune fenêtre n'est ouverte et aucune boucle
+    /// d'événements n'est démarrée à ce stade. L'horloge réelle n'entre que
+    /// dans l'adaptateur GUI, jamais dans le noyau déterministe cadencé par
+    /// [`App::advance_cycles`].
+    ///
+    /// API publique intentionnellement encore non appelée ; les contrats
+    /// incluent cette source comme module privé, d'où l'attribut local.
+    #[allow(dead_code)]
+    pub fn run(&mut self) {
+        let _ = self;
+    }
 }
