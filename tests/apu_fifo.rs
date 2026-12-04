@@ -120,7 +120,6 @@ fn corps_fonction<'a>(source: &'a str, signature: &str) -> &'a str {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn f0_fifo_a_et_b_stockent_huit_echantillons_16_bits() {
     let mut apu = Apu::new();
     for rang in 0..10_usize {
@@ -151,7 +150,6 @@ fn f0_fifo_a_et_b_stockent_huit_echantillons_16_bits() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn f1_une_echeance_de_timer_consomme_un_seul_echantillon() {
     let mut apu = Apu::new();
     configurer_psg(&mut apu);
@@ -214,7 +212,6 @@ fn f1_une_echeance_de_timer_consomme_un_seul_echantillon() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn f2_file_vide_revient_au_signal_psg() {
     let mut apu = Apu::new();
     configurer_psg(&mut apu);
@@ -243,7 +240,6 @@ fn f2_file_vide_revient_au_signal_psg() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn f3_set_fifo_timer_associe_timer_0_a_a_et_timer_1_a_b() {
     let mut apu = Apu::new();
     configurer_timers(&mut apu);
@@ -274,7 +270,6 @@ fn f3_set_fifo_timer_associe_timer_0_a_a_et_timer_1_a_b() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn f4_garde_serde_complete_determinisme_et_sample_sans_allocation() {
     let mut a = Apu::new();
     let mut b = Apu::new();

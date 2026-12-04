@@ -240,7 +240,6 @@ fn est_erreur(reponse: &Value) -> bool {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_enveloppe_json_rpc_2_0_et_id_conserve() {
     let mut serveur = McpServer::new();
     for id in [1_u64, 42, 9001] {
@@ -266,7 +265,6 @@ fn rpc_enveloppe_json_rpc_2_0_et_id_conserve() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_get_cpu_state_restitue_le_pc_injecte() {
     let mut serveur = serveur_avec(&session_avec_etat());
     let valeur = resultat(&mut serveur, &requete(7, "get_cpu_state", json!({})));
@@ -278,7 +276,6 @@ fn rpc_get_cpu_state_restitue_le_pc_injecte() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_read_memory_restitue_les_octets_ecrits() {
     let mut serveur = serveur_avec(&session_avec_etat());
     let valeur = resultat(
@@ -297,7 +294,6 @@ fn rpc_read_memory_restitue_les_octets_ecrits() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_disassemble_at_utilise_le_desassembleur_de_reference() {
     let mut session = Session::new();
     session.write_memory(ADRESSE_ARM, &MOT_ARM.to_le_bytes());
@@ -336,7 +332,6 @@ fn rpc_disassemble_at_utilise_le_desassembleur_de_reference() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_step_instruction_et_step_frame_avancent_la_session() {
     let mut serveur = serveur_avec(&session_avec_etat());
 
@@ -375,7 +370,6 @@ fn rpc_step_instruction_et_step_frame_avancent_la_session() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_rewind_frames_restaure_le_snapshot_attendu() {
     let mut session = Session::new();
     session.set_pc(0x0800_4000);
@@ -408,7 +402,6 @@ fn rpc_rewind_frames_restaure_le_snapshot_attendu() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_set_keypad_state_conserve_les_boutons() {
     let mut serveur = serveur_avec(&Session::new());
     let reponse_clavier = reponse(
@@ -439,7 +432,6 @@ fn rpc_set_keypad_state_conserve_les_boutons() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rpc_save_et_load_snapshot_deterministes() {
     let session = session_avec_etat();
     let mut serveur = serveur_avec(&session);
@@ -483,7 +475,6 @@ fn rpc_save_et_load_snapshot_deterministes() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mcp_garde_serde_et_serveur_sans_effet_de_bord() {
     let session = session_avec_etat();
     let serialisation = serde_json::to_string(&session);

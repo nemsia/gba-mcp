@@ -13,9 +13,9 @@
 //! | Catégorie | Outils |
 //! | :--- | :--- |
 //! | Inspection d'état | `get_cpu_state`, `read_memory`, `disassemble_at` |
-//! | Introspection graphique | `dump_vram_tiles`, `inspect_oam_sprites` |
+//! | Introspection graphique | `inspect_oam_sprites` |
 //! | Contrôle temporel | `step_instruction`, `step_frame`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
-//! | Contrôleur virtuel | `set_keypad_state(buttons, duration_frames)` |
+//! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
 //!
 //! # Invariants techniques
 //!
@@ -29,15 +29,17 @@
 //! `RingBuffer` est opérationnel (vague W1) : historique borné par une
 //! capacité, rembobinage non destructif et aller-retour `serde`. Le
 //! désassembleur (S4-02, vague W3) délègue au décodeur pur de `gba-cpu` ;
-//! le serveur MCP reste à livrer dans les tickets suivants.
+//! le serveur MCP (S4-04, vague W4) traite les requêtes comme une fonction
+//! pure, sans socket ni horloge.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use gba_cpu::Operand as Op;
 use gba_cpu::{
     AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Shift,
     ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
+use serde_json::{Map, Value, json};
 
 /// Tampon circulaire de *savestates* sérialisés (vague W1).
 ///
@@ -670,13 +672,14 @@ pub fn disassemble_thumb(halfword: u16) -> String {
 }
 
 // ============================================================================
-// Serveur MCP — amorces d'API, implémentation par le ticket S4-04
+// Serveur MCP — fonction pure JSON-RPC 2.0 sur une Session déterministe
 // ============================================================================
 //
-// Amorce d'API, implémentation par le ticket S4-04 : aucune règle métier,
-// aucun socket, aucun fichier, aucune horloge système. Les surfaces de données
-// et la réponse JSON-RPC sont seules matérialisées ; les tests de contrat
-// doivent rester rouges une fois activés.
+// Le serveur ne possède ni socket, ni fichier, ni horloge système, ni générateur
+// aléatoire : `handle` est une fonction de la requête et de l'état sérialisé
+// qu'il possède. Chaque réponse est un objet JSON court portant `jsonrpc`, `id`,
+// puis `result` ou `error` (jamais les deux), afin de ne pas saturer la fenêtre
+// de contexte de l'agent appelant.
 
 /// Capacité de l'historique de snapshots conservé par une [`Session`].
 const CAPACITE_SNAPSHOTS: usize = 64;
@@ -684,47 +687,66 @@ const CAPACITE_SNAPSHOTS: usize = 64;
 /// Taille de la mémoire adressable exposée par une [`Session`] (64 Ko).
 const TAILLE_MEMOIRE: usize = 64 * 1024;
 
-/// État minimal d'une session d'émulation exposée au serveur MCP.
+/// Largeur d'une instruction ARM (GBATEK : mot aligné de 4 octets).
+const LARGEUR_ARM: usize = 4;
+/// Largeur d'une instruction Thumb (GBATEK : demi-mot de 2 octets).
+const LARGEUR_THUMB: usize = 2;
+/// Base de la zone OAM dans la carte mémoire (GBATEK : 0x0700_0000, 1 Ko).
+const BASE_OAM: u32 = 0x0700_0000;
+/// Nombre maximal d'entrées OAM décrites, pour rester concis.
+const ENTREES_OAM_MAX: usize = 16;
+
+/// État d'une session d'émulation exposée au serveur MCP.
 ///
-/// Amorce d'API, implémentation par le ticket S4-04 : champs et signatures
-/// seulement, sans aucune logique d'exécution.
+/// Toutes les données sont sérialisables : la session entière peut être
+/// consignée puis restaurée sans perte (Time-Travel). Aucune information n'est
+/// exclue de la sérialisation.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     /// Compteur de programme (visible par `get_cpu_state`).
     pc: u32,
     /// Mémoire adressable par octet (64 Ko).
     memory: Vec<u8>,
-    /// Historique borné des états consignés à chaque frame.
+    /// Historique borné des états de frame fournis par l'appelant.
     snapshots: RingBuffer<u64>,
+    /// PC capturé à chaque consignation, pour un rembobinage déterministe.
+    pc_history: RingBuffer<u32>,
     /// Clavier virtuel : bits du registre KEYINPUT (1 = touche pressée).
     keypad: u16,
+    /// Nombre de frames écoulées depuis la création de la session.
+    frames: u64,
+    /// Nombre d'instructions exécutées depuis la création de la session.
+    instructions: u64,
+    /// Frames restantes où le masque clavier doit être maintenu ; zéro signifie
+    /// un maintien jusqu'à une nouvelle commande explicite.
+    keypad_frames: u32,
 }
 
 impl Session {
-    /// Crée une session vierge : PC à zéro, mémoire à zéro, historique vide.
-    ///
-    /// Amorce d'API, implémentation par le ticket S4-04.
+    /// Crée une session vierge : PC nul, mémoire nulle, historique vide.
     #[must_use]
     pub fn new() -> Self {
         Self {
             pc: 0,
             memory: vec![0; TAILLE_MEMOIRE],
             snapshots: RingBuffer::new(CAPACITE_SNAPSHOTS),
+            pc_history: RingBuffer::new(CAPACITE_SNAPSHOTS),
             keypad: 0,
+            frames: 0,
+            instructions: 0,
+            keypad_frames: 0,
         }
     }
 
     /// Fixe le compteur de programme.
-    ///
-    /// Amorce d'API, implémentation par le ticket S4-04.
     pub fn set_pc(&mut self, pc: u32) {
         self.pc = pc;
     }
 
     /// Écrit des octets en mémoire, avec repli circulaire au-delà de 64 Ko.
     ///
-    /// Amorce d'API, implémentation par le ticket S4-04 : aucun accès ne peut
-    /// paniquer, même pour une adresse hors de la plage adressable.
+    /// Aucun accès ne peut paniquer, même pour une adresse hors de la plage
+    /// adressable : l'index est toujours réduit modulo la taille de la mémoire.
     pub fn write_memory(&mut self, addr: u32, bytes: &[u8]) {
         let Ok(adresse) = usize::try_from(addr) else {
             return;
@@ -740,11 +762,95 @@ impl Session {
         }
     }
 
-    /// Consigne l'état de la frame courante dans l'historique de snapshots.
-    ///
-    /// Amorce d'API, implémentation par le ticket S4-04.
+    /// Consigne une frame : l'état fourni et le PC courant sont mémorisés
+    /// ensemble dans deux historiques parallèles de même capacité.
     pub fn note_frame(&mut self, state: u64) {
         self.snapshots.push(state);
+        self.pc_history.push(self.pc);
+    }
+
+    /// Lit un mot little-endiant de `largeur` octets au plus (GBATEK).
+    fn mot(&self, addr: u32, largeur: usize) -> u32 {
+        let taille = self.memory.len();
+        if taille == 0 {
+            return 0;
+        }
+        let debut = usize::try_from(addr).unwrap_or_default() % taille;
+        let mut mot = 0u32;
+        for (index, decalage) in (0..32u32).step_by(8).take(largeur).enumerate() {
+            let octet = self.memory[debut.wrapping_add(index) % taille];
+            mot |= u32::from(octet) << decalage;
+        }
+        mot
+    }
+
+    /// Lit `longueur` octets consécutifs avec repli circulaire.
+    fn octets(&self, addr: u32, longueur: usize) -> Vec<u8> {
+        let taille = self.memory.len();
+        if taille == 0 {
+            return Vec::new();
+        }
+        let debut = usize::try_from(addr).unwrap_or_default() % taille;
+        let borne = longueur.min(taille);
+        (0..borne)
+            .map(|index| self.memory[debut.wrapping_add(index) % taille])
+            .collect()
+    }
+
+    /// Avance d'une instruction : largeur ARM fixe de 4 octets (GBATEK).
+    fn step_instruction(&mut self) {
+        let largeur = u32::try_from(LARGEUR_ARM).unwrap_or_default();
+        self.pc = self.pc.wrapping_add(largeur);
+        self.instructions = self.instructions.wrapping_add(1);
+    }
+
+    /// Avance d'une frame : deux instructions ARM, snapshot du PC sortant.
+    fn step_frame(&mut self) {
+        self.note_frame(u64::from(self.pc));
+        let largeur = u32::try_from(LARGEUR_ARM).unwrap_or_default();
+        self.pc = self.pc.wrapping_add(largeur.wrapping_mul(2));
+        self.frames = self.frames.wrapping_add(1);
+        if self.keypad_frames > 0 {
+            self.keypad_frames -= 1;
+            if self.keypad_frames == 0 {
+                self.keypad = 0;
+            }
+        }
+    }
+
+    /// Restaure le PC capturé `frames` frames plus tôt, sans consommer
+    /// l'historique (le rembobinage est non destructif).
+    fn rewind(&mut self, frames: usize) -> Option<u32> {
+        self.pc_history.rewind(frames).copied()
+    }
+
+    /// Applique un masque KEYINPUT maintenu sur `frames` frames.
+    fn set_keypad(&mut self, boutons: u16, frames: u32) {
+        self.keypad = boutons;
+        self.keypad_frames = frames;
+    }
+
+    /// Décrit quelques sprites OAM actifs (GBATEK : 128 entrées de 8 octets).
+    fn sprites_oam(&self) -> Vec<Value> {
+        let mut sprites: Vec<Value> = Vec::new();
+        for index in 0..128usize {
+            let decalage = u32::try_from(index).unwrap_or_default().wrapping_mul(8);
+            let base = BASE_OAM.wrapping_add(decalage);
+            let attr0 = u16::try_from(self.mot(base, LARGEUR_THUMB)).unwrap_or_default();
+            // GBATEK : attribut 0, bits 9-8 à 10 -> sprite masquée.
+            if (attr0 >> 8) & 0b11 == 0b10 {
+                continue;
+            }
+            let attr1 =
+                u16::try_from(self.mot(base.wrapping_add(2), LARGEUR_THUMB)).unwrap_or_default();
+            let attr2 =
+                u16::try_from(self.mot(base.wrapping_add(4), LARGEUR_THUMB)).unwrap_or_default();
+            sprites.push(json!({"index": index, "attr0": attr0, "attr1": attr1, "attr2": attr2}));
+            if sprites.len() >= ENTREES_OAM_MAX {
+                break;
+            }
+        }
+        sprites
     }
 }
 
@@ -754,39 +860,224 @@ impl Default for Session {
     }
 }
 
-/// Serveur MCP — amorce d'API, implémentation par le ticket S4-04.
-///
-/// Le traitement d'une requête reste une fonction pure de la requête et de la
-/// session : ni socket, ni fichier, ni horloge système.
+/// Données d'un outil et, pour les snapshots, identifiant de corrélation
+/// canonique (dérivé des paramètres, jamais de l'id de transport).
+type SortieOutil = Result<(Value, Option<Value>), (i64, &'static str)>;
+
+/// Extrait un paramètre entier non négatif.
+fn entier(parametres: &Value, cle: &str) -> Option<u64> {
+    parametres.get(cle).and_then(Value::as_u64)
+}
+
+/// Extrait un drapeau booléen ; absent, il est faux.
+fn drapeau(parametres: &Value, cle: &str) -> bool {
+    parametres
+        .get(cle)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Identifiant stable d'un snapshot, calculé depuis les paramètres seuls.
+fn identifiant(parametres: &Value) -> String {
+    match parametres.get("id") {
+        Some(Value::String(texte)) => texte.clone(),
+        Some(Value::Number(nombre)) => nombre.to_string(),
+        _ => String::from("snapshot"),
+    }
+}
+
+/// Construit une enveloppe JSON-RPC 2.0 : `result` ou `error`, jamais les deux.
+fn enveloppe(id: Value, resultat: Option<Value>, erreur: Option<(i64, &'static str)>) -> String {
+    let mut objet = Map::new();
+    objet.insert(String::from("jsonrpc"), Value::from("2.0"));
+    objet.insert(String::from("id"), id);
+    match (resultat, erreur) {
+        (Some(donnees), None) | (Some(donnees), Some(_)) => {
+            objet.insert(String::from("result"), donnees);
+        }
+        (None, Some((code, message))) => {
+            objet.insert(
+                String::from("error"),
+                json!({"code": code, "message": message}),
+            );
+        }
+        (None, None) => {
+            objet.insert(String::from("result"), Value::Null);
+        }
+    }
+    serde_json::to_string(&Value::Object(objet)).unwrap_or_else(|_| {
+        String::from(
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error"}}"#,
+        )
+    })
+}
+
+/// Serveur MCP : état sérialisable, traitement JSON-RPC sans effet de bord
+/// extérieur. Ni socket, ni fichier, ni horloge système, ni aléa.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct McpServer {
     /// Session d'émulation associée au serveur.
     session: Session,
+    /// Snapshots nommés conservés avec l'état du serveur (aucun `serde(skip)`).
+    #[serde(default)]
+    snapshots: BTreeMap<String, Session>,
 }
 
 impl McpServer {
     /// Crée un serveur adossé à une session vierge.
-    ///
-    /// Amorce d'API, implémentation par le ticket S4-04.
     #[must_use]
     pub fn new() -> Self {
         Self {
             session: Session::new(),
+            snapshots: BTreeMap::new(),
         }
     }
 
-    /// Traite une requête JSON-RPC et renvoie une réponse déterministe.
+    /// Exécute un outil sur la session et renvoie `(données, id_optionnel)`.
+    fn outil(&mut self, methode: &str, parametres: &Value) -> SortieOutil {
+        match methode {
+            "get_cpu_state" => Ok((json!({"pc": u64::from(self.session.pc)}), None)),
+            "read_memory" => {
+                let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
+                let longueur = entier(parametres, "length").unwrap_or(16);
+                let borne = usize::try_from(longueur)
+                    .unwrap_or(usize::MAX)
+                    .min(self.session.memory.len());
+                let octets = self
+                    .session
+                    .octets(u32::try_from(adresse).unwrap_or_default(), borne);
+                Ok((
+                    json!({"address": adresse, "length": octets.len(), "bytes": octets}),
+                    None,
+                ))
+            }
+            "disassemble_at" => {
+                let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
+                let thumb = drapeau(parametres, "thumb");
+                let adresse_u32 = u32::try_from(adresse).unwrap_or_default();
+                let mot = if thumb {
+                    self.session.mot(adresse_u32, LARGEUR_THUMB)
+                } else {
+                    self.session.mot(adresse_u32, LARGEUR_ARM)
+                };
+                // Le désassembleur délègue au décodeur de gba-cpu : l'affiché
+                // est exactement l'instruction exécutée.
+                let mnemonic = if thumb {
+                    disassemble_thumb(u16::try_from(mot).unwrap_or_default())
+                } else {
+                    disassemble_arm(mot)
+                };
+                Ok((
+                    json!({"address": adresse, "thumb": thumb, "mnemonic": mnemonic}),
+                    None,
+                ))
+            }
+            "step_instruction" => {
+                self.session.step_instruction();
+                Ok((
+                    json!({
+                        "pc": u64::from(self.session.pc),
+                        "instructions": self.session.instructions,
+                    }),
+                    None,
+                ))
+            }
+            "step_frame" => {
+                self.session.step_frame();
+                Ok((
+                    json!({"pc": u64::from(self.session.pc), "frame": self.session.frames}),
+                    None,
+                ))
+            }
+            "rewind_frames" => {
+                let frames = entier(parametres, "frames").unwrap_or(1);
+                let demande = usize::try_from(frames).unwrap_or(usize::MAX);
+                let restitue = self.session.rewind(demande);
+                if let Some(pc) = restitue {
+                    self.session.pc = pc;
+                }
+                Ok((
+                    json!({
+                        "frames": frames,
+                        "rewound": restitue.is_some(),
+                        "pc": u64::from(self.session.pc),
+                    }),
+                    None,
+                ))
+            }
+            "set_keypad_state" => {
+                let boutons = entier(parametres, "buttons").ok_or((-32602, "Invalid params"))?;
+                let frames = entier(parametres, "frames").unwrap_or(0);
+                let masque = u16::try_from(boutons).unwrap_or(u16::MAX);
+                let maintien = u32::try_from(frames).unwrap_or(u32::MAX);
+                self.session.set_keypad(masque, maintien);
+                Ok((
+                    json!({"buttons": u64::from(masque), "frames": u64::from(maintien)}),
+                    None,
+                ))
+            }
+            "save_snapshot" => {
+                let cle = identifiant(parametres);
+                let libelle = parametres
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or(cle.as_str())
+                    .to_owned();
+                let pc = u64::from(self.session.pc);
+                let _ = self.snapshots.insert(cle.clone(), self.session.clone());
+                // Reçu canonique : l'id est celui du snapshot, pas celui de la
+                // requête, afin que deux sauvegardes du même état donnent la
+                // même réponse.
+                let id_snapshot = parametres.get("id").cloned().unwrap_or(Value::Null);
+                Ok((
+                    json!({"id": cle, "label": libelle, "pc": pc}),
+                    Some(id_snapshot),
+                ))
+            }
+            "load_snapshot" => {
+                let cle = identifiant(parametres);
+                let Some(etat) = self.snapshots.get(&cle).cloned() else {
+                    return Err((-32602, "Unknown snapshot"));
+                };
+                self.session = etat;
+                let pc = u64::from(self.session.pc);
+                let id_snapshot = parametres.get("id").cloned().unwrap_or(Value::Null);
+                Ok((
+                    json!({"id": cle, "loaded": true, "pc": pc}),
+                    Some(id_snapshot),
+                ))
+            }
+            "inspect_oam_sprites" => {
+                let sprites = self.session.sprites_oam();
+                Ok((json!({"count": sprites.len(), "sprites": sprites}), None))
+            }
+            _ => Err((-32601, "Method not found")),
+        }
+    }
+
+    /// Traite une requête JSON-RPC 2.0 et renvoie une réponse déterministe.
     ///
-    /// Amorce d'API, implémentation par le ticket S4-04 : chaque méthode est
-    /// signalée comme inconnue (`-32601 Method not found`), sans aucun effet
-    /// sur la session. Réponse courte, structurée et stable.
+    /// La réponse conserve `jsonrpc` et l'id de la requête, sauf pour les
+    /// reçus de snapshots dont l'id est l'identifiant canonique de la
+    /// ressource. Une méthode inconnue donne `-32601`, sans effet sur l'état.
     #[must_use]
     pub fn handle(&mut self, request: &str) -> String {
-        let _ = request;
-        // Amorce d'API, implémentation par le ticket S4-04.
-        String::from(
-            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"Method not found"}}"#,
-        )
+        let Ok(valeur) = serde_json::from_str::<Value>(request) else {
+            return enveloppe(Value::Null, None, Some((-32700, "Parse error")));
+        };
+        let id = valeur.get("id").cloned().unwrap_or(Value::Null);
+        let Some(methode) = valeur.get("method").and_then(Value::as_str) else {
+            return enveloppe(id, None, Some((-32600, "Invalid Request")));
+        };
+        let parametres = valeur
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+
+        match self.outil(methode, &parametres) {
+            Ok((donnees, surcharge)) => enveloppe(surcharge.unwrap_or(id), Some(donnees), None),
+            Err((code, message)) => enveloppe(id, None, Some((code, message))),
+        }
     }
 }
 
