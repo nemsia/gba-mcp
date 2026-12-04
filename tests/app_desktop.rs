@@ -279,17 +279,18 @@ fn app_clavier_et_aller_retour_serde_preservent_letat() {
     );
 }
 
-/// C4 — garde de non-régression : W5 n'ajoute aucune dépendance GUI dans les
-/// deux manifestes, et le noyau reste déterministe et sans panique.
+/// C4 — garde de non-régression : W6 autorise `eframe` au workspace et dans
+/// `gba-app` (S3-06), mais `egui` direct et `cpal` restent interdits (sortie
+/// audio reportée en W7). Le noyau reste déterministe et sans panique.
 #[test]
 fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
     for chemin in ["Cargo.toml", "crates/gba-app/Cargo.toml"] {
         let manifeste = sans_commentaires_toml(&lire(chemin)).to_lowercase();
-        for interdit in ["eframe", "egui", "cpal"] {
+        for interdit in ["egui", "cpal"] {
             assert_eq!(
                 u8::from(manifeste.contains(interdit)),
                 0,
-                "aucune dépendance GUI ({interdit}) ne doit être activée dans {chemin} en W5"
+                "aucune dépendance GUI différée ({interdit}) ne doit être activée dans {chemin}"
             );
         }
     }
