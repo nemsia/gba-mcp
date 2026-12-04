@@ -95,6 +95,15 @@ impl<T> RingBuffer<T> {
     }
 }
 
+impl<T> Default for RingBuffer<T> {
+    /// Historique apte à enregistrer, même lorsqu'il provient d'une session
+    /// sérialisée avant l'ajout du champ : la capacité est celle des snapshots
+    /// d'une session, pour que les prochaines frames soient bien consignées.
+    fn default() -> Self {
+        Self::new(CAPACITE_SNAPSHOTS)
+    }
+}
+
 // ============================================================================
 // Désassembleur live — formatage pur de l'`Instruction` décodée par gba-cpu
 // ============================================================================
@@ -710,15 +719,23 @@ pub struct Session {
     /// Historique borné des états de frame fournis par l'appelant.
     snapshots: RingBuffer<u64>,
     /// PC capturé à chaque consignation, pour un rembobinage déterministe.
+    /// Défaut pour les sessions antérieures à W4 (champ alors absent).
+    #[serde(default)]
     pc_history: RingBuffer<u32>,
     /// Clavier virtuel : bits du registre KEYINPUT (1 = touche pressée).
     keypad: u16,
     /// Nombre de frames écoulées depuis la création de la session.
+    /// Défaut pour les sessions antérieures à W4 (champ alors absent).
+    #[serde(default)]
     frames: u64,
     /// Nombre d'instructions exécutées depuis la création de la session.
+    /// Défaut pour les sessions antérieures à W4 (champ alors absent).
+    #[serde(default)]
     instructions: u64,
     /// Frames restantes où le masque clavier doit être maintenu ; zéro signifie
     /// un maintien jusqu'à une nouvelle commande explicite.
+    /// Défaut pour les sessions antérieures à W4 (champ alors absent).
+    #[serde(default)]
     keypad_frames: u32,
 }
 
@@ -860,9 +877,10 @@ impl Default for Session {
     }
 }
 
-/// Données d'un outil et, pour les snapshots, identifiant de corrélation
-/// canonique (dérivé des paramètres, jamais de l'id de transport).
-type SortieOutil = Result<(Value, Option<Value>), (i64, &'static str)>;
+/// Données renvoyées par un outil. L'identifiant de la réponse JSON-RPC est
+/// toujours celui du transport, conduit par `handle` : aucun outil ne le
+/// remplace par un paramètre applicatif (`params.id` reste dans `result`).
+type SortieOutil = Result<Value, (i64, &'static str)>;
 
 /// Extrait un paramètre entier non négatif.
 fn entier(parametres: &Value, cle: &str) -> Option<u64> {
@@ -933,10 +951,14 @@ impl McpServer {
         }
     }
 
-    /// Exécute un outil sur la session et renvoie `(données, id_optionnel)`.
+    /// Exécute un outil sur la session et renvoie ses seules données.
+    ///
+    /// L'id de transport n'est pas traité ici : `handle` le reconduit dans
+    /// l'enveloppe pour tous les outils, `save_snapshot` et `load_snapshot`
+    /// inclus. Aucun identifiant applicatif ne peut le masquer (JSON-RPC §4.2).
     fn outil(&mut self, methode: &str, parametres: &Value) -> SortieOutil {
         match methode {
-            "get_cpu_state" => Ok((json!({"pc": u64::from(self.session.pc)}), None)),
+            "get_cpu_state" => Ok(json!({"pc": u64::from(self.session.pc)})),
             "read_memory" => {
                 let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
                 let longueur = entier(parametres, "length").unwrap_or(16);
@@ -946,10 +968,7 @@ impl McpServer {
                 let octets = self
                     .session
                     .octets(u32::try_from(adresse).unwrap_or_default(), borne);
-                Ok((
-                    json!({"address": adresse, "length": octets.len(), "bytes": octets}),
-                    None,
-                ))
+                Ok(json!({"address": adresse, "length": octets.len(), "bytes": octets}))
             }
             "disassemble_at" => {
                 let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
@@ -967,27 +986,18 @@ impl McpServer {
                 } else {
                     disassemble_arm(mot)
                 };
-                Ok((
-                    json!({"address": adresse, "thumb": thumb, "mnemonic": mnemonic}),
-                    None,
-                ))
+                Ok(json!({"address": adresse, "thumb": thumb, "mnemonic": mnemonic}))
             }
             "step_instruction" => {
                 self.session.step_instruction();
-                Ok((
-                    json!({
-                        "pc": u64::from(self.session.pc),
-                        "instructions": self.session.instructions,
-                    }),
-                    None,
-                ))
+                Ok(json!({
+                    "pc": u64::from(self.session.pc),
+                    "instructions": self.session.instructions,
+                }))
             }
             "step_frame" => {
                 self.session.step_frame();
-                Ok((
-                    json!({"pc": u64::from(self.session.pc), "frame": self.session.frames}),
-                    None,
-                ))
+                Ok(json!({"pc": u64::from(self.session.pc), "frame": self.session.frames}))
             }
             "rewind_frames" => {
                 let frames = entier(parametres, "frames").unwrap_or(1);
@@ -996,14 +1006,11 @@ impl McpServer {
                 if let Some(pc) = restitue {
                     self.session.pc = pc;
                 }
-                Ok((
-                    json!({
-                        "frames": frames,
-                        "rewound": restitue.is_some(),
-                        "pc": u64::from(self.session.pc),
-                    }),
-                    None,
-                ))
+                Ok(json!({
+                    "frames": frames,
+                    "rewound": restitue.is_some(),
+                    "pc": u64::from(self.session.pc),
+                }))
             }
             "set_keypad_state" => {
                 let boutons = entier(parametres, "buttons").ok_or((-32602, "Invalid params"))?;
@@ -1011,10 +1018,7 @@ impl McpServer {
                 let masque = u16::try_from(boutons).unwrap_or(u16::MAX);
                 let maintien = u32::try_from(frames).unwrap_or(u32::MAX);
                 self.session.set_keypad(masque, maintien);
-                Ok((
-                    json!({"buttons": u64::from(masque), "frames": u64::from(maintien)}),
-                    None,
-                ))
+                Ok(json!({"buttons": u64::from(masque), "frames": u64::from(maintien)}))
             }
             "save_snapshot" => {
                 let cle = identifiant(parametres);
@@ -1025,14 +1029,10 @@ impl McpServer {
                     .to_owned();
                 let pc = u64::from(self.session.pc);
                 let _ = self.snapshots.insert(cle.clone(), self.session.clone());
-                // Reçu canonique : l'id est celui du snapshot, pas celui de la
-                // requête, afin que deux sauvegardes du même état donnent la
-                // même réponse.
-                let id_snapshot = parametres.get("id").cloned().unwrap_or(Value::Null);
-                Ok((
-                    json!({"id": cle, "label": libelle, "pc": pc}),
-                    Some(id_snapshot),
-                ))
+                // `params.id` reste un identifiant applicatif : il est rendu
+                // dans `result` pour le déterminisme, tandis que l'enveloppe
+                // JSON-RPC porte toujours l'id de transport (§4.2).
+                Ok(json!({"id": cle, "label": libelle, "pc": pc}))
             }
             "load_snapshot" => {
                 let cle = identifiant(parametres);
@@ -1041,15 +1041,11 @@ impl McpServer {
                 };
                 self.session = etat;
                 let pc = u64::from(self.session.pc);
-                let id_snapshot = parametres.get("id").cloned().unwrap_or(Value::Null);
-                Ok((
-                    json!({"id": cle, "loaded": true, "pc": pc}),
-                    Some(id_snapshot),
-                ))
+                Ok(json!({"id": cle, "loaded": true, "pc": pc}))
             }
             "inspect_oam_sprites" => {
                 let sprites = self.session.sprites_oam();
-                Ok((json!({"count": sprites.len(), "sprites": sprites}), None))
+                Ok(json!({"count": sprites.len(), "sprites": sprites}))
             }
             _ => Err((-32601, "Method not found")),
         }
@@ -1057,9 +1053,10 @@ impl McpServer {
 
     /// Traite une requête JSON-RPC 2.0 et renvoie une réponse déterministe.
     ///
-    /// La réponse conserve `jsonrpc` et l'id de la requête, sauf pour les
-    /// reçus de snapshots dont l'id est l'identifiant canonique de la
-    /// ressource. Une méthode inconnue donne `-32601`, sans effet sur l'état.
+    /// La réponse conserve `jsonrpc` et l'id de transport de la requête pour
+    /// tous les outils, snapshots inclus : `params.id` est un paramètre
+    /// applicatif qui ne se substitue jamais à l'id de l'enveloppe (§4.2).
+    /// Une méthode inconnue donne `-32601`, sans effet sur l'état.
     #[must_use]
     pub fn handle(&mut self, request: &str) -> String {
         let Ok(valeur) = serde_json::from_str::<Value>(request) else {
@@ -1075,7 +1072,7 @@ impl McpServer {
             .unwrap_or_else(|| Value::Object(Map::new()));
 
         match self.outil(methode, &parametres) {
-            Ok((donnees, surcharge)) => enveloppe(surcharge.unwrap_or(id), Some(donnees), None),
+            Ok(donnees) => enveloppe(id, Some(donnees), None),
             Err((code, message)) => enveloppe(id, None, Some((code, message))),
         }
     }
