@@ -116,3 +116,8 @@ impl App {
 - **GUI** — `eframe`/`egui`/`cpal` ne sont pas ajoutés : W5 livre le noyau
   déterministe, l'ouverture de fenêtre réelle et la sortie audio système sont
   tracées pour W6.
+- **F-A (audit W5, mineur)** — un snapshot JSON avec `"scanline": 65535` est
+  accepté puis fait déborder `u16` dans `App::rendre_ligne()` (panic en debug,
+  frame sautée en release). L'API normale ne produit jamais cette valeur ; à
+  durcir en W6 (normalisation à la désérialisation ou incrément masqué) avec un
+  contrat QA sur snapshot hors domaine — sans toucher aux cycles ni au verdict.
