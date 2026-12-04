@@ -16,6 +16,17 @@
 //! Rédigés avant toute implémentation, ces contrats restent
 //! `#[ignore = "WIP"]` jusqu'à la branche `feat/mcp-server` : seul le retrait
 //! de l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! ## Révision F1 (PR A de la vague W5, décision du Chef de Projet)
+//!
+//! `rpc_save_et_load_snapshot_deterministes` comparait l'enveloppe entière de
+//! deux sauvegardes dont les ids de transport diffèrent (20 puis 21). Cela
+//! contraignait `save_snapshot`/`load_snapshot` à répondre avec `params.id`
+//! (`"depart"`) au lieu de l'id de transport, en entorse à JSON-RPC 2.0 §4.2.
+//! La comparaison porte désormais sur le seul champ `result` ; un contrat
+//! additionnel vérifie explicitement l'écho de l'id de transport pour les deux
+//! outils, comme le font déjà les autres outils du serveur. Aucune autre
+//! assertion de ce fichier n'est touchée.
 
 use gba_mcp::{McpServer, Session};
 use serde_json::{Map, Value, json};
@@ -451,9 +462,15 @@ fn rpc_save_et_load_snapshot_deterministes() {
         1,
         "save_snapshot doit être un outil reconnu (obtenu : {premier})"
     );
+    // Correction F1 : JSON-RPC 2.0 §4.2 impose l'id de transport en réponse.
+    // Les ids 20 et 21 diffèrent : comparer les enveloppes entières forcerait
+    // `save_snapshot` à échoer `params.id` ("depart"). Seul `result` est
+    // déterministe et doit être comparé ici ; l'écho de l'id est vérifié par le
+    // contrat dédié ci-dessous.
     assert_eq!(
-        second, premier,
-        "deux sauvegardes du même état doivent renvoyer la même réponse"
+        second.get("result").cloned().unwrap_or_default(),
+        premier.get("result").cloned().unwrap_or_default(),
+        "deux sauvegardes du même état doivent renvoyer le même result (les ids de transport diffèrent)"
     );
     assert_eq!(
         valeur_session(&serveur),
@@ -472,6 +489,32 @@ fn rpc_save_et_load_snapshot_deterministes() {
         avant,
         "load_snapshot doit restaurer exactement l'état sauvegardé"
     );
+}
+
+/// Contrat additionnel de la révision F1 (vague W5) : `save_snapshot` et
+/// `load_snapshot` doivent échoer l'id de transport, exactement comme les autres
+/// outils déjà couverts par `rpc_enveloppe_json_rpc_2_0_et_id_conserve`.
+#[test]
+#[ignore = "WIP"]
+fn rpc_save_et_load_snapshot_echouent_l_id_de_transport() {
+    let session = session_avec_etat();
+    let mut serveur = serveur_avec(&session);
+    // `params.id` est une chaîne : aucun risque de confondre la valeur de
+    // paramètre avec l'id numérique transporté par l'enveloppe (§4.2).
+    let parametres = json!({"id": "depart", "label": "depart"});
+    for (id, outil) in [(23_u64, "save_snapshot"), (24_u64, "load_snapshot")] {
+        let valeur = reponse(&mut serveur, &requete(id, outil, parametres.clone()));
+        assert_eq!(
+            valeur.get("id").cloned(),
+            Some(json!(id)),
+            "JSON-RPC 2.0 §4.2 : {outil} doit reprendre l'id de transport {id}, pas params.id (obtenu : {valeur})"
+        );
+        assert_eq!(
+            u8::from(!est_erreur(&valeur)),
+            1,
+            "{outil} doit rester un outil reconnu (obtenu : {valeur})"
+        );
+    }
 }
 
 #[test]

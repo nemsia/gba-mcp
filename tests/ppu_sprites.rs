@@ -12,6 +12,16 @@
 //! Rédigés avant toute implémentation, ces contrats restent
 //! `#[ignore = "WIP"]` jusqu'à la branche `feat/ppu-sprites` : seul le retrait
 //! de l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! ## Révision F2 (PR A de la vague W5, décision du Chef de Projet)
+//!
+//! Un contrat 8bpp est ajouté d'après GBATEK (« LCD OBJ — OAM Attributes ») :
+//! ATTR0 bit 13 sélectionne 256 couleurs, une tuile OBJ occupe alors 64 octets,
+//! et le numéro de tuile de ATTR2 est compté en unités 4bpp — le pas entre deux
+//! tuiles 8bpp est donc **2**. En mapping 2D (DISPCNT bit 6 = 0), les quatre
+//! tuiles d'un sprite 16×16 sont 04h/06h puis 24h/26h ; en mapping 1D
+//! (bit 6 = 1), elles sont 04h/06h puis 08h/0Ah. Aucune assertion existante
+//! n'est modifiée ni supprimée.
 
 use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gba_ppu::Ppu;
@@ -34,7 +44,16 @@ const C5: u16 = 0x001F;
 const C6: u16 = 0x0010;
 const C9: u16 = 0x03E0;
 const C10: u16 = 0x7C00;
+const C12: u16 = 0x7C20;
 const C15: u16 = 0x0400;
+/// GBATEK : ATTR0 bit 13 = 256 couleurs (8bpp) au lieu de 16 (4bpp).
+const ATTR0_8BPP: u16 = 0x2000;
+/// GBATEK : DISPCNT bit 6 = 1 → tuiles OBJ en mapping 1D, 0 → mapping 2D.
+const DISPCNT_OBJ_1D: u16 = 0x0040;
+/// GBATEK : une tuile 8bpp 8×8 = 64 octets = deux emplacements 4bpp de 32.
+const OCTETS_TUILE_8BPP: usize = 64;
+/// Numéro de tuile de départ (04h) exprimé en unités 4bpp (GBATEK 8bpp).
+const TUILLE_8BPP_BASE: u16 = 0x0004;
 
 /// Écrit des octets dans une tranche sans indexation non bornée.
 fn ecrire_octets(cible: &mut [u8], base: usize, valeurs: &[u8]) {
@@ -100,6 +119,44 @@ fn ecrire_palette_obj(ppu: &mut Ppu, banque: u16, paires: &[(usize, u16)]) {
     for &(index, couleur) in paires {
         // `PALETTE_OBJ / 2` = 256 entrées BG avant la première entrée OBJ.
         let global = PALETTE_OBJ / 2 + 16 * usize::from(banque) + index;
+        ecrire_couleur(ppu.palette_mut(), global, couleur);
+    }
+}
+
+/// Écrit une entrée OAM 16×16 8bpp (ATTR0 bit 13) et quatre tuiles de 64
+/// octets. Les numéros de tuile sont ceux de ATTR2, comptés en unités 4bpp :
+/// l'adresse VRAM d'une tuile 8bpp est `0x06010000 + 32 × numero`.
+fn preparer_sprite_8bpp(
+    ppu: &mut Ppu,
+    entree: usize,
+    coordonnees: (u16, u16),
+    tuile_base: u16,
+    banque: u16,
+    priorite: u16,
+    tuiles: [(u16, u8); 4],
+) {
+    let (x, y) = coordonnees;
+    let base = entree * 8;
+    // ATTR0 : Y (bits 0-7), 256 couleurs (bit 13), forme carrée (bits 14-15 = 0).
+    ecrire_demi_mot(ppu.oam_mut(), base, (y & 0x00FF) | ATTR0_8BPP);
+    // ATTR1 : X (bits 0-8), taille 16×16 (bits 14-15 = 1).
+    ecrire_demi_mot(ppu.oam_mut(), base + 2, (x & 0x01FF) | (1 << 14));
+    let attr2 = (tuile_base & 0x03FF) | ((priorite & 0x03) << 10) | ((banque & 0x0F) << 12);
+    ecrire_demi_mot(ppu.oam_mut(), base + 4, attr2);
+    ecrire_demi_mot(ppu.oam_mut(), base + 6, 0);
+    ppu.set_dispcnt((ppu.dispcnt() & !DISPCNT_OBJ_ON) | DISPCNT_OBJ_ON);
+
+    for &(numero, index) in &tuiles {
+        let mut tuile = [0u8; OCTETS_TUILE_8BPP];
+        tuile[0] = index;
+        ecrire_octets(ppu.vram_mut(), VRAM_OBJ + usize::from(numero) * 32, &tuile);
+    }
+}
+
+/// Palette OBJ 256 couleurs : GBATEK `0x05000200 + 2 × index`, sans banque.
+fn ecrire_palette_obj_256(ppu: &mut Ppu, paires: &[(usize, u16)]) {
+    for &(index, couleur) in paires {
+        let global = PALETTE_OBJ / 2 + index;
         ecrire_couleur(ppu.palette_mut(), global, couleur);
     }
 }
@@ -454,5 +511,103 @@ fn p5_garde_serde_framebuffer_pre_alloue_et_source_saine() {
         u8::from(code.contains("serde::Serialize") && code.contains("serde::Deserialize")),
         1,
         "l'état du Ppu doit dériver Serialize et Deserialize"
+    );
+}
+
+/// Révision F2 (W5) : en 256 couleurs, le numéro de tuile GBATEK est compté en
+/// unités 4bpp (pas de 2). On vérifie les deux tuiles hautes et les deux tuiles
+/// basses dans les deux mappings, ainsi que la transparence de l'index 0.
+#[test]
+#[ignore = "WIP"]
+fn p6_sprite_8bpp_pas_de_tuile_2_en_2d_et_en_1d() {
+    let mut ppu = Ppu::default();
+    preparer_fond(&mut ppu);
+    ecrire_palette_obj_256(
+        &mut ppu,
+        &[(5, C5), (9, C9), (10, C10), (12, C12), (15, C15)],
+    );
+
+    // Mapping 2D (DISPCNT bit 6 = 0) : 04h/06h sur la première ligne de tuiles,
+    // 24h/26h (= 04h + 32, 06h + 32) sur la seconde (GBATEK).
+    ppu.set_dispcnt(ppu.dispcnt() & !DISPCNT_OBJ_1D);
+    preparer_sprite_8bpp(
+        &mut ppu,
+        0,
+        (SPRITE_X, SPRITE_Y),
+        TUILLE_8BPP_BASE,
+        BANQUE,
+        PRIORITE,
+        [(0x04, 5), (0x06, 10), (0x24, 15), (0x26, 12)],
+    );
+    assert_eq!(
+        lire_demi_mot(ppu.oam(), 0) & ATTR0_8BPP,
+        ATTR0_8BPP,
+        "ATTR0 bit 13 doit sélectionner 256 couleurs (8bpp)"
+    );
+    let haut_2d = ppu.render_scanline(SPRITE_Y);
+    assert_eq!(
+        pixel(&haut_2d, usize::from(SPRITE_X)),
+        C5,
+        "2D : le premier dot de la tuile 04h (index 5) doit être opaque"
+    );
+    assert_eq!(
+        pixel(&haut_2d, usize::from(SPRITE_X) + 8),
+        C10,
+        "2D : le premier dot de la tuile 06h (index 10) doit être distinct de 04h"
+    );
+    assert_eq!(
+        pixel(&haut_2d, usize::from(SPRITE_X) + 1),
+        FOND,
+        "8bpp : l'index 0 de la tuile 04h reste transparent"
+    );
+    let bas_2d = ppu.render_scanline(SPRITE_Y + 8);
+    assert_eq!(
+        pixel(&bas_2d, usize::from(SPRITE_X)),
+        C15,
+        "2D : la seconde ligne utilise 24h, pas 06h (pas de tuile 2)"
+    );
+    assert_eq!(
+        pixel(&bas_2d, usize::from(SPRITE_X) + 8),
+        C12,
+        "2D : la seconde ligne utilise 26h, distincte de 24h"
+    );
+
+    // Mapping 1D (DISPCNT bit 6 = 1) : 04h/06h puis 08h/0Ah (GBATEK).
+    ppu.set_dispcnt((ppu.dispcnt() & !DISPCNT_OBJ_1D) | DISPCNT_OBJ_1D);
+    preparer_sprite_8bpp(
+        &mut ppu,
+        0,
+        (SPRITE_X, SPRITE_Y),
+        TUILLE_8BPP_BASE,
+        BANQUE,
+        PRIORITE,
+        [(0x04, 5), (0x06, 10), (0x08, 9), (0x0A, 12)],
+    );
+    let haut_1d = ppu.render_scanline(SPRITE_Y);
+    assert_eq!(
+        pixel(&haut_1d, usize::from(SPRITE_X)),
+        C5,
+        "1D : le premier dot de la tuile 04h (index 5) doit être opaque"
+    );
+    assert_eq!(
+        pixel(&haut_1d, usize::from(SPRITE_X) + 8),
+        C10,
+        "1D : le premier dot de la tuile 06h (index 10) doit être distinct de 04h"
+    );
+    assert_eq!(
+        pixel(&haut_1d, usize::from(SPRITE_X) + 1),
+        FOND,
+        "8bpp : l'index 0 reste transparent en mapping 1D"
+    );
+    let bas_1d = ppu.render_scanline(SPRITE_Y + 8);
+    assert_eq!(
+        pixel(&bas_1d, usize::from(SPRITE_X)),
+        C9,
+        "1D : la seconde ligne utilise 08h, pas 06h (pas de tuile 2)"
+    );
+    assert_eq!(
+        pixel(&bas_1d, usize::from(SPRITE_X) + 8),
+        C12,
+        "1D : la seconde ligne utilise 0Ah, distincte de 08h"
     );
 }
