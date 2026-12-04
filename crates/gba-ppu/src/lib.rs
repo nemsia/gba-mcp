@@ -269,11 +269,17 @@ impl Ppu {
             let palette_256 = (attr0 & 0x2000) != 0;
             let flip_h = (attr1 & 0x1000) != 0;
             let flip_v = (attr1 & 0x2000) != 0;
-            // ADDR2 (DISPCNT bit 6 = 0) : pas de 32 tuiles ; ADDR1 : largeur.
+            // GBATEK, « LCD OBJ — VRAM Character (Tile) Mapping » : le numéro
+            // de tuile ATTR2 compte des emplacements 4bpp de 32 octets. En
+            // 256 couleurs une tuile occupe deux emplacements, donc le pas
+            // horizontal passe de 1 à 2 ; en mapping 2D le pas vertical reste
+            // 32 emplacements (16 tuiles 8bpp par ligne de 1 Ko), en mapping
+            // 1D il devient 2 × la largeur (tuiles contiguës).
+            let pas_horizontal = if palette_256 { 2usize } else { 1usize };
             let pas_tuiles = if (self.dispcnt & 0x0040) == 0 {
                 32usize
             } else {
-                largeur_tuiles
+                largeur_tuiles * pas_horizontal
             };
 
             for px_local in 0..largeur_pixels {
@@ -291,14 +297,17 @@ impl Ppu {
                 } else {
                     ligne_locale
                 };
-                let tuile = tuile_base + (py_tuile / 8) * pas_tuiles + (px_tuile / 8);
+                let tuile =
+                    tuile_base + (py_tuile / 8) * pas_tuiles + (px_tuile / 8) * pas_horizontal;
                 let colonne = px_tuile % 8;
                 let rangee = py_tuile % 8;
 
                 let index = if palette_256 {
+                    // Adresse VRAM = 0x06010000 + 32 × numéro ATTR2 : la tuile
+                    // 8bpp couvre deux emplacements 4bpp consécutifs.
                     usize::from(octet(
                         &self.vram,
-                        0x1_0000 + tuile * 64 + rangee * 8 + colonne,
+                        0x1_0000 + tuile * 32 + rangee * 8 + colonne,
                     ))
                 } else {
                     let octet_tuile =

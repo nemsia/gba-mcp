@@ -518,7 +518,6 @@ fn p5_garde_serde_framebuffer_pre_alloue_et_source_saine() {
 /// unités 4bpp (pas de 2). On vérifie les deux tuiles hautes et les deux tuiles
 /// basses dans les deux mappings, ainsi que la transparence de l'index 0.
 #[test]
-#[ignore = "WIP"]
 fn p6_sprite_8bpp_pas_de_tuile_2_en_2d_et_en_1d() {
     let mut ppu = Ppu::default();
     preparer_fond(&mut ppu);
