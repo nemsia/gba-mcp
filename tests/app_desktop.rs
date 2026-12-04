@@ -114,7 +114,6 @@ fn app_avec_fond(couleur: u16) -> App {
 /// entières, compte les frames complètes et conserve le reste entre deux
 /// appels (ni perte, ni double comptage).
 #[test]
-#[ignore = "WIP"]
 fn app_accumule_les_scanlines_et_les_frames_sans_perte() {
     let mut app = App::new();
 
@@ -186,7 +185,6 @@ fn app_accumule_les_scanlines_et_les_frames_sans_perte() {
 /// inchangé. La référence est produite par le PPU lui-même, pas par une
 /// couleur codée en dur dans l'application.
 #[test]
-#[ignore = "WIP"]
 fn app_framebuffer_lignes_visibles_et_hblank() {
     let mut app = app_avec_fond(COULEUR_FOND);
     let pixels = usize::from(SCREEN_WIDTH) * usize::from(SCREEN_HEIGHT);
@@ -238,7 +236,6 @@ fn app_framebuffer_lignes_visibles_et_hblank() {
 /// C3 — clavier et hooks : le masque `KEYINPUT` est conservé et l'état complet
 /// de `App` (frames, reste de cycles, clavier) survit à un aller-retour serde.
 #[test]
-#[ignore = "WIP"]
 fn app_clavier_et_aller_retour_serde_preservent_letat() {
     let mut app = App::new();
     app.set_keypad(MASQUE_CLAVIER);
@@ -285,7 +282,6 @@ fn app_clavier_et_aller_retour_serde_preservent_letat() {
 /// C4 — garde de non-régression : W5 n'ajoute aucune dépendance GUI dans les
 /// deux manifestes, et le noyau reste déterministe et sans panique.
 #[test]
-#[ignore = "WIP"]
 fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
     for chemin in ["Cargo.toml", "crates/gba-app/Cargo.toml"] {
         let manifeste = sans_commentaires_toml(&lire(chemin)).to_lowercase();
