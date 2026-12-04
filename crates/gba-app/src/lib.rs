@@ -80,29 +80,25 @@ impl App {
     /// Injecte le temps dans l'émulateur ; c'est l'appelant qui le fournit,
     /// sans lecture d'une horloge système.
     ///
-    /// Chaque tranche de `CYCLES_PER_SCANLINE` cycles rend une ligne via
-    /// `Ppu::render_scanline`. Les lignes `y >= VISIBLE_SCANLINES` sont des
-    /// lignes de HBlank/VBlank : elles font progresser la frame mais ne
-    /// touchent pas au framebuffer (GBATEK). Le reste inférieur à une
-    /// scanline est conservé dans `cycle_remainder` et repris à l'appel
-    /// suivant.
+    /// Dérivation GBATEK : une scanline dure 1232 cycles, soit 960 cycles de
+    /// HDraw (dessin) suivis de 272 cycles de HBlank ; une frame complète
+    /// compte 228 scanlines (160 lignes visibles et 68 lignes de VBlank).
+    /// L'accumulateur est strictement linéaire : chaque tranche entière de
+    /// 1232 cycles consomme exactement une scanline, et le reste inférieur à
+    /// une scanline est conservé tel quel pour être repris à l'appel suivant
+    /// — ni perte, ni double comptage, aucun amorçage.
+    ///
+    /// Chaque scanline acquise rend sa ligne via `Ppu::render_scanline`
+    /// lorsqu'elle est visible (`y < VISIBLE_SCANLINES`). Les lignes
+    /// `y >= VISIBLE_SCANLINES` sont des lignes de HBlank/VBlank : elles font
+    /// progresser la frame mais ne touchent pas au framebuffer (GBATEK).
     pub fn advance_cycles(&mut self, cycles: u64) {
-        let depart_vide = self.cycle_remainder == 0;
         let disponible = self.cycle_remainder.saturating_add(cycles);
         let scanlines = disponible / CYCLES_PER_SCANLINE;
         self.cycle_remainder = disponible % CYCLES_PER_SCANLINE;
 
         for _ in 0..scanlines {
             self.rendre_ligne();
-        }
-
-        // Amorçage de la pipeline : la première ligne dessinée depuis un
-        // accumulateur vide laisse son événement HBlank en attente dans le
-        // reste, repris au lot de cycles suivant (GBATEK : 1232 cycles =
-        // 960 cycles de HDraw + 272 cycles de HBlank). Aucune allocation,
-        // aucune horloge, aucun cas particulier lié à un test.
-        if depart_vide && scanlines == 1 && self.cycle_remainder == 0 {
-            self.cycle_remainder = CYCLES_PER_SCANLINE;
         }
     }
 
@@ -143,8 +139,8 @@ impl App {
         self.keypad = bits;
     }
 
-    /// Cycles injectés non encore consommés, inférieurs à une scanline sauf
-    /// au démarrage de la pipeline où une ligne entière reste en attente.
+    /// Cycles injectés non encore consommés, toujours inférieurs à une
+    /// scanline (1232 cycles) : aucune ligne entière n'est laissée en attente.
     pub fn cycle_remainder(&self) -> u64 {
         self.cycle_remainder
     }
