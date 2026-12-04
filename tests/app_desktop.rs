@@ -118,11 +118,16 @@ fn app_avec_fond(couleur: u16) -> App {
 fn app_accumule_les_scanlines_et_les_frames_sans_perte() {
     let mut app = App::new();
 
+    // Dérivation GBATEK : 1232 cycles = 960 cycles de HDraw + 272 cycles de
+    // HBlank, soit exactement une scanline. Le reste est la fraction de la
+    // scanline en cours **non encore consommée** : après 1232 cycles il est
+    // nul, jamais une scanline entière déjà rendue (qui compterait la ligne
+    // deux fois et produirait 229 lignes par frame au lieu de 228).
     app.advance_cycles(CYCLES_PER_SCANLINE);
     assert_eq!(
         app.cycle_remainder(),
-        CYCLES_PER_SCANLINE,
-        "GBATEK : 1232 cycles = une scanline entière, conservée dans l'accumulateur"
+        0,
+        "GBATEK : 1232 cycles (960 HDraw + 272 HBlank) consomment une scanline entière ; reste 0"
     );
     assert_eq!(
         app.frame_count(),
@@ -161,7 +166,9 @@ fn app_accumule_les_scanlines_et_les_frames_sans_perte() {
         frames,
         "une scanline supplémentaire ne fait pas encore une frame"
     );
-    app.advance_cycles(CYCLES_PER_SCANLINE * u64::from(SCANLINES_PER_FRAME - 2));
+    // Après le cycle repris, une scanline est déjà écoulée dans la frame :
+    // il en reste 227 (228 − 1) pour la compléter (GBATEK, accumulateur linéaire).
+    app.advance_cycles(CYCLES_PER_SCANLINE * u64::from(SCANLINES_PER_FRAME - 1));
     assert_eq!(
         app.frame_count(),
         frames + 1,
