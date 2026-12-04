@@ -12,6 +12,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+serde = { workspace = true } # sérialisation de l'état (Time-Travel) — amorce S3-05
 gba-core = { workspace = true }
 gba-cpu = { workspace = true }
 gba-mem = { workspace = true }
