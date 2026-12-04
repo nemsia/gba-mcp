@@ -198,6 +198,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | Test | Statut |
 | :--- | :--- |
 | `app_desktop.rs` | GREEN (4 passed, 0 ignored) |
+| `app_gui.rs` | GREEN (3 passed, 0 ignored) |
 | `apu_fifo.rs` | GREEN (5 passed, 0 ignored) |
 | `apu_psg.rs` | GREEN (5 passed, 0 ignored) |
 | `cli_headless.rs` | GREEN (6 passed, 0 ignored) |
@@ -239,6 +240,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_map.rs` | GREEN (13 passed, 0 ignored) |
 | `mem_prefetch_s1.rs` | GREEN (5 passed, 0 ignored) |
 | `mem_rom.rs` | GREEN (3 passed, 0 ignored) |
+| `mem_sio_read.rs` | GREEN (7 passed, 0 ignored) |
 | `mem_sram.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
@@ -266,13 +268,13 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | Multiply long tests | 52/72 | 52/72 |
 | BIOS math tests | 615/615 | 615/615 |
 | DMA tests | 1244/1244 | 1244/1244 |
-| SIO register R/W tests | 25/90 | 25/90 |
+| SIO register R/W tests | 25/90 | 90/90 |
 | SIO timing tests | 0/8 | 0/8 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 5955/7002 | 5955/7002 |
+| **TOTAL** | 5955/7002 | 6020/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 c9be5e6ec705ff3a80a1b7e04573af3534ab4fcdaa2f0a4dee60ad666d983016 -->
+<!-- VERDICT:SHA256 abedfe2fe30a948a9ef067d261f8f2b49a33117992cf0fe358eaf88c8a2dfbab -->
 
 <!-- LEDGER:END -->

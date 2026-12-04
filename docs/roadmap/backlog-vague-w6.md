@@ -33,8 +33,8 @@ humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S3-06** | W6 | **Fenêtre desktop** (`eframe`/`egui`) et durcissement F-A du snapshot `scanline` | `@dev-media` | `test/app-gui` → `feat/app-gui` | `tests/app_gui.rs` (nouveau, QA) | noyau App W5 | ⬜ **Contrats TDD en cours** |
-| **S2-22** | W6 | **Registres SIO R/W** : valeurs de lecture par mode (`SIOCNT`, `RCNT`, `SIODATA*`, `JOY*`) conformes à l'oracle `sio-read.c` | `@dev-core` | `test/mem-sio-read` → `feat/mem-sio-read` | `tests/mem_sio_read.rs` (nouveau, QA) | open bus I/O (S2-10) | ⬜ **Contrats TDD en cours** |
+| **S3-06** | W6 | **Fenêtre desktop** (`eframe`/`egui`) et durcissement F-A du snapshot `scanline` | `@dev-media` | `test/app-gui` → `feat/app-gui` | `tests/app_gui.rs` (nouveau, QA) | noyau App W5 | ✅ **Livré** (contrats #110, implémenté et verdict rejoué par ticket ; table et provenance dans le LEDGER généré) |
+| **S2-22** | W6 | **Registres SIO R/W** : valeurs de lecture par mode (`SIOCNT`, `RCNT`, `SIODATA*`, `JOY*`) conformes à l'oracle `sio-read.c` | `@dev-core` | `test/mem-sio-read` → `feat/mem-sio-read` | `tests/mem_sio_read.rs` (nouveau, QA) | open bus I/O (S2-10) | ✅ **Livré** (contrats #110, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 | ~~S2-18A~~ | — | **Branche `arch/irq-delay` close** : son contrat (`irq_dispatchable`/`wake_dispatchable`, ADR-004 §3) est déjà livré sur `main` ; aucune fusion supplémentaire nécessaire | — | — | — | — | ✅ **Résorbé** (branche obsolète supprimée, aucun contenu perdu) |
 
 ## Surfaces d'API
