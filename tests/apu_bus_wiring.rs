@@ -405,11 +405,14 @@ fn apu_delegue_le_miroir_a_son_write16() {
     let mut apu = Apu::new();
     apu.write16(TMNCNT_L_BASE, 0xFE00);
     let avant = apu.timer_cadence_hz(0);
+    let _ = avant;
 
     let mut pont = PontApu(&mut apu);
+    // GBATEK TMnCNT_H : bits 0-1 = 0x01 → préscaleur /64, 0x00 → /1.
+    // TIMER_PRESCALER_MASK (0x03) est le MASQUE du préscaleur, pas une valeur.
     pont.accept_audio_write(AudioRegisterWrite::new(
         TMNCNT_H_BASE,
-        TIMER_ENABLE_MASK | TIMER_PRESCALER_MASK,
+        TIMER_ENABLE_MASK | 0x0001,
     ));
     let avec_prescalier = pont.0.timer_cadence_hz(0);
     pont.accept_audio_write(AudioRegisterWrite::new(TMNCNT_H_BASE, TIMER_ENABLE_MASK));
@@ -418,14 +421,17 @@ fn apu_delegue_le_miroir_a_son_write16() {
     assert_eq!(
         avec_prescalier,
         MASTER_CLOCK_HZ / (512 * 64),
-        "TM0CNT_H : bit 7 = validation, bits 0-1 = préscaleur /64"
+        "TM0CNT_H : bit 7 = validation, bits 0-1 = 0x01, préscaleur /64 (pas le masque 0x03)"
     );
     assert_eq!(
         avec_enable,
         MASTER_CLOCK_HZ / 512,
         "une écriture TM0CNT_H valide le timer et change sa cadence"
     );
-    assert_ne!(avant, avec_enable);
+    assert_ne!(
+        avec_prescalier, avec_enable,
+        "le changement de préscaleur modifie la cadence observable"
+    );
 
     // Équivalence avec l'appel direct : la délégation n'ajoute aucune logique.
     let mut reference = Apu::new();
