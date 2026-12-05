@@ -20,22 +20,26 @@
 //!
 //! | Module | Contenu |
 //! | :--- | :--- |
-//! | [`constants`] | Constantes matérielles (horloge, résolution, cadence scanline). |
+//! | [`constants`] | Constantes matérielles (horloge, résolution, cadence scanline, timers). |
 //! | [`bus`] | Trait [`Bus`] : lectures/écritures mémoire du CPU et du PPU. |
+//! | [`audio`] | Miroir d'écriture audio et contrat du consommateur APU (ADR-007). |
 //! | [`scheduler`] | Ordonnanceur d'événements centralisé ([`Scheduler`]). |
 //! | [`savestate`] | Contrat [`Savestate`] appliqué à toute structure d'état. |
 //! | [`machine`] | Porte d'entrée unique d'une console émulée ([`Machine`], ADR-001). |
 
+pub mod audio;
 pub mod bus;
 pub mod constants;
 pub mod machine;
 pub mod savestate;
 pub mod scheduler;
 
+pub use audio::{AudioRegisterWrite, AudioWriteSink};
 pub use bus::Bus;
 pub use constants::{
     CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, MASTER_CLOCK_HZ, SCANLINES_PER_FRAME, SCREEN_HEIGHT,
-    SCREEN_WIDTH, VISIBLE_SCANLINES,
+    SCREEN_WIDTH, TIMER_ENABLE_MASK, TIMER_PRESCALER_MASK, TMNCNT_H_BASE, TMNCNT_L_BASE,
+    VISIBLE_SCANLINES,
 };
 pub use machine::{GBA_HEADER_SIZE, Machine, RomError};
 pub use savestate::Savestate;
