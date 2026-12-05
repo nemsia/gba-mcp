@@ -6,11 +6,13 @@
 //! S2-15b, le cycle de contribution bus supplémentaire à `S = 1` ne
 //! s'applique qu'aux **chargements Thumb** en ROM.
 
+use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::{
     Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, CycleCount, Event, SCANLINES_PER_FRAME, Scheduler,
     VISIBLE_SCANLINES,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// Taille du BIOS (16 Ko).
 const BIOS_SIZE: usize = 0x4000;
@@ -310,6 +312,21 @@ pub struct MemoryMap {
     /// *write-only* et la zone `04000400h-0FFFFFFFh` (S2-10, revue des 130
     /// tests *I/O read*).
     open_bus: u16,
+    /// **Miroirs d'écritures audio en attente** (S4-08, ADR-007) : file FIFO
+    /// d'écritures I/O déjà effectuées dans [`Self::io`], à livrer à
+    /// l'APU par [`Bus::drain_audio_writes`]. L'émetteur est le bus, qui ne
+    /// connaît aucun consommateur : la file est un champ de l'état matériel
+    /// **sérialisé** (ADR-001 Time-Travel — aucun `serde(skip)`), sans `dyn`
+    /// ni pointeur. Aucune échéance du `Scheduler` n'est touchée : le miroir
+    /// n'est qu'une copie d'une écriture déjà comptabilisée.
+    #[serde(default)]
+    audio_writes: VecDeque<AudioRegisterWrite>,
+    /// Adresse canonique du dernier miroir issu d'un accès **octet** en
+    /// attente de son complément (S4-08) : les deux `write8` d'un même
+    /// demi-mot ne produisent qu'une notification, avec la valeur finale.
+    /// État sérialisé comme la file (Time-Travel, ADR-001).
+    #[serde(default)]
+    audio_byte_addr: Option<u32>,
     /// **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) : cycle
     /// **absolu** du `Scheduler` auquel l'événement `irqEvent` de mGBA
     /// (`GBATestIRQ`) doit sonner — `None` quand aucun événement n'est
@@ -557,6 +574,8 @@ impl MemoryMap {
             dma: std::array::from_fn(|_| DmaState::default()),
             dma_service: None,
             open_bus: 0,
+            audio_writes: VecDeque::new(),
+            audio_byte_addr: None,
             // Latence de dispatch IRQ (S2-18 lot A) : aucun événement
             // programmé, aucun réveil dû au démarrage.
             irq_deadline: None,
@@ -794,6 +813,51 @@ impl MemoryMap {
                 }
             }
         }
+    }
+
+    /// **Pont audio (S4-08, ADR-007)** : dépose un miroir de l'écriture I/O
+    /// qui vient d'avoir lieu dans `04000100h-0400010Fh` (les 4 timers).
+    ///
+    /// `addr` est l'adresse **canonique du demi-mot** (bit 0 masqué par
+    /// l'appelant) : les écritures octet par octet sont ainsi coalescées en
+    /// une seule notification, avec la valeur complète lue dans l'état I/O
+    /// **après** l'écriture — `TMxCNT_L` vit dans [`Self::timer_reload`] (et
+    /// non dans `io`, qui porte le compteur), `TMxCNT_H` dans `io`. Le miroir
+    /// n'appelle ni le `Scheduler`, ni [`Self::advance_time`] : ni cycle, ni
+    /// compteur de timer, ni waitstate ne sont modifiés.
+    fn note_audio_timer_write(&mut self, addr: u32, octet: bool) {
+        let Some((Region::Io, offset)) = Self::locate(addr) else {
+            return;
+        };
+        if !(TIMER_BASE..TIMER_BASE + 0x10).contains(&offset) {
+            return;
+        }
+        let base = offset & !1;
+        let index = (base - TIMER_BASE) / 4;
+        let value = if (base - TIMER_BASE) % 4 == 0 {
+            self.timer_reload.get(index).copied().unwrap_or(0)
+        } else {
+            self.io_half(base)
+        };
+        let canonique = 0x0400_0000_u32 | u32::try_from(base).unwrap_or(0);
+        // Coalescence des accès octet : le second octet d'un même demi-mot
+        // remplace le miroir provisoire posé par le premier, avec la valeur
+        // complète désormais visible dans l'état I/O. Un accès 16/32 bits
+        // clôt la paire et garde son propre miroir.
+        if octet && self.audio_byte_addr == Some(canonique) {
+            if let Some(dernier) = self.audio_writes.back_mut() {
+                if dernier.addr == canonique {
+                    *dernier = AudioRegisterWrite::new(canonique, value);
+                    self.audio_byte_addr = None;
+                    return;
+                }
+            }
+        }
+        if !octet {
+            self.audio_byte_addr = None;
+        }
+        self.note_audio_write(AudioRegisterWrite::new(canonique, value));
+        self.audio_byte_addr = octet.then_some(canonique);
     }
 
     /// **Waitstates** de la région de `addr` — table GBATEK dans la forme
@@ -2470,8 +2534,9 @@ impl Bus for MemoryMap {
         // Accès de données comptabilisés au niveau le plus externe :
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        let externe = self.access_depth == 0;
         self.access_depth = self.access_depth.saturating_add(1);
-        if self.access_depth == 1 && !self.speculative {
+        if externe && !self.speculative {
             self.note_access(addr, 1, true);
         }
         self.write8_body(addr, value);
@@ -2479,14 +2544,22 @@ impl Bus for MemoryMap {
         // Latence de dispatch IRQ (S2-18 lot A) : toute écriture qui touche
         // `IE`/`IF`/`IME` ré-arme à +6 (mGBA `GBATestIRQ(gba, 1)`).
         self.arm_irq_on_io_write(addr, 1);
+        // Pont APU (S4-08) : seul l'accès le plus externe émet — l'assemblage
+        // 16/32 bits passe par ces mêmes `write8` et ne doit pas dupliquer
+        // la notification. Les deux octets d'un demi-mot sont ainsi vus
+        // comme une seule écriture canonique (coalescence).
+        if externe {
+            self.note_audio_timer_write(addr & !1, true);
+        }
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
         // Accès de données comptabilisés au niveau le plus externe :
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        let externe = self.access_depth == 0;
         self.access_depth = self.access_depth.saturating_add(1);
-        if self.access_depth == 1 && !self.speculative {
+        if externe && !self.speculative {
             self.note_access(addr, 2, true);
         }
         self.write16_body(addr, value);
@@ -2494,6 +2567,11 @@ impl Bus for MemoryMap {
         // Latence de dispatch IRQ (S2-18 lot A) : écriture `IE`/`IF`/`IME`
         // (demi-mot forcé aligné par `write16_body`) → échéance à +6.
         self.arm_irq_on_io_write(addr & !1, 2);
+        // Pont APU (S4-08) : un STRH = un miroir, même si le corps est
+        // assemblé en deux écritures octet (voir `write8`).
+        if externe {
+            self.note_audio_timer_write(addr & !1, false);
+        }
     }
 
     fn tick(&mut self, cycles: u64) {
@@ -2927,8 +3005,9 @@ impl Bus for MemoryMap {
         // Accès de données comptabilisés au niveau le plus externe :
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
+        let externe = self.access_depth == 0;
         self.access_depth = self.access_depth.saturating_add(1);
-        if self.access_depth == 1 && !self.speculative {
+        if externe && !self.speculative {
             self.note_access(addr, 4, true);
         }
         self.write32_body(addr, value);
@@ -2937,12 +3016,41 @@ impl Bus for MemoryMap {
         // sur `IE`/`IF` (04000200h-04000203h) ou `IME` → échéance à +6
         // (mGBA `GBATestIRQ(gba, 1)`).
         self.arm_irq_on_io_write(addr & !3, 4);
+        // Pont APU (S4-08) : un STR de 4 octets couvre deux demi-mots —
+        // deux miroirs canoniques, dans l'ordre croissant des adresses.
+        if externe {
+            let base = addr & !3;
+            self.note_audio_timer_write(base, false);
+            self.note_audio_timer_write(base.wrapping_add(2), false);
+        }
+    }
+
+    /// **Émetteur du pont APU** (S4-08, ADR-007) : conserve le miroir d'une
+    /// écriture I/O déjà effectuée dans l'état sérialisable du bus. Surcharge
+    /// le défaut no-op du trait : aucun bus de test n'est affecté, seul
+    /// `MemoryMap` possède cette file.
+    fn note_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.audio_writes.push_back(write);
+    }
+
+    /// **Livraison FIFO** (S4-08, ADR-007) : chaque miroir est remis une
+    /// seule fois, dans l'ordre d'émission, puis la file est vidée. Le drain
+    /// ne touche ni au `Scheduler`, ni aux compteurs de timers, ni aux
+    /// waitstates — c'est une simple consommation d'état.
+    fn drain_audio_writes<S: AudioWriteSink>(&mut self, sink: &mut S) {
+        let ecritures = std::mem::take(&mut self.audio_writes);
+        self.audio_byte_addr = None;
+        for ecriture in ecritures {
+            sink.accept_audio_write(ecriture);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use gba_core::Bus;
+    use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
+    use std::collections::VecDeque;
 
     use super::MemoryMap;
 
@@ -3089,5 +3197,68 @@ mod tests {
         assert!(!map.cpu_blocked());
         assert_eq!(map.read32(0x0300_2000), 0x1100_0000, "1er mot servi");
         assert_eq!(map.read32(0x0300_203C), 0x1100_000F, "dernier mot servi");
+    }
+
+    /// Consommateur local des miroirs : observable pur, sans effet matériel.
+    #[derive(Debug, Default)]
+    struct RecepteurAudio {
+        ecritures: Vec<AudioRegisterWrite>,
+    }
+
+    impl AudioWriteSink for RecepteurAudio {
+        fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+            self.ecritures.push(write);
+        }
+    }
+
+    /// ADR-001 : la file fait partie de l'état sérialisable du bus — aucun
+    /// `serde(skip)` n'est toléré sur les miroirs en attente.
+    #[test]
+    fn file_audio_est_serialisable_avec_la_carte() {
+        fn est_serialisable<T: serde::Serialize + serde::de::DeserializeOwned>() {}
+        est_serialisable::<AudioRegisterWrite>();
+        est_serialisable::<VecDeque<AudioRegisterWrite>>();
+        est_serialisable::<MemoryMap>();
+    }
+
+    /// Un STR de 4 octets couvre deux registres 16 bits : deux miroirs dans
+    /// l'ordre des adresses, jamais un par octet assemblé en interne, et
+    /// aucun cycle ajouté.
+    #[test]
+    fn ecriture_32_bits_emet_deux_miroirs_sans_duplicata() {
+        let mut map = MemoryMap::new();
+        let cycle = map.scheduler().now();
+        map.write32(0x0400_0100, 0x0080_F000);
+        let mut recepteur = RecepteurAudio::default();
+        map.drain_audio_writes(&mut recepteur);
+        assert_eq!(
+            recepteur.ecritures,
+            vec![
+                AudioRegisterWrite::new(0x0400_0100, 0xF000),
+                AudioRegisterWrite::new(0x0400_0102, 0x0080),
+            ]
+        );
+        assert_eq!(map.scheduler().now(), cycle);
+        map.drain_audio_writes(&mut recepteur);
+        assert_eq!(recepteur.ecritures.len(), 2, "file vidée après le drain");
+    }
+
+    /// La coalescence octet→demi-mot ne doit pas « avaler » l'écriture
+    /// demi-mot suivante : un STRH clôt la paire et garde son propre miroir.
+    #[test]
+    fn paire_d_octets_est_cloturee_par_le_demi_mot_suivant() {
+        let mut map = MemoryMap::new();
+        map.write8(0x0400_0100, 0x34);
+        map.write8(0x0400_0101, 0x12);
+        map.write16(0x0400_0100, 0xABCD);
+        let mut recepteur = RecepteurAudio::default();
+        map.drain_audio_writes(&mut recepteur);
+        assert_eq!(
+            recepteur.ecritures,
+            vec![
+                AudioRegisterWrite::new(0x0400_0100, 0x1234),
+                AudioRegisterWrite::new(0x0400_0100, 0xABCD),
+            ]
+        );
     }
 }
