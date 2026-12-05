@@ -109,3 +109,25 @@ aucune échéance déplacée — le pont ne modifie pas le modèle de cycles.
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Audit final
+
+`@qa-reviewer` : **APPROVE WITH COMMENTS** — aucune assertion affaiblie hors la
+révision QA #113 approuvée par porte humaine, aucun calage empirique ni
+special-casing, pont ADR-007 sérialisable, correction du bit V dérivée du
+complément à deux, verdict sans régression et PC final stable. Toutes les
+portes sont vertes ; le verdict est mesuré séparément de `gate.sh`. Deux
+commentaires non bloquants, à traiter en W8 :
+
+- **[LOW]** les en-têtes de `tests/apu_bus_wiring.rs` et `tests/cpu_carry.rs`
+  affirment encore que les contrats portent `#[ignore = "WIP"]` alors qu'ils
+  sont réarmés : correction documentaire par `@qa-reviewer` uniquement.
+- **[LOW / dette W8]** aucun appel de production à
+  `bus.drain_audio_writes(&mut apu)` n'existe encore (le noyau `App` ne porte
+  ni bus ni APU) : le point d'appel hôte déterministe, avant `Apu::step`, est
+  à livrer avec un contrat TDD (ordre FIFO, livraison unique, zéro cycle).
+- **[dette documentaire]** le commentaire de routage SIO dans
+  `crates/gba-mem/src/map.rs` reste à reformuler (masques dérivés de mGBA,
+  valeurs validées par l'oracle `sio-read.c`).
+- Non relancés : Multiply long (C/V non significatifs d'après GBATEK/mGBA) et
+  SIO timing (sans contrat matériel préalable). Aucun ajustement empirique.
