@@ -2830,13 +2830,28 @@ fn add_with_carry(left: u32, right: u32, carry_in: bool) -> (u32, Option<bool>, 
 
 /// Soustraction avec emprunt entrant. `borrow_in` désigne l'emprunt **à
 /// soustraire** (0 ou 1) : C sort à 1 quand il n'y a pas d'emprunt.
+///
+/// GBATEK « ARM7TDMI Instruction Set » / ARM ARM, `SBC` : l'opération est
+/// `left - right - borrow = left + NOT(right) + (1 - borrow)` en complément
+/// à deux. Le débordement signé est donc celui de l'**addition** dont le
+/// second opérande est `NOT(right)` et la retenue entrante `1 - borrow` :
+///
+/// ```text
+/// V = ( NOT(left XOR NOT(right)) & (left XOR result) ) >> 31
+///   = ( (left XOR right)        & (left XOR result) ) >> 31
+/// ```
+///
+/// Le signe de l'opérande soustrait est celui de `right` lui-même : ajouter
+/// l'emprunt à `right` avant de tester son bit 31 est faux dès que l'emprunt
+/// franchit la frontière signée (`0x7FFFFFFF + 1 = 0x80000000`). L'emprunt
+/// n'influe sur V que **via le résultat** `left - right - borrow` ; C, calculé
+/// sur `right + borrow`, reste inchangé.
 fn sub_with_borrow(left: u32, right: u32, borrow_in: bool) -> (u32, Option<bool>, Option<bool>) {
     let borrow = u32::from(borrow_in);
     let extended_right = u64::from(right) + u64::from(borrow);
     let value = left.wrapping_sub(right).wrapping_sub(borrow);
     let carry = u64::from(left) >= extended_right;
-    let effective = right.wrapping_add(borrow);
-    let overflow = ((left ^ effective) & (left ^ value)) >> 31 == 1;
+    let overflow = ((left ^ right) & (left ^ value)) >> 31 == 1;
     (value, Some(carry), Some(overflow))
 }
 
@@ -3228,6 +3243,63 @@ mod tests {
             stall,
             stall_arctan(arctan_ratio(0x1000 << 14, 0x4000)),
             "le stall hors axe est bien celui du rapport y/x"
+        );
+    }
+
+    /// S2-23 : une soustraction `left - right - borrow` est l'addition
+    /// `left + NOT(right) + (1 - borrow)` — V est donc celui de cette
+    /// addition, quel que soit le signe effectif de l'opérande. Le jeu de
+    /// valeurs couvre les deux frontières signées (0x7FFFFFFF / 0x80000000)
+    /// et les extrémités, avec et sans emprunt entrant.
+    #[test]
+    fn soustraction_egal_addition_complement_a_deux() {
+        let valeurs = [
+            0,
+            1,
+            0x7FFF_FFFE,
+            0x7FFF_FFFF,
+            0x8000_0000,
+            0x8000_0001,
+            0xFFFF_FFFE,
+            0xFFFF_FFFF,
+        ];
+        for &left in &valeurs {
+            for &right in &valeurs {
+                for borrow in [false, true] {
+                    let soustrait = sub_with_borrow(left, right, borrow);
+                    let additionne = add_with_carry(left, !right, !borrow);
+                    assert_eq!(soustrait.0, additionne.0);
+                    assert_eq!(soustrait.1, additionne.1);
+                    assert_eq!(soustrait.2, additionne.2);
+                }
+            }
+        }
+    }
+
+    /// S2-23 : l'emprunt fait franchir la frontière signée de `right` —
+    /// c'est précisément le cas où un V calculé sur `right + borrow` était
+    /// faux (carry.c, lignes 32/40/47/55 en SBCS et 38/40/42/44 en RSCS).
+    #[test]
+    fn soustraction_overflow_a_la_frontiere_signe_avec_emprunt() {
+        // 0 - 0x7FFFFFFF - 1 = 0x80000000 : 0 - (+max) déborde, V = 0.
+        assert_eq!(
+            sub_with_borrow(0, 0x7FFF_FFFF, true),
+            (0x8000_0000, Some(false), Some(false))
+        );
+        // 0x7FFFFFFF - 0x7FFFFFFF - 1 = -1 : V = 0.
+        assert_eq!(
+            sub_with_borrow(0x7FFF_FFFF, 0x7FFF_FFFF, true),
+            (0xFFFF_FFFF, Some(false), Some(false))
+        );
+        // 0x80000000 - 0x7FFFFFFF - 1 = 0 : −2^31 - (+max) déborde, V = 1.
+        assert_eq!(
+            sub_with_borrow(0x8000_0000, 0x7FFF_FFFF, true),
+            (0, Some(true), Some(true))
+        );
+        // -1 - 0x7FFFFFFF - 1 = 0x7FFFFFFF : V = 1.
+        assert_eq!(
+            sub_with_borrow(0xFFFF_FFFF, 0x7FFF_FFFF, true),
+            (0x7FFF_FFFF, Some(true), Some(true))
         );
     }
 }
