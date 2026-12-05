@@ -256,7 +256,6 @@ fn bus_factice_sans_surcharge_ne_notifie_rien() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn memory_map_emet_les_huit_registres_dans_l_ordre_fifo() {
     let mut bus = MemoryMap::new();
     let mut attendu: Vec<AudioRegisterWrite> = Vec::new();
@@ -294,7 +293,6 @@ fn memory_map_emet_les_huit_registres_dans_l_ordre_fifo() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ecritures_octet_par_octet_sont_coalescees_en_demi_mot() {
     // GBATEK : TMnCNT_L est un demi-mot ; deux écritures octet doivent
     // produire UNE notification canonique alignée sur 2 octets.
@@ -329,7 +327,6 @@ fn ecritures_octet_par_octet_sont_coalescees_en_demi_mot() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn drain_ne_change_ni_compteurs_de_timers_ni_waitstates() {
     let mut bus = MemoryMap::new();
     bus.write16(WAITCNT, WAITCNT_VALEUR);
