@@ -6,11 +6,12 @@
 //! **injecté** dans le noyau : `eframe` n'est qu'un adaptateur GUI, l'horloge
 //! réelle n'entre jamais dans `App::advance_cycles`.
 //!
-//! Ces contrats sont rédigés avant l'implémentation ; ils sont tous
-//! `#[ignore = "WIP"]` et ne sont **jamais** appelés avec `run()` : aucun test
-//! n'ouvre de fenêtre. Le binaire inclut la source de `gba-app` par `#[path]`
-//! (le crate racine ne déclare pas `gba-app` en dépendance de test, hors
-//! périmètre QA).
+//! Ces contrats ont été rédigés avant l'implémentation (W6) avec
+//! `#[ignore = "WIP"]` ; la branche `feat/app-gui` les a réarmés en retirant
+//! uniquement cet attribut, sans modifier la moindre assertion. Ils ne sont
+//! **jamais** appelés avec `run()` : aucun test n'ouvre de fenêtre. Le binaire
+//! inclut la source de `gba-app` par `#[path]` (le crate racine ne déclare pas
+//! `gba-app` en dépendance de test, hors périmètre QA).
 
 // L'amorce est un crate autonome : ses items `pub` sont publics dans
 // `gba-app`, mais inclus ici comme module privé du binaire de test.
