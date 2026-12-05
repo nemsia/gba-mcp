@@ -564,13 +564,11 @@ fn adcs_suit_la_table_carry() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sbcs_suit_la_table_carry() {
     verifier(Op::Sbc);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rscs_suit_la_table_carry() {
     verifier(Op::Rsc);
 }
