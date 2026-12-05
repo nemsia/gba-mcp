@@ -171,7 +171,6 @@ fn aller_retour(write: AudioRegisterWrite) -> Option<AudioRegisterWrite> {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn audio_register_write_est_serialisable_sans_perte() {
     est_serialisable::<AudioRegisterWrite>();
 
@@ -196,7 +195,6 @@ fn audio_register_write_est_serialisable_sans_perte() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn adresses_timer_gbatek_sont_celles_de_l_api() {
     assert_eq!(TMNCNT_L_BASE, 0x0400_0100);
     assert_eq!(TMNCNT_H_BASE, 0x0400_0102);
@@ -223,7 +221,6 @@ fn adresses_timer_gbatek_sont_celles_de_l_api() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sink_sans_surcharge_reste_neutre() {
     let mut sink = SinkNeutre::default();
     let initial = sink.ecritures.clone();
@@ -235,7 +232,6 @@ fn sink_sans_surcharge_reste_neutre() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn bus_factice_sans_surcharge_ne_notifie_rien() {
     let mut bus = BusFactice::new();
     bus.note_audio_write(AudioRegisterWrite::new(TMNCNT_L_BASE, 0xF000));
@@ -382,7 +378,6 @@ fn drain_ne_change_ni_compteurs_de_timers_ni_waitstates() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn apu_delegue_le_miroir_a_son_write16() {
     // Contrôle de structure : l'implémentation du trait doit vivre dans
     // gba-apu et déléguer à `write16`, sans modéliser de cycle propre.
