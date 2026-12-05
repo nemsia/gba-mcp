@@ -558,7 +558,6 @@ fn verifier(op: Op) {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn adcs_suit_la_table_carry() {
     verifier(Op::Adc);
 }
