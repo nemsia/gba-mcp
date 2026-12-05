@@ -20,3 +20,18 @@ pub const VISIBLE_SCANLINES: u16 = 160;
 
 /// Nombre total de scanlines par trame : 160 visibles + 68 de VBlank.
 pub const SCANLINES_PER_FRAME: u16 = 228;
+
+/// Base des registres `TMnCNT_L` (`0x0400_0100 + 4n`), GBATEK « Timers ».
+/// Valeur de recharge du timer `n` (demi-mot en écriture seule).
+pub const TMNCNT_L_BASE: u32 = 0x0400_0100;
+
+/// Base des registres `TMnCNT_H` (`0x0400_0102 + 4n`), GBATEK « Timers ».
+/// Bit 7 = validation du timer, bits 0-1 = préscaleur (0 = /1, 1 = /64,
+/// 2 = /256, 3 = /1024).
+pub const TMNCNT_H_BASE: u32 = 0x0400_0102;
+
+/// Masque du bit 7 de `TMnCNT_H` : validation du timer (GBATEK).
+pub const TIMER_ENABLE_MASK: u16 = 0x0080;
+
+/// Masque des bits 0-1 de `TMnCNT_H` : préscaleur (GBATEK).
+pub const TIMER_PRESCALER_MASK: u16 = 0x0003;

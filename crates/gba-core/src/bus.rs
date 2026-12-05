@@ -6,6 +6,13 @@
 //!
 //! Les adresses sont des adresses **bus** 32 bits (déjà masquées par le
 //! décodeur d'accès) : voir GBATEK « Internal Memory Map ».
+//!
+//! Le trait porte aussi le pont d'écritures audio ([`crate::audio`], ADR-007) :
+//! [`Bus::note_audio_write`] émet un miroir d'écriture I/O et
+//! [`Bus::drain_audio_writes`] le transmet à un consommateur sans que le bus
+//! connaisse l'APU.
+
+use crate::audio::{AudioRegisterWrite, AudioWriteSink};
 
 /// Bus mémoire de la console.
 ///
@@ -461,5 +468,47 @@ pub trait Bus {
     /// [`Bus::cpu_blocked`].
     fn tick_until_cpu_ready(&mut self) -> u64 {
         0
+    }
+
+    /// **Miroir d'écriture audio/timer** (ADR-007) : le bus dépose une copie
+    /// d'une écriture 16 bits **déjà effectuée** dans son état I/O. Le cas
+    /// visé est GBATEK `TMnCNT_L` = `0x0400_0100 + 4n` (recharge) et
+    /// `TMnCNT_H` = `0x0400_0102 + 4n` (bit 7 = validation, bits 0-1 =
+    /// préscaleur), mais le contrat accepte toute adresse de registre audio :
+    /// c'est au consommateur de filtrer (`Apu::write16` ignore les adresses
+    /// inconnues).
+    ///
+    /// Ce n'est **pas** un changement de modèle de cycles : aucune échéance
+    /// n'est armée ou déplacée, le `Scheduler` et les compteurs de timers du
+    /// bus ne sont pas touchés. La valeur notifiée est un
+    /// [`AudioRegisterWrite`] pur, sérialisable : l'émetteur la conserve dans
+    /// sa propre file d'état (Time-Travel, ADR-001), sans `dyn` ni pointeur
+    /// vers l'APU. Les écritures octet par octet sont **coalescées par
+    /// l'émetteur** en une écriture 16 bits canonique alignée sur 2 octets.
+    ///
+    /// Implémentation par défaut : **no-op**. Les bus sans registres audio
+    /// (`FlatBus`, bus de test) restent inchangés ; `MemoryMap` surcharge en
+    /// `feat/*` (ticket F4).
+    fn note_audio_write(&mut self, write: AudioRegisterWrite) {
+        let _ = write;
+    }
+
+    /// **Livraison des miroirs d'écriture audio** au consommateur (ADR-007) :
+    /// transmet les notifications en attente à `sink` **dans l'ordre d'émission**,
+    /// en vidant la file de l'émetteur. Une seule notification est remise une
+    /// seule fois : la file est vide après l'appel.
+    ///
+    /// Le consommateur est un `AudioWriteSink` générique (`&mut S`) : aucun
+    /// `dyn`, aucun `Arc<Mutex<...>>`, aucune allocation imposée par le
+    /// contrat. Côté `gba-apu`, l'implémentation se résume à
+    /// `self.write16(write.addr, write.value)` ; c'est l'hôte de la boucle
+    /// d'émulation qui appelle cette méthode sur le bus avant de faire
+    /// consommer les cycles à l'APU.
+    ///
+    /// Implémentation par défaut : **no-op** — les bus qui n'émettent rien
+    /// n'ont aucune file à vider et tous les bus existants gardent leur
+    /// comportement.
+    fn drain_audio_writes<S: AudioWriteSink>(&mut self, sink: &mut S) {
+        let _ = sink;
     }
 }
