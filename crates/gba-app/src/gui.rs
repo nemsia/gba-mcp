@@ -111,15 +111,20 @@ impl eframe::App for Fenetre {
             for (pixel, demi_mot) in self.image.pixels.iter_mut().zip(self.noyau.framebuffer()) {
                 *pixel = rgb555_vers_rgba8(*demi_mot);
             }
-            let texture = self.texture.get_or_insert_with(|| {
-                ctx.load_texture(
-                    "framebuffer-gba",
-                    self.image.clone(),
-                    egui::TextureOptions::NEAREST,
-                )
-            });
-            texture.set(self.image.clone(), egui::TextureOptions::NEAREST);
-            ui.image(&*texture);
+            // Une seule copie de l'image par frame : `load_texture` et
+            // `TextureHandle::set` prennent possession du `ColorImage` (Arc
+            // interne) que le gestionnaire conserve jusqu'au rendu GPU. Le
+            // tampon pré-alloué est réutilisé pour la conversion suivante.
+            let image = self.image.clone();
+            let options = egui::TextureOptions::NEAREST;
+            if let Some(texture) = self.texture.as_mut() {
+                texture.set(image, options);
+            } else {
+                self.texture = Some(ctx.load_texture("framebuffer-gba", image, options));
+            }
+            if let Some(texture) = self.texture.as_ref() {
+                ui.image(texture);
+            }
         });
     }
 }
@@ -127,7 +132,9 @@ impl eframe::App for Fenetre {
 /// Ouvre la fenêtre et exécute la boucle d'événements `eframe`.
 ///
 /// Un échec d'ouverture (par exemple absence de serveur d'affichage) ne
-/// provoque aucune panique : le noyau reste intact et la méthode se termine.
+/// provoque aucune panique, mais le noyau a déjà été transféré ici par
+/// [`crate::App::run`] via `std::mem::take` : l'appelant retrouve alors un état
+/// par défaut, et non son état initial.
 pub(crate) fn lancer(noyau: App) {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
