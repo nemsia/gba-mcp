@@ -186,6 +186,10 @@ impl App {
     /// [`App::advance_cycles`], seule avancée du noyau déterministe. L'API
     /// headless reste inchangée : aucun contrat n'appelle cette méthode.
     ///
+    /// En compilation normale, le noyau est transféré à l'adaptateur via
+    /// `std::mem::take` : `self` est remplacé par un état par défaut, même si
+    /// l'ouverture de la fenêtre échoue ensuite (aucune panique dans ce cas).
+    ///
     /// En compilation de test (`cfg(test)`), le corps reste inerte : aucun
     /// test n'ouvre de fenêtre et `eframe` n'est pas requis par le binaire.
     #[allow(dead_code)]
