@@ -393,3 +393,44 @@ fn non_regression_sio_io_et_sans_special_casing() {
         }
     }
 }
+
+/// T8 — à l'échéance du transfert, la levée `SIO` doit être **prête au
+/// réveil** : `irq_pending()` (ligne `IE & IF`) mais aussi
+/// [`Bus::wake_dispatchable()`] et [`Bus::irq_dispatchable()`] (échéance de
+/// dispatch consommée — mGBA `_triggerIRQ`, `gba.c` L1035-1047, et contrat
+/// S2-18 lot A). Sans cela, le `swi IntrWait` du harnais (`sio-timing.c` L79)
+/// reste bloqué malgré `IF` bit 7 posé, et le chronomètre du test ne peut
+/// pas être lu.
+#[test]
+fn revelation_sio_due_a_lecheance_du_transfert() {
+    for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
+        let mut map = carte(scenario);
+        map.tick(scenario.cycles_transfert);
+
+        assert_eq!(
+            map.read16(IF) & SIO_BIT,
+            SIO_BIT,
+            "L{} {} : IF bit 7 latché à l'échéance",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.irq_pending(),
+            "L{} {} : ligne SIO haute (IE/IME armés)",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.wake_dispatchable(),
+            "L{} {} : réveil d'attente dû à l'échéance du transfert",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.irq_dispatchable(),
+            "L{} {} : échéance de dispatch IRQ consommée",
+            scenario.ligne,
+            scenario.nom
+        );
+    }
+}

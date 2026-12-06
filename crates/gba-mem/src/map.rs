@@ -129,11 +129,11 @@ const SIOCNT_INTERNAL_SC: u16 = 1 << 1;
 const SIOCNT_IRQ: u16 = 1 << 14;
 /// `IF` bit 7 — ligne `SIO` (GBATEK « Interrupt Control »).
 const IRQ_SIO_BIT: u8 = 7;
-/// `gba_core::Event` n'a pas encore de variante dédiée à l'achèvement SIO
-/// (évolution à proposer à `@architect`) : le bus emprunte un index de Timer
-/// **hors de `0..=3`** comme jeton local. Il est intercepté dans
-/// `advance_time` avant d'être poussé dans `pending`, donc jamais observable
-/// comme un débordement de Timer.
+/// **Dette d'interface (W9)** : `gba_core::Event` n'a pas encore de variante
+/// dédiée à l'achèvement SIO (`Event::SioComplete`, à contracter par
+/// `@architect`). Le bus emprunte donc un index de Timer **hors de `0..=3`**
+/// comme jeton local, intercepté dans `advance_time` avant d'être poussé dans
+/// `pending` — jamais observable comme un débordement de Timer.
 const SIO_ACHEMENT_TIMER: u8 = u8::MAX;
 /// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
 const WAITCNT_OFFSET: usize = 0x204;
@@ -786,15 +786,27 @@ impl MemoryMap {
     /// `GBASIONormal8FinishTransfer` / `GBASIONormal32FinishTransfer`
     /// (mGBA `sio.c` L391-405) : `Start` est effacé puis, si le bit `Irq` est
     /// posé, `GBARaiseIRQ(..., GBA_IRQ_SIO, cyclesLate)` lève `IF` bit 7 avec
-    /// la latence matérielle `+7` déjà appliquée par
+    /// la latence matérielle `+7` appliquée par
     /// [`Self::set_interrupt_flag_at`]. Sans pilote connecté, les registres
     /// de données gardent leur valeur courante.
+    ///
+    /// **Réveil de l'attente (S2-24, 2ᵉ itération)** : le callback mGBA est
+    /// servi par la file `mTiming` **au sein de la boucle d'attente** du
+    /// `swi IntrWait` (`sio-timing.c` L79). mGBA `_triggerIRQ` (`gba.c`
+    /// L1035-1047) y pose `halted = 0` **au cycle de l'événement IRQ**, puis
+    /// re-teste `IE & IF` : la levée doit donc être *dispatchable* dès que le
+    /// bus a servi l'échéance, sans attendre une frontière d'instruction
+    /// supplémentaire. On consomme ici l'échéance absolue `at + 7` posée par
+    /// `set_interrupt_flag_at` : `irq_wake` est posé comme pour toute levée
+    /// matérielle (S2-18 lot A) et [`Bus::wake_dispatchable`] /
+    /// [`Bus::irq_dispatchable`] deviennent vrais au service de l'achèvement.
     fn sio_acheve_transfert(&mut self, at: CycleCount) {
         self.sio_token = None;
         let siocnt = self.io_half(SIOCNT_OFFSET);
         self.set_io_half(SIOCNT_OFFSET, siocnt & !SIOCNT_START);
         if siocnt & SIOCNT_IRQ != 0 {
             self.set_interrupt_flag_at(IRQ_SIO_BIT, at);
+            self.consume_irq_deadline(at.saturating_add(IRQ_DELAY_HARDWARE));
         }
     }
 
