@@ -1342,6 +1342,7 @@ dependencies = [
 name = "gba-cli"
 version = "0.1.0"
 dependencies = [
+ "gba-apu",
  "gba-core",
  "gba-cpu",
  "gba-mem",

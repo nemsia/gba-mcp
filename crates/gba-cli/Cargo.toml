@@ -16,6 +16,7 @@ name = "gba-cli"
 path = "src/main.rs"
 
 [dependencies]
+gba-apu = { workspace = true } # consommateur des miroirs audio (ADR-007, S4-09)
 gba-core = { workspace = true }
 gba-cpu = { workspace = true }
 gba-mem = { workspace = true } # bus unique du dépôt (S2-09)

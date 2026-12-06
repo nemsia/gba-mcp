@@ -86,7 +86,6 @@ fn rom_synthetique() -> Option<String> {
 /// Le harnais CLI possède un `Apu`, draine avant de cadencer, et n'ajoute
 /// aucun cycle ni horloge système (ADR-004 §1, ADR-007).
 #[test]
-#[ignore = "WIP"]
 fn harnais_cli_porte_un_apu_et_draine_avant_le_step() {
     let code = sans_commentaires(&lire("crates/gba-cli/src/lib.rs"));
 
@@ -151,7 +150,6 @@ fn harnais_cli_porte_un_apu_et_draine_avant_le_step() {
 
 /// Codes de retour, ligne de synthèse et trace : non-régression S1-08.
 #[test]
-#[ignore = "WIP"]
 fn codes_et_sortie_de_la_cli_restent_identiques() {
     let (code, out, err) = lance(&["--help"]);
     assert_eq!(code, 0);
@@ -188,7 +186,6 @@ fn codes_et_sortie_de_la_cli_restent_identiques() {
 /// L'échantillon est observable sans périphérique : le niveau maintenu par
 /// la FIFO A change selon que le drain a eu lieu avant ou après le step.
 #[test]
-#[ignore = "WIP"]
 fn echantillon_apu_observable_sans_peripherique_audio() {
     // GBATEK : recharge FE00h → débordement après 10000h − FE00h = 512 ticks
     // du Timer 0, soit un échantillon prélevé par `Apu::step`.
