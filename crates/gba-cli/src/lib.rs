@@ -16,8 +16,9 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use gba_core::Machine;
-use gba_cpu::Cpu;
+use gba_apu::Apu;
+use gba_core::{Bus, Machine};
+use gba_cpu::{CYCLES_PER_FRAME, Cpu};
 
 use gba_mem::MemoryMap as FlatBus;
 
@@ -119,8 +120,23 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         return 1;
     }
 
+    // ADR-007 §3 : l'hôte possède l'APU et livre les miroirs d'écriture
+    // émis par le bus à un point déterministe — après les écritures I/O de
+    // l'instruction, avant que l'APU ne consomme les cycles de cette même
+    // instruction. Le budget de trame est celui de `run_frame` : aucun cycle
+    // n'est ajouté ni déplacé, le compteur de la machine reste identique.
+    let mut apu = Apu::new();
     for _ in 0..options.frames {
-        machine.run_frame();
+        let mut cadre_consomme = 0_u64;
+        while cadre_consomme < CYCLES_PER_FRAME {
+            let cycles = machine.step_instruction();
+            if cycles == 0 {
+                break;
+            }
+            machine.bus_mut().drain_audio_writes(&mut apu);
+            apu.step(cycles);
+            cadre_consomme = cadre_consomme.saturating_add(cycles);
+        }
     }
 
     let _ = writeln!(

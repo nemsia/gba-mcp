@@ -215,7 +215,6 @@ fn carte(scenario: &Scenario) -> MemoryMap {
 /// T4 — une échéance exacte est armée sur le `Scheduler` à l'écriture du
 /// bit `Start`, à la durée mGBA du transfert (jamais au compteur de l'oracle).
 #[test]
-#[ignore = "WIP"]
 fn echeance_du_transfert_a_la_duree_mgba() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
         assert_eq!(
@@ -239,7 +238,6 @@ fn echeance_du_transfert_a_la_duree_mgba() {
 
 /// T5 — l'IRQ `SIO` est latchée dans `IF` bit 7 **à l'échéance**, pas avant.
 #[test]
-#[ignore = "WIP"]
 fn irq_sio_levee_a_lecheance_du_transfert() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
         let mut avant = carte(scenario);
@@ -279,7 +277,6 @@ fn irq_sio_levee_a_lecheance_du_transfert() {
 /// T6 — les quatre lignes Multi sans liaison ne transfèrent rien et ne
 /// lèvent aucune IRQ, quelle que soit la baudrate (oracle `timedOut = true`).
 #[test]
-#[ignore = "WIP"]
 fn multi_sans_liaison_ne_transfere_ni_ne_leve_d_irq() {
     for scenario in SCENARIOS.iter().filter(|scenario| scenario.timed_out) {
         let mut map = carte(scenario);
@@ -313,7 +310,6 @@ fn multi_sans_liaison_ne_transfere_ni_ne_leve_d_irq() {
 /// T7 — non-régression des contrats SIO/IO déjà verts et absence de
 /// special-casing (ROM, PC, touche A) dans le code SIO de `gba-mem`.
 #[test]
-#[ignore = "WIP"]
 fn non_regression_sio_io_et_sans_special_casing() {
     let gardes: [(&str, &[&str]); 2] = [
         (
@@ -395,5 +391,46 @@ fn non_regression_sio_io_et_sans_special_casing() {
                 "aucun special-casing {interdit} dans le code SIO de gba-mem"
             );
         }
+    }
+}
+
+/// T8 — à l'échéance du transfert, la levée `SIO` doit être **prête au
+/// réveil** : `irq_pending()` (ligne `IE & IF`) mais aussi
+/// [`Bus::wake_dispatchable()`] et [`Bus::irq_dispatchable()`] (échéance de
+/// dispatch consommée — mGBA `_triggerIRQ`, `gba.c` L1035-1047, et contrat
+/// S2-18 lot A). Sans cela, le `swi IntrWait` du harnais (`sio-timing.c` L79)
+/// reste bloqué malgré `IF` bit 7 posé, et le chronomètre du test ne peut
+/// pas être lu.
+#[test]
+fn revelation_sio_due_a_lecheance_du_transfert() {
+    for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
+        let mut map = carte(scenario);
+        map.tick(scenario.cycles_transfert);
+
+        assert_eq!(
+            map.read16(IF) & SIO_BIT,
+            SIO_BIT,
+            "L{} {} : IF bit 7 latché à l'échéance",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.irq_pending(),
+            "L{} {} : ligne SIO haute (IE/IME armés)",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.wake_dispatchable(),
+            "L{} {} : réveil d'attente dû à l'échéance du transfert",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert!(
+            map.irq_dispatchable(),
+            "L{} {} : échéance de dispatch IRQ consommée",
+            scenario.ligne,
+            scenario.nom
+        );
     }
 }
