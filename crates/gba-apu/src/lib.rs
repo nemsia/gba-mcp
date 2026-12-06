@@ -35,6 +35,7 @@
 //! canaux 2 à 4 et le mixage matériel complet (volumes, PWM) ne sont pas encore
 //! modélisés ; l'amplitude PSG reste normalisée.
 
+use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::MASTER_CLOCK_HZ;
 
 /// Amplitude normalisée du signal PSG, en attendant le mixage final.
@@ -386,5 +387,16 @@ impl Apu {
             }
             _ => {}
         }
+    }
+}
+
+/// Pont ADR-007 : consume un miroir d'écriture audio émis par le bus.
+///
+/// La délégation à `write16` est la seule logique : ni échéance de cycle, ni
+/// modification des compteurs de timers, ni allocation. Les adresses inconnues
+/// sont ignorées par `write16`.
+impl AudioWriteSink for Apu {
+    fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.write16(write.addr, write.value);
     }
 }

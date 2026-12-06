@@ -26,15 +26,17 @@ deux portes humaines ne sont jamais franchies par un sous-agent.
   `SMULL`/`UMULL`, alors que GBATEK déclare C/V non significatifs et que mGBA
   (`isa-arm.c`, `ARM_NEUTRAL_HI_S`) ne les modifie pas : corriger exigerait un
   calage empirique (décision CP S2-17). SIO timing touche `gba-mem` (déjà
-  occupé par F4) et est décalé. Le polish inclut le commentaire SIO de W6.
+  occupé par F4) et est décalé. Le commentaire SIO de W6 est reporté : F4
+  intervene dans `gba-mem` mais sa branche d'émission n'avait pas ce commentaire
+  dans son périmètre ; il reste une dette documentaire pour W8.
 
 ## Tickets
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S4-08** | W7 | **F4 — câblage bus→APU des `TMnCNT_*`** : notification d'écriture depuis `MemoryMap`, consommation par `Apu::write16`, FIFO Direct Sound cadencées | `@architect` (contrat) + `@dev-core` + `@dev-media` | `arch/apu-bridge` → `test/w7-contracts` → `feat/apu-bus` / `feat/apu-sink` depuis `integ/w7` | `tests/apu_bus_wiring.rs` (nouveau, QA) | `gba-core::Bus`, APU W4 | ⬜ **Contrat TDD en cours** |
-| **S3-07** | W7 | **Polish GUI** : réutilisation du buffer d'image (pas de double `clone()` par frame), commentaires `App::run` et routage SIO, en-tête `app_gui.rs` | `@dev-media` | `test/app-polish` → `feat/app-polish` | révision documentaire de `tests/app_gui.rs` (QA) | S3-06 (W6) | ⬜ **Contrats TDD en cours** |
-| **S2-23** | W7 | **Carry ADC/SBC/RSC** : drapeaux C/N/Z conformes à l'oracle `carry.c` (31 scénarios × 3 opérations) | `@dev-core` | `test/cpu-carry` → `feat/cpu-carry` | `tests/cpu_carry.rs` (nouveau, QA) | `gba-cpu` flags (S2-13) | ⬜ **Contrats TDD en cours** |
+| **S4-08** | W7 | **F4 — câblage bus→APU des `TMnCNT_*`** : notification d'écriture depuis `MemoryMap`, consommation par `Apu::write16`, FIFO Direct Sound cadencées | `@architect` (contrat) + `@dev-core` + `@dev-media` | `arch/apu-bridge` → `test/w7-contracts` → `feat/mem-apu-bus` / `feat/apu-sink` depuis `integ/w7` | `tests/apu_bus_wiring.rs` (nouveau + révision #113, QA) | `gba-core::Bus`, APU W4 | ✅ **Livré** (contrats #112/#113, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
+| **S3-07** | W7 | **Polish GUI** : réutilisation du buffer d'image (une seule copie par frame), commentaires `App::run` ; en-tête `app_gui.rs` corrigé en PR A ; commentaire SIO reporté | `@dev-media` | `test/app-polish` → `feat/app-polish` | révision documentaire de `tests/app_gui.rs` (QA) | S3-06 (W6) | ✅ **Livré** (contrats #112, verdict inchangé ; table et provenance dans le LEDGER généré) |
+| **S2-23** | W7 | **Carry ADC/SBC/RSC** : drapeaux N/Z/C/V conformes à l'oracle `carry.c` (31 scénarios × 3 opérations) | `@dev-core` | `test/cpu-carry` → `feat/cpu-carry` | `tests/cpu_carry.rs` (nouveau, QA) | `gba-cpu` flags (S2-13) | ✅ **Livré** (contrats #112, implémentation et verdict rejoués par ticket ; table et provenance dans le LEDGER généré) |
 
 ## Surfaces d'API
 
@@ -107,3 +109,25 @@ aucune échéance déplacée — le pont ne modifie pas le modèle de cycles.
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Audit final
+
+`@qa-reviewer` : **APPROVE WITH COMMENTS** — aucune assertion affaiblie hors la
+révision QA #113 approuvée par porte humaine, aucun calage empirique ni
+special-casing, pont ADR-007 sérialisable, correction du bit V dérivée du
+complément à deux, verdict sans régression et PC final stable. Toutes les
+portes sont vertes ; le verdict est mesuré séparément de `gate.sh`. Deux
+commentaires non bloquants, à traiter en W8 :
+
+- **[LOW]** les en-têtes de `tests/apu_bus_wiring.rs` et `tests/cpu_carry.rs`
+  affirment encore que les contrats portent `#[ignore = "WIP"]` alors qu'ils
+  sont réarmés : correction documentaire par `@qa-reviewer` uniquement.
+- **[LOW / dette W8]** aucun appel de production à
+  `bus.drain_audio_writes(&mut apu)` n'existe encore (le noyau `App` ne porte
+  ni bus ni APU) : le point d'appel hôte déterministe, avant `Apu::step`, est
+  à livrer avec un contrat TDD (ordre FIFO, livraison unique, zéro cycle).
+- **[dette documentaire]** le commentaire de routage SIO dans
+  `crates/gba-mem/src/map.rs` reste à reformuler (masques dérivés de mGBA,
+  valeurs validées par l'oracle `sio-read.c`).
+- Non relancés : Multiply long (C/V non significatifs d'après GBATEK/mGBA) et
+  SIO timing (sans contrat matériel préalable). Aucun ajustement empirique.

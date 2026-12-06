@@ -558,19 +558,16 @@ fn verifier(op: Op) {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn adcs_suit_la_table_carry() {
     verifier(Op::Adc);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sbcs_suit_la_table_carry() {
     verifier(Op::Sbc);
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rscs_suit_la_table_carry() {
     verifier(Op::Rsc);
 }
