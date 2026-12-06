@@ -95,6 +95,14 @@ Deux doc-comments d'en-tête seulement ; aucune assertion, aucun test, aucun
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
 
+## Audit final
+
+`@qa-reviewer` : **APPROVE WITH COMMENTS** — livraison partielle exacte,
+aucune assertion affaiblie, aucun calage ni ancre de score, LEDGER régénéré
+depuis les journaux réels (`--check` = 0), verdict strictement inchangé et PC
+final stable. Les trois findings (échéance IRQ partagée, T8 hors protocole,
+en-tête CLI) alimentent la dette W9 ci-dessous.
+
 ## Dette W9 — cible SIO timing non atteinte
 
 Le câblage SIO et le réveil IRQ sont livrés et couverts par 5 contrats verts,
@@ -111,7 +119,26 @@ W9 avec les éléments suivants, sans calage ni ajustement de score :
   cycles erronés) via une sonde sur le journal SRAM, puis dériver la latence
   de lecture des timers `TM0CNT_L`/`TM1CNT_L` et le chemin de réveil depuis
   GBATEK/mGBA — jamais depuis les colonnes `0x279`/`0xB9`/`0x879`/`0x179`.
-- **Hygiène** : l'en-tête de `tests/mem_sio_timing.rs` mentionne encore les
-  `#[ignore]` historiques ; correction documentaire `@qa-reviewer`.
+- **Hygiène** : les en-têtes de `tests/mem_sio_timing.rs` **et**
+  `tests/cli_audio_loop.rs` mentionnent encore les `#[ignore]` historiques ;
+  correction documentaire `@qa-reviewer`.
+- **Finding audit [MOYEN]** : dans `sio_acheve_transfert`, l'appel
+  `consume_irq_deadline(at + IRQ_DELAY_HARDWARE)` immédiatement après
+  `set_interrupt_flag_at(at)` avance le réveil de 7 cycles et consomme une
+  échéance partagée sans filtrer sa source (une levée Timer/HBlank tombant
+  dans l'intervalle pourrait être consommée à la place). Le retirer, laisser
+  l'échéance `at + 7` sonner naturellement comme pour les autres levées, puis
+  réécrire le contrat T8 en conséquence (voir ci-dessous). Aucune suite ne
+  régresse aujourd'hui : le risque est latent, pas un score à corriger.
+- **Finding audit [MOYEN]** : le test T8 a été ajouté par la branche
+  d'implémentation (hors protocole « QA d'abord ») et cite à tort `IntrWait`
+  alors que `sio-timing.c` L79 exécute `swi 0x20000` = `Halt` (SWI 0x02).
+  `@qa-reviewer` réécrit T8 en W9 sur `test/*` avant toute implémentation :
+  citation `Halt`, dispatch/réveil attendu à `at + 7`, aucune assertion
+  préexistante affaiblie.
+- **Finding audit [INFO]** : dérive temporelle de +17 à +51 cycles sur les
+  pulsations de navigation et le compteur d'instructions, PC final inchangé :
+  effet observable du câblage SIO, ni une régression ni une preuve que la
+  suite 11 progresse.
 - Arrêt après deux itérations infructueuses conformément à la règle des
   3 tentatives : pas de troisième contournement dans cette vague.
