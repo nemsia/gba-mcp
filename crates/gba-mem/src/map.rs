@@ -7,6 +7,7 @@
 //! s'applique qu'aux **chargements Thumb** en ROM.
 
 use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
+use gba_core::constants::MASTER_CLOCK_HZ;
 use gba_core::{
     Bus, CYCLES_PER_HBLANK, CYCLES_PER_SCANLINE, CycleCount, Event, SCANLINES_PER_FRAME, Scheduler,
     VISIBLE_SCANLINES,
@@ -118,6 +119,22 @@ const SIOCNT_UART_READ_MASK: u16 = 0x7FAF;
 /// `SC`/`SD` (bits 0, 1) sont à 0 (GBATEK + oracle `sio-read.c`).
 const RCNT_NORMAL_READ_MASK: u16 = 0xC1F5;
 const RCNT_JOYBUS_READ_MASK: u16 = 0xC1FC;
+/// `SIOCNT` bit 7 — lancement d'un transfert Normal (mGBA
+/// `GBASIONormalStart`, `sio.h`).
+const SIOCNT_START: u16 = 1 << 7;
+/// `SIOCNT` bit 1 — horloge interne (mGBA `GBASIONormalInternalSc`) :
+/// diviseur 2048 contre 256 pour l'horloge externe (`GBASIOTransferCycles`).
+const SIOCNT_INTERNAL_SC: u16 = 1 << 1;
+/// `SIOCNT` bit 14 — requête d'IRQ à l'achèvement (mGBA `GBASIONormalIrq`).
+const SIOCNT_IRQ: u16 = 1 << 14;
+/// `IF` bit 7 — ligne `SIO` (GBATEK « Interrupt Control »).
+const IRQ_SIO_BIT: u8 = 7;
+/// **Dette d'interface (W9)** : `gba_core::Event` n'a pas encore de variante
+/// dédiée à l'achèvement SIO (`Event::SioComplete`, à contracter par
+/// `@architect`). Le bus emprunte donc un index de Timer **hors de `0..=3`**
+/// comme jeton local, intercepté dans `advance_time` avant d'être poussé dans
+/// `pending` — jamais observable comme un débordement de Timer.
+const SIO_ACHEMENT_TIMER: u8 = u8::MAX;
 /// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
 const WAITCNT_OFFSET: usize = 0x204;
 /// `TMxCNT_H` : enable (bit 7).
@@ -327,6 +344,12 @@ pub struct MemoryMap {
     /// État sérialisé comme la file (Time-Travel, ADR-001).
     #[serde(default)]
     audio_byte_addr: Option<u32>,
+    /// Jeton de l'unique échéance d'achèvement SIO sur le `Scheduler`
+    /// (mGBA `sio->completeEvent` : `_startTransfer` déschedule puis
+    /// re-schedule). `#[serde(default)]` : les instantanés antérieurs au
+    /// ticket S2-24 relisent `None`.
+    #[serde(default)]
+    sio_token: Option<u64>,
     /// **Latence de dispatch IRQ** (S2-18 lot A, ADR-004 §3) : cycle
     /// **absolu** du `Scheduler` auquel l'événement `irqEvent` de mGBA
     /// (`GBATestIRQ`) doit sonner — `None` quand aucun événement n'est
@@ -576,6 +599,8 @@ impl MemoryMap {
             open_bus: 0,
             audio_writes: VecDeque::new(),
             audio_byte_addr: None,
+            // Aucun transfert SIO en cours au démarrage (S2-24).
+            sio_token: None,
             // Latence de dispatch IRQ (S2-18 lot A) : aucun événement
             // programmé, aucun réveil dû au démarrage.
             irq_deadline: None,
@@ -671,14 +696,34 @@ impl MemoryMap {
         }
     }
 
-    /// Écriture d'un registre SIO (demi-mot complet). Les masques sont ceux
-    /// de `GBAIOWrite` (`io.c`) ; le routage des registres de données suit
-    /// `GBASIOWriteRegister` (`sio.c` L241-355) et l'oracle matériel
-    /// `sio-read.c` : un registre non valide dans le mode courant conserve
-    /// sa valeur (0 sur carte neuve), aucun pilote extérieur n'étant connecté.
+    /// Écriture d'un registre SIO (demi-mot complet).
+    ///
+    /// Les **masques d'écriture** viennent de `GBAIOWrite` (`io.c` L479-485)
+    /// et le **mode courant** est recalculé depuis `SIOCNT`/`RCNT` comme
+    /// `_switchMode` (`sio.c` L40-67), avant tout routage. Le **routage des
+    /// registres de données** suit `GBASIOWriteRegister` (`sio.c` L241-355) :
+    /// aucun pilote extérieur n'étant connecté, un registre non valide dans
+    /// le mode courant conserve sa valeur. Les **valeurs de lecture** de
+    /// `SIOCNT`/`RCNT` (bits SI/SO tirés au haut, bits non implantés à 0)
+    /// sont vérifiées séparément par l'oracle `sio-read.c` dans
+    /// [`Self::sio_read_half`] (finding LOW resté ouvert en W6) : une
+    /// écriture acceptée ne doit jamais contredire ce masque de lecture.
     fn sio_write_half(&mut self, offset: usize, value: u16) {
         match offset {
-            SIOCNT_OFFSET => self.set_io_half(SIOCNT_OFFSET, value & SIOCNT_WRITE_MASK),
+            SIOCNT_OFFSET => {
+                let precedent = self.io_half(SIOCNT_OFFSET);
+                let value = value & SIOCNT_WRITE_MASK;
+                self.set_io_half(SIOCNT_OFFSET, value);
+                // mGBA `GBASIOWriteSIOCNT` (`sio.c` L213-214) : seul le front
+                // montant 0→1 de `Start` lance un transfert Normal8/Normal32.
+                // En Multi, sans liaison physique, aucun transfert n'achève.
+                if value & SIOCNT_START != 0
+                    && precedent & SIOCNT_START == 0
+                    && matches!(self.sio_mode(), SioMode::Normal8 | SioMode::Normal32)
+                {
+                    self.sio_arme_transfert();
+                }
+            }
             RCNT_OFFSET => self.set_io_half(RCNT_OFFSET, value & RCNT_WRITE_MASK),
             JOYCNT_OFFSET => {
                 // mGBA `GBASIOWriteRegister` : bit 6 toujours haut, bits 0-2
@@ -708,6 +753,60 @@ impl MemoryMap {
                     self.set_io_half(offset, value);
                 }
             }
+        }
+    }
+
+    /// `GBASIOTransferCycles` (mGBA `sio.c` L351-366) : un transfert Normal
+    /// dure `8`/`32` bits × `MASTER_CLOCK_HZ` / ((horloge interne ? 2048 :
+    /// 256) × 1024). Le diviseur est le **bit 1** de `SIOCNT` (`InternalSc`),
+    /// pas la baudrate Multi. Comme `_startTransfer` (`sio.c` L142-154),
+    /// l'échéance précédente est déscheduleée avant d'armer la nouvelle.
+    fn sio_arme_transfert(&mut self) {
+        if let Some(token) = self.sio_token.take() {
+            let _ = self.scheduler.cancel(token);
+        }
+        let siocnt = self.io_half(SIOCNT_OFFSET);
+        let bits: u64 = if self.sio_mode() == SioMode::Normal32 {
+            32
+        } else {
+            8
+        };
+        let diviseur: u64 = if siocnt & SIOCNT_INTERNAL_SC != 0 {
+            2048
+        } else {
+            256
+        };
+        let cycles = bits * MASTER_CLOCK_HZ / (diviseur * 1024);
+        let token = self
+            .scheduler
+            .schedule(cycles, Event::TimerOverflow(SIO_ACHEMENT_TIMER));
+        self.sio_token = Some(token);
+    }
+
+    /// `GBASIONormal8FinishTransfer` / `GBASIONormal32FinishTransfer`
+    /// (mGBA `sio.c` L391-405) : `Start` est effacé puis, si le bit `Irq` est
+    /// posé, `GBARaiseIRQ(..., GBA_IRQ_SIO, cyclesLate)` lève `IF` bit 7 avec
+    /// la latence matérielle `+7` appliquée par
+    /// [`Self::set_interrupt_flag_at`]. Sans pilote connecté, les registres
+    /// de données gardent leur valeur courante.
+    ///
+    /// **Réveil de l'attente (S2-24, 2ᵉ itération)** : le callback mGBA est
+    /// servi par la file `mTiming` **au sein de la boucle d'attente** du
+    /// `swi IntrWait` (`sio-timing.c` L79). mGBA `_triggerIRQ` (`gba.c`
+    /// L1035-1047) y pose `halted = 0` **au cycle de l'événement IRQ**, puis
+    /// re-teste `IE & IF` : la levée doit donc être *dispatchable* dès que le
+    /// bus a servi l'échéance, sans attendre une frontière d'instruction
+    /// supplémentaire. On consomme ici l'échéance absolue `at + 7` posée par
+    /// `set_interrupt_flag_at` : `irq_wake` est posé comme pour toute levée
+    /// matérielle (S2-18 lot A) et [`Bus::wake_dispatchable`] /
+    /// [`Bus::irq_dispatchable`] deviennent vrais au service de l'achèvement.
+    fn sio_acheve_transfert(&mut self, at: CycleCount) {
+        self.sio_token = None;
+        let siocnt = self.io_half(SIOCNT_OFFSET);
+        self.set_io_half(SIOCNT_OFFSET, siocnt & !SIOCNT_START);
+        if siocnt & SIOCNT_IRQ != 0 {
+            self.set_interrupt_flag_at(IRQ_SIO_BIT, at);
+            self.consume_irq_deadline(at.saturating_add(IRQ_DELAY_HARDWARE));
         }
     }
 
@@ -1559,6 +1658,12 @@ impl MemoryMap {
                         match event {
                             Event::DmaRequest(canal) => {
                                 self.dma_service(usize::from(canal), at);
+                            }
+                            // Jeton local de fin de transfert SIO : consommé
+                            // ici, jamais transmis aux consommateurs de
+                            // `drain_events` (voir `SIO_ACHEMENT_TIMER`).
+                            Event::TimerOverflow(canal) if canal == SIO_ACHEMENT_TIMER => {
+                                self.sio_acheve_transfert(at);
                             }
                             _ => {
                                 self.pending.push(event);
