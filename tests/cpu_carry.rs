@@ -6,12 +6,12 @@
 //! l'oracle matériel `roms/mgba-suite/src/carry.c` (`carryTests`, colonne
 //! `expected`, lignes 30 à 60 : 31 scénarios × 3 opérations = 93 résultats).
 //!
-//! Ces contrats sont rédigés **avant** l'implémentation : ils portent
-//! `#[ignore = "WIP"]` et ne sont réarmés que par la branche `feat/cpu-carry`.
-//! Aucune valeur n'est tirée du verdict, aucun cas n'est spécialisé (ni
-//! `suite.gba`, ni PC, ni `KEY_A`) et aucun résultat n'est ajusté : les
-//! attendus ci-dessous sont ceux de la table `carry.c`, numéro de ligne à
-//! l'appui.
+//! Ces contrats ont été rédigés **avant** l'implémentation : leurs
+//! `#[ignore = "WIP"]` ont été retirés en W7 après `feat/cpu-carry`, les trois
+//! tests sont désormais actifs. Aucune valeur n'est tirée du verdict, aucun
+//! cas n'est spécialisé (ni `suite.gba`, ni PC, ni `KEY_A`) et aucun résultat
+//! n'est ajusté : les attendus ci-dessous sont ceux de la table `carry.c`,
+//! numéro de ligne à l'appui.
 //!
 //! Encodages ARM documentés (little-endian, `cond = AL`) :
 //!
