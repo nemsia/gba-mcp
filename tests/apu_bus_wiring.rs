@@ -6,11 +6,13 @@
 //! fournit une valeur sérialisable, `gba-mem` émet depuis son état I/O,
 //! l'hôte draine avant `Apu::step`, `gba-apu` délègue à son `write16`.
 //!
-//! Ces contrats sont rédigés avant l'implémentation des tickets `feat/apu-bus`
-//! et `feat/apu-sink` : ils portent `#[ignore = "WIP"]`. Aucun test n'ouvre de
-//! fenêtre, aucun ne lance le verdict de référence, aucune valeur de verdict
-//! n'est recopiée. Le miroir d'écriture ne doit ni avancer le `Scheduler`, ni
-//! modifier les compteurs de timers ni les waitstates du bus.
+//! Ces contrats ont été rédigés avant l'implémentation des tickets
+//! `feat/apu-bus` et `feat/apu-sink` ; leurs `#[ignore = "WIP"]` ont été
+//! retirés en W7 après livraison : les huit tests sont désormais actifs.
+//! Aucun test n'ouvre de fenêtre, aucun ne lance le verdict de référence,
+//! aucune valeur de verdict n'est recopiée. Le miroir d'écriture ne doit ni
+//! avancer le `Scheduler`, ni modifier les compteurs de timers ni les
+//! waitstates du bus.
 
 use gba_apu::Apu;
 use gba_core::Bus;
