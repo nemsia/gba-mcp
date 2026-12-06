@@ -215,7 +215,6 @@ fn carte(scenario: &Scenario) -> MemoryMap {
 /// T4 — une échéance exacte est armée sur le `Scheduler` à l'écriture du
 /// bit `Start`, à la durée mGBA du transfert (jamais au compteur de l'oracle).
 #[test]
-#[ignore = "WIP"]
 fn echeance_du_transfert_a_la_duree_mgba() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
         assert_eq!(
@@ -239,7 +238,6 @@ fn echeance_du_transfert_a_la_duree_mgba() {
 
 /// T5 — l'IRQ `SIO` est latchée dans `IF` bit 7 **à l'échéance**, pas avant.
 #[test]
-#[ignore = "WIP"]
 fn irq_sio_levee_a_lecheance_du_transfert() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
         let mut avant = carte(scenario);
@@ -279,7 +277,6 @@ fn irq_sio_levee_a_lecheance_du_transfert() {
 /// T6 — les quatre lignes Multi sans liaison ne transfèrent rien et ne
 /// lèvent aucune IRQ, quelle que soit la baudrate (oracle `timedOut = true`).
 #[test]
-#[ignore = "WIP"]
 fn multi_sans_liaison_ne_transfere_ni_ne_leve_d_irq() {
     for scenario in SCENARIOS.iter().filter(|scenario| scenario.timed_out) {
         let mut map = carte(scenario);
@@ -313,7 +310,6 @@ fn multi_sans_liaison_ne_transfere_ni_ne_leve_d_irq() {
 /// T7 — non-régression des contrats SIO/IO déjà verts et absence de
 /// special-casing (ROM, PC, touche A) dans le code SIO de `gba-mem`.
 #[test]
-#[ignore = "WIP"]
 fn non_regression_sio_io_et_sans_special_casing() {
     let gardes: [(&str, &[&str]); 2] = [
         (
