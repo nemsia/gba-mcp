@@ -29,9 +29,9 @@ deux portes humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S4-09** | W8 | **Point d'appel hôte du drain audio** : intégrer `Apu` dans la boucle headless `gba-cli`, drainer les miroirs avant `Apu::step(cycles)` | `@dev-core` | `test/cli-audio-loop` → `feat/cli-audio-loop` | `tests/cli_audio_loop.rs` (nouveau, QA) | ADR-007, W7 | ⬜ **Contrats TDD en cours** |
-| **S2-24** | W8 | **Timing SIO** : achèvement de transfert et IRQ `SIO` pour Normal8/Normal32 (horloge interne/externe), timeouts Multi, plus reformulation du commentaire de routage SIO | `@dev-core` | `test/mem-sio-timing` → `feat/mem-sio-timing` | `tests/mem_sio_timing.rs` (nouveau, QA) | lectures SIO (S2-22), timers (S2-10) | ⬜ **Contrats TDD en cours** |
-| **S3-08** | W8 | **Hygiène documentaire QA** : en-têtes de `tests/apu_bus_wiring.rs` et `tests/cpu_carry.rs` à jour (contrats réarmés) | `@qa-reviewer` | `test/qa-headers` → intégré directement dans `integ/w8` par l'orchestrateur | aucun test nouveau | audit W7 | ⬜ **Contrats TDD en cours** |
+| **S4-09** | W8 | **Point d'appel hôte du drain audio** : intégrer `Apu` dans la boucle headless `gba-cli`, drainer les miroirs avant `Apu::step(cycles)` | `@dev-core` | `test/cli-audio-loop` → `feat/cli-audio-loop` | `tests/cli_audio_loop.rs` (nouveau, QA) | ADR-007, W7 | ✅ **Livré** (contrats #115, verdict inchangé ; table et provenance dans le LEDGER généré) |
+| **S2-24** | W8 | **Timing SIO** : achèvement de transfert et IRQ `SIO` pour Normal8/Normal32 (horloge interne/externe), timeouts Multi, plus reformulation du commentaire de routage SIO | `@dev-core` | `test/mem-sio-timing` → `feat/mem-sio-timing` | `tests/mem_sio_timing.rs` (nouveau, QA) | lectures SIO (S2-22), timers (S2-10) | ⚠️ **Livraison partielle** (contrats 5/5 verts, câblage et réveil IRQ livrés ; cible de verdict non atteinte, 2 itérations sans gain, dette W9 — table et provenance dans le LEDGER généré) |
+| **S3-08** | W8 | **Hygiène documentaire QA** : en-têtes de `tests/apu_bus_wiring.rs` et `tests/cpu_carry.rs` à jour (contrats réarmés) | `@qa-reviewer` | `test/qa-headers` → intégré directement dans `integ/w8` par l'orchestrateur | aucun test nouveau | audit W7 | ✅ **Livré** (PR A #115, aucun changement de comportement) |
 
 ## Surfaces d'API
 
@@ -94,3 +94,24 @@ Deux doc-comments d'en-tête seulement ; aucune assertion, aucun test, aucun
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Dette W9 — cible SIO timing non atteinte
+
+Le câblage SIO et le réveil IRQ sont livrés et couverts par 5 contrats verts,
+mais deux itérations successives n'ont pas fait progresser la suite SIO timing
+(verdict strictement inchangé, aucune régression). La cible reste ouverte en
+W9 avec les éléments suivants, sans calage ni ajustement de score :
+
+- **Contrat `@architect`** : remplacer le jeton local
+  `Event::TimerOverflow(u8::MAX)` (`crates/gba-mem/src/map.rs`) par une
+  variante dédiée `Event::SioComplete` dans `gba-core`, pour que l'achèvement
+  de transfert soit un événement matériel de première classe.
+- **Diagnostic** : le harnais `sio-timing.c` utilise `swi 0x20000` (`Halt`,
+  pas `IntrWait`). Déterminer pourquoi les cases échouent encore (timeout ou
+  cycles erronés) via une sonde sur le journal SRAM, puis dériver la latence
+  de lecture des timers `TM0CNT_L`/`TM1CNT_L` et le chemin de réveil depuis
+  GBATEK/mGBA — jamais depuis les colonnes `0x279`/`0xB9`/`0x879`/`0x179`.
+- **Hygiène** : l'en-tête de `tests/mem_sio_timing.rs` mentionne encore les
+  `#[ignore]` historiques ; correction documentaire `@qa-reviewer`.
+- Arrêt après deux itérations infructueuses conformément à la règle des
+  3 tentatives : pas de troisième contournement dans cette vague.
