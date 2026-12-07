@@ -732,7 +732,7 @@ fn sonde_pilote_suite(
     Ok(())
 }
 
-/// **Sonde W9 (diagnostique, jamais réarmée)** — isole la suite 11
+/// **Sonde W9 (diagnostic SIO permanent, jamais réarmée)** — outil de ventilation SRAM conservé en permanence, pas un contrat WIP : isole la suite 11
 /// « SIO timing tests » sur une machine fraîche pour lire son journal SRAM
 /// avant la troncature à 32 Ko des autres suites. Chacune des 8 lignes
 /// (`sio-timing.c` L25-34) est ventilée en `Timed out` (L108) contre
@@ -744,7 +744,7 @@ fn sonde_pilote_suite(
 /// le 0/8 sans jamais valider ni invalider le ticket S2-25. Exécution :
 /// `GBA_REF_ROMS=1 cargo test --release --test mem_sio_timing sonde -- --ignored --nocapture`.
 #[test]
-#[ignore = "WIP"]
+#[cfg_attr(test, ignore = "diagnostic SIO permanent")]
 fn sonde_suite_sio_timing_ventile_le_journal_sram() {
     let actif = std::env::var("GBA_REF_ROMS")
         .map(|valeur| valeur == "1")
