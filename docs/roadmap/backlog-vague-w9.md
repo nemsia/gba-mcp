@@ -32,9 +32,9 @@ deux portes humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S5-02** | W9 | **Événement `Event::SioComplete`** dans `gba-core` + ADR (remplace le sentinel `TimerOverflow(u8::MAX)`) | `@architect` | `arch/sio-event` → `test/w9-contracts` | aucun nouveau test (contrat neutre) | `Scheduler` (S2-01) | ⬜ **Contrat TDD en cours** |
-| **S2-25** | W9 | **Achèvement SIO matériel** : consommer `SioComplete`, laisser l'échéance IRQ sonner à `+7`, dériver la latence de lecture `TMnCNT_L`/`TM1CNT_L` | `@dev-core` | `test/mem-sio-final` → `feat/mem-sio-final` | `tests/mem_sio_timing.rs` (révision QA) | S2-24 (W8), S5-02 | ⬜ **Contrats TDD en cours** |
-| **S9-01** | W9 | **Hygiène et sonde QA** : réécrire T8 (`Halt` 0x02, dispatch à `+7`), rafraîchir les en-têtes `cli_audio_loop.rs`/`mem_sio_timing.rs`, ajouter une sonde SRAM sur la suite SIO | `@qa-reviewer` | `test/w9-contracts` | `tests/mem_sio_timing.rs`, `tests/cli_audio_loop.rs` | audit W8 | ⬜ **Contrats TDD en cours** |
+| **S5-02** | W9 | **Événement `Event::SioComplete`** dans `gba-core` + ADR-008 (remplace le sentinel `TimerOverflow(u8::MAX)`) | `@architect` | `arch/sio-event` → `test/w9-contracts` | aucun nouveau test (contrat neutre) | `Scheduler` (S2-01) | ✅ **Livré** (PR A #117 ; table et provenance dans le LEDGER généré) |
+| **S2-25** | W9 | **Achèvement SIO matériel** : consommer `SioComplete`, laisser l'échéance IRQ sonner à `+7`, dériver la latence de lecture `TMnCNT_L`/`TM1CNT_L` | `@dev-core` | `test/mem-sio-final` → `feat/mem-sio-final` | `tests/mem_sio_timing.rs` (révision QA) | S2-24 (W8), S5-02 | ⚠️ **Livraison partielle** : événement et réveil `+7` livrés, T8 vert ; surcoût BIOS retiré après double audit (calage empirique), cible verdict non atteinte — dette W10 ; table et provenance dans le LEDGER généré |
+| **S9-01** | W9 | **Hygiène et sonde QA** : réécrire T8 (`Halt` 0x02, dispatch à `+7`), rafraîchir les en-têtes `cli_audio_loop.rs`/`mem_sio_timing.rs`, ajouter une sonde SRAM sur la suite SIO | `@qa-reviewer` | `test/w9-contracts` | `tests/mem_sio_timing.rs`, `tests/cli_audio_loop.rs` | audit W8 | ✅ **Livré** (PR A #117 ; sonde conservée `#[ignore]`, aucun changement de comportement) |
 
 ## Surfaces d'API
 
@@ -92,3 +92,32 @@ index de sérialisation existants.
   réels.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Audit du surcoût BIOS — décision d'intégrité
+
+Une première version du ticket ajoutait deux constantes de cycles
+(`79` et `24`, soit exactement le déficit uniforme entre les 4 scénarios
+Normal et les colonnes `expected` de `sio-timing.c`), facturées lors d'un
+acquittement `IF` pendant le HLE `Halt`. Le verdict passait alors à un état
+meilleur, mais **deux audits indépendants** (`@architect` et `@qa-reviewer`)
+ont conclu à un **calage empirique** interdit par la décision CP S2-17 :
+aucune dérivation instruction par instruction versionnée, chronologie des
+mesures incompatible avec le récit, détournement de
+`Bus::take_access_cycles` (waitstates → coût de dispatch CPU) et risque latent
+sur toute levée d'IRQ. Les deux constantes et leur bloc de facturation ont
+été retirés par un sous-agent neuf avant intégration. Le gain de verdict
+n'est donc **pas** consigné comme progrès matériel : il aurait enregistré un
+calage.
+
+## Dette W10 — cible SIO timing toujours ouverte
+
+- Exécuter réellement la fenêtre IRQ du chemin `Halt` dans `gba-cpu` (comme
+  le font déjà `IntrWait`/`VBlankIntrWait`, SWI 0x04/0x05), avec décompte
+  `1S+nI` committé instruction par instruction, y compris `IntrMain` réel
+  (absent du dépôt) ; aucun offset plat, aucune constante issue de l'oracle.
+- Dériver ensuite la latence de lecture de `TM0CNT_L`/`TM1CNT_L` depuis
+  GBATEK/mGBA, sans special-casing `suite.gba`/PC/`KEY_A`.
+- Rejouer la sonde SRAM (toujours `#[ignore]`) et le verdict 14 suites
+  avant/après, puis régénérer le LEDGER une seule fois.
+- Les 4 scénarios Multi restent en échec faute de modélisation du timeout
+  matériel : à traiter dans le même contrat, sans calage.
