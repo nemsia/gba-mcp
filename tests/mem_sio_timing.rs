@@ -428,7 +428,6 @@ fn non_regression_sio_io_et_sans_special_casing() {
 /// `at` (`crates/gba-mem/src/map.rs`, fonction `sio_acheve_transfert`), ce
 /// qui rend les deux prédicats vrais immédiatement.
 #[test]
-#[ignore = "WIP"]
 fn revelation_sio_due_a_lecheance_du_transfert() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
         let at = scenario.cycles_transfert;

@@ -129,12 +129,6 @@ const SIOCNT_INTERNAL_SC: u16 = 1 << 1;
 const SIOCNT_IRQ: u16 = 1 << 14;
 /// `IF` bit 7 — ligne `SIO` (GBATEK « Interrupt Control »).
 const IRQ_SIO_BIT: u8 = 7;
-/// **Dette d'interface (W9)** : `gba_core::Event` n'a pas encore de variante
-/// dédiée à l'achèvement SIO (`Event::SioComplete`, à contracter par
-/// `@architect`). Le bus emprunte donc un index de Timer **hors de `0..=3`**
-/// comme jeton local, intercepté dans `advance_time` avant d'être poussé dans
-/// `pending` — jamais observable comme un débordement de Timer.
-const SIO_ACHEMENT_TIMER: u8 = u8::MAX;
 /// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
 const WAITCNT_OFFSET: usize = 0x204;
 /// `TMxCNT_H` : enable (bit 7).
@@ -777,9 +771,7 @@ impl MemoryMap {
             256
         };
         let cycles = bits * MASTER_CLOCK_HZ / (diviseur * 1024);
-        let token = self
-            .scheduler
-            .schedule(cycles, Event::TimerOverflow(SIO_ACHEMENT_TIMER));
+        let token = self.scheduler.schedule(cycles, Event::SioComplete);
         self.sio_token = Some(token);
     }
 
@@ -790,23 +782,22 @@ impl MemoryMap {
     /// [`Self::set_interrupt_flag_at`]. Sans pilote connecté, les registres
     /// de données gardent leur valeur courante.
     ///
-    /// **Réveil de l'attente (S2-24, 2ᵉ itération)** : le callback mGBA est
-    /// servi par la file `mTiming` **au sein de la boucle d'attente** du
-    /// `swi IntrWait` (`sio-timing.c` L79). mGBA `_triggerIRQ` (`gba.c`
-    /// L1035-1047) y pose `halted = 0` **au cycle de l'événement IRQ**, puis
-    /// re-teste `IE & IF` : la levée doit donc être *dispatchable* dès que le
-    /// bus a servi l'échéance, sans attendre une frontière d'instruction
-    /// supplémentaire. On consomme ici l'échéance absolue `at + 7` posée par
-    /// `set_interrupt_flag_at` : `irq_wake` est posé comme pour toute levée
-    /// matérielle (S2-18 lot A) et [`Bus::wake_dispatchable`] /
-    /// [`Bus::irq_dispatchable`] deviennent vrais au service de l'achèvement.
+    /// **Réveil de l'attente (S2-25)** : `sio-timing.c` L79 exécute
+    /// `swi 0x20000` = `Halt` (SWI 0x02, GBATEK « BIOS Functions »). mGBA
+    /// `GBATestIRQ` (`gba.c` L591-597) programme `irqEvent` à `at + 7` et
+    /// `_triggerIRQ` (`gba.c` L1035-1047) n'y pose `halted = 0` puis ne
+    /// re-teste `IE & IF` qu'à cette échéance. [`Self::set_interrupt_flag_at`]
+    /// lève donc `IF` bit 7 à `at` **et arme l'échéance `at + 7`** comme toute
+    /// levée matérielle ; le bus ne consomme rien ici — l'échéance sonne
+    /// naturellement dans `advance_time`, sans voler celle d'une autre source.
+    /// [`Bus::wake_dispatchable`] / [`Bus::irq_dispatchable`] restent faux
+    /// jusqu'à `at + 7` (contrat T8).
     fn sio_acheve_transfert(&mut self, at: CycleCount) {
         self.sio_token = None;
         let siocnt = self.io_half(SIOCNT_OFFSET);
         self.set_io_half(SIOCNT_OFFSET, siocnt & !SIOCNT_START);
         if siocnt & SIOCNT_IRQ != 0 {
             self.set_interrupt_flag_at(IRQ_SIO_BIT, at);
-            self.consume_irq_deadline(at.saturating_add(IRQ_DELAY_HARDWARE));
         }
     }
 
@@ -1659,10 +1650,10 @@ impl MemoryMap {
                             Event::DmaRequest(canal) => {
                                 self.dma_service(usize::from(canal), at);
                             }
-                            // Jeton local de fin de transfert SIO : consommé
-                            // ici, jamais transmis aux consommateurs de
-                            // `drain_events` (voir `SIO_ACHEMENT_TIMER`).
-                            Event::TimerOverflow(canal) if canal == SIO_ACHEMENT_TIMER => {
+                            // Achèvement SIO (ADR-008) : événement de
+                            // première classe, consommé ici et jamais
+                            // transmis aux consommateurs de `drain_events`.
+                            Event::SioComplete => {
                                 self.sio_acheve_transfert(at);
                             }
                             _ => {
