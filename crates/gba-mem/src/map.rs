@@ -710,7 +710,14 @@ impl MemoryMap {
                 self.set_io_half(SIOCNT_OFFSET, value);
                 // mGBA `GBASIOWriteSIOCNT` (`sio.c` L213-214) : seul le front
                 // montant 0→1 de `Start` lance un transfert Normal8/Normal32.
-                // En Multi, sans liaison physique, aucun transfert n'achève.
+                // En Multi, sans liaison physique, aucun transfert n'achève :
+                // ni registre de données modifié, ni IRQ bit 7 levée. Le
+                // réveil des quatre scénarios `sio-timing.c` L26-L29 vient
+                // uniquement du garde Timer1 (recharge FFFEh, cascade TM0,
+                // IRQ bit 4) : 2 débordements de TM0 = 2 × 0x10000 cycles
+                // après l'armement, levée et dispatch à +7 par le chemin
+                // générique des timers — aucune reconnaissance de ROM,
+                // d'adresse d'exécution ni de touche ici.
                 if value & SIOCNT_START != 0
                     && precedent & SIOCNT_START == 0
                     && matches!(self.sio_mode(), SioMode::Normal8 | SioMode::Normal32)
@@ -1716,17 +1723,10 @@ impl MemoryMap {
 
     /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : la lecture
     /// d'un compteur `TMxCNT_L` **pendant** une instruction doit voir les
-    /// cycles déjà écoulés de CETTE instruction — le bus avance donc le temps
-    /// avant de servir la valeur, puis mémorise ces cycles ([`MemoryMap::pre_ticked`])
+    /// cycles déjà écoulés de CETTE instruction. Le bus avance donc le temps
+    /// de `ecoules` (`S(fetch) + (N - S)`, ou `S(fetch) - 1` avec prefetch)
+    /// avant de servir la valeur, et mémorise ces cycles dans `pre_ticked`
     /// pour que le tick de fin d'instruction ne les recompte pas.
-    ///
-    /// Montant calibré sur mGBA (`GBAIORead` « Reading this takes two cycles
-    /// (1N+1I) ») et sur la suite `timing.c` : le compteur est capturé juste
-    /// avant les temps internes et le cycle d'accès, soit
-    /// `S(fetch) + (N − S)` de la région d'exécution — soit
-    /// `S(fetch) − 1` quand le buffer de prefetch paie l'accès (`A = 0`,
-    /// mGBA `GBAMemoryStall` : l'attente est compensée, il ne reste que le
-    /// cycle interne).
     fn advance_timer_read(&mut self, addr: u32) {
         if !self.in_instruction || self.speculative {
             return;
@@ -1746,16 +1746,16 @@ impl MemoryMap {
             return;
         }
         let fetch = self.fetch_cycles(self.exec_pc, self.exec_thumb);
-        let cycles = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
+        let ecoules = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
             fetch.saturating_sub(1)
         } else {
             fetch + self.access_penalty_cycles(self.exec_pc, self.exec_thumb)
         };
-        if cycles == 0 {
+        if ecoules == 0 {
             return;
         }
-        self.pre_ticked = self.pre_ticked.saturating_add(cycles);
-        self.advance_time(cycles);
+        self.pre_ticked = self.pre_ticked.saturating_add(ecoules);
+        self.advance_time(ecoules);
     }
 
     /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé au cycle

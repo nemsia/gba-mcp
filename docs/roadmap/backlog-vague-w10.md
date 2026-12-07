@@ -30,9 +30,9 @@ deux portes humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S9-02** | W10 | **Dérivation `Halt` → IRQ → retour** : table `1S+nI` committée de `irqBase` + `IntrMain` + épilogue, contrats de cycles et de lecture des timers | `@qa-reviewer` | `test/w10-contracts` | `tests/cpu_halt_irq.rs` (nouveau), `tests/mem_sio_timing.rs` (créneaux) | audit W9 | ⬜ **Contrats TDD en cours** |
-| **S5-03** | W10 | **Contrat de fenêtre IRQ matérielle** : point d'entrée testable pour exécuter le chemin `Halt` comme le font déjà `IntrWait`/`VBlankIntrWait` | `@architect` | `arch/halt-window` → `test/w10-contracts` | aucun nouveau test (contrat neutre) | `gba-core::Bus`/`Machine`, ADR-004/009 | ⬜ **Contrat TDD en cours** |
-| **S2-26** | W10 | **Implémentation SIO timing matérielle** : fenêtre IRQ `Halt` dans `gba-cpu`, latence de lecture `TMnCNT_L`/`TM1CNT_L` et timeouts Multi dans `gba-mem` | `@dev-core` | `feat/cpu-halt-window` + `feat/mem-sio-timers` depuis `integ/w10` | `tests/cpu_halt_irq.rs`, `tests/mem_sio_timing.rs` (révision QA) | S9-02, S5-03 | ⬜ **Contrats TDD en cours** |
+| **S9-02** | W10 | **Dérivation `Halt` → IRQ → retour** : table `1S+nI` committée de `irqBase` + `IntrMain` + épilogue, contrats de cycles et de lecture des timers | `@qa-reviewer` | `test/w10-contracts` | `tests/cpu_halt_irq.rs` (nouveau), `tests/mem_sio_timing.rs` (créneaux) | audit W9 | ✅ **Livré** (PR #120 + révisions QA #121/#122/#123 ; table de cycles dérivée et inchangée) |
+| **S5-03** | W10 | **Contrat de fenêtre IRQ matérielle** : point d'entrée testable pour exécuter le chemin `Halt` comme le font déjà `IntrWait`/`VBlankIntrWait` | `@architect` | `arch/halt-window` → `test/w10-contracts` | aucun nouveau test (contrat neutre) | `gba-core::Bus`/`Machine`, ADR-004/009 | ✅ **Livré** (PR #120, ADR-009, aucun cycle encodé dans le contrat) |
+| **S2-26** | W10 | **Implémentation SIO timing matérielle** : fenêtre IRQ `Halt` dans `gba-cpu`, timeouts Multi dans `gba-mem` ; latence de lecture retirée après régression | `@dev-core` | `feat/cpu-halt-window` + `feat/mem-sio-timers` depuis `integ/w10` | `tests/cpu_halt_irq.rs`, `tests/mem_sio_timing.rs` (révision QA) | S9-02, S5-03 | ⚠️ **Livraison partielle** : fenêtre IRQ réelle et timeouts Multi livrés, aucun score retrouvé ; décalage de lecture retiré (3 itérations, régressions Timing/Timer IRQ) — dette W11 ; table et provenance dans le LEDGER généré |
 
 ## Surfaces d'API
 
@@ -82,3 +82,28 @@ de comportement pour les bus existants.
   réels ; `release_check.sh` = 8 OK / 0 FAIL / 0 N/A sur `main`.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Dénominateur du verdict
+
+Le timeout matériel des 4 scénarios Multi est désormais atteint : l'oracle
+(`sio-timing.c` `doResult`) classe ces cas `SKIPPED` et n'incrémente plus
+`totalResults`. La suite SIO timing passe donc de `0/8` à `0/4` et le
+**TOTAL** de 7002 à 6998, à résultat vert constant. Ce changement de
+dénominateur est un effet du harnais, pas une régression ni un gain : la
+table générée le consigne tel quel.
+
+## Dette W11 — latence de lecture des timers
+
+Trois itérations ont tenté d'appliquer les `1N+1I` de `GBAIORead`
+(`GBATimerUpdateRegister(gba, n, 2, ...)`) au compteur lu. La première
+double-compte le temps (boucle du harnais à 100 M instructions), la seconde
+décale la valeur et régresse Timing (−20) et Timer IRQ (−65). Le décalage a
+été retiré et le contrat révisé par porte humaine (#123) : les cycles d'accès
+sont déjà facturés par `Bus::take_access_cycles`. La dérive correcte devra
+être trouvée dans le chemin de lecture matériel sans double facturation, puis
+validée par le verdict avant/après — aucun calage ni offset plat.
+
+Les scénarios Normal de SIO timing restent à 0 : la table de cycles de la
+fenêtre IRQ est livrée mais le chemin complet ne reproduit pas encore les
+valeurs de l'oracle. À reprendre en W11 avec la sonde SRAM (toujours
+`#[ignore = "diagnostic SIO permanent"]`), sans valeur recopiée.

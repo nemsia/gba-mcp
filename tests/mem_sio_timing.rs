@@ -1158,7 +1158,6 @@ fn w10_lecture_du_compteur_voit_les_deux_cycles_de_lacces_io() {
 /// (2 × 65536 cycles après l'armement de TM0) est la seule source de réveil,
 /// et son handler pose `timedOut`.
 #[test]
-#[ignore = "WIP"]
 fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
     for siocnt in [0x6000_u16, 0x6001, 0x6002, 0x6003] {
         let mut cpu = w10_machine_multi(siocnt);
@@ -1226,7 +1225,6 @@ fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
 /// Garde anti-empirisme : le timeout est dérivé des timers, jamais d'une
 /// reconnaissance de ROM, du PC ou d'une touche clavier dans `gba-mem`.
 #[test]
-#[ignore = "WIP"]
 fn w10_timeout_sans_special_casing_de_rom_pc_ou_touche() {
     let code = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
     for ligne in code.lines().filter(|ligne| {
