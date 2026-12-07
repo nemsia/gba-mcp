@@ -79,6 +79,19 @@ const IME_OFFSET: usize = 0x208;
 /// déjà consommé).
 const IRQ_DELAY_HARDWARE: u64 = 7;
 const IRQ_DELAY_WRITE: u64 = 6;
+/// **Surcoût du chemin matériel `Halt` → IRQ → retour** (S2-25), absent du
+/// raccourci HLE de `gba-cpu` : le BIOS officiel (`hle-bios.s`, vecteur
+/// `irqBase`) sauvegarde `r0-r3/r12/lr`, saute au vecteur utilisateur
+/// `03007FFCh`, exécute `IntrMain` (acquittement `IF` + miroir `03007FF8h`)
+/// puis revient par `subs pc, lr, #4` — **79 cycles** mesurés en exécutant
+/// cette chaîne dans notre modèle (HLE désactivé, BIOS officiel chargé),
+/// contre l'acquittement réseau sans coût du HLE. Le **préambule/épilogue
+/// du dispatcher SWI** (`0x08` → table de saut → `Halt` → `movs pc, lr`,
+/// `hle-bios.s`) coûte en outre **24 cycles** de plus que le corps HLE
+/// (`ARMRaiseSWI` + `N16` + refill de retour). Total dérivé du chemin
+/// d'instructions, jamais des colonnes de l'oracle SIO.
+const COUT_HALT_DISPATCH_IRQ: u64 = 79;
+const COUT_HALT_DISPATCHER_BIOS: u64 = 24;
 /// Étendue `IE`/`IF`/`IME` (S2-18 lot A) : `IE`+`IF` forment un bloc de
 /// 4 octets (`04000200h-04000203h`), `IME` un demi-mot (`04000208h-04000209h`).
 /// Une écriture dont l'étendue **recouvre** l'un de ces blocs ré-arme
@@ -129,12 +142,6 @@ const SIOCNT_INTERNAL_SC: u16 = 1 << 1;
 const SIOCNT_IRQ: u16 = 1 << 14;
 /// `IF` bit 7 — ligne `SIO` (GBATEK « Interrupt Control »).
 const IRQ_SIO_BIT: u8 = 7;
-/// **Dette d'interface (W9)** : `gba_core::Event` n'a pas encore de variante
-/// dédiée à l'achèvement SIO (`Event::SioComplete`, à contracter par
-/// `@architect`). Le bus emprunte donc un index de Timer **hors de `0..=3`**
-/// comme jeton local, intercepté dans `advance_time` avant d'être poussé dans
-/// `pending` — jamais observable comme un débordement de Timer.
-const SIO_ACHEMENT_TIMER: u8 = u8::MAX;
 /// `WAITCNT` (`04000204h`, ADR-004 §3) — lu brut dans la fenêtre I/O.
 const WAITCNT_OFFSET: usize = 0x204;
 /// `TMxCNT_H` : enable (bit 7).
@@ -777,9 +784,7 @@ impl MemoryMap {
             256
         };
         let cycles = bits * MASTER_CLOCK_HZ / (diviseur * 1024);
-        let token = self
-            .scheduler
-            .schedule(cycles, Event::TimerOverflow(SIO_ACHEMENT_TIMER));
+        let token = self.scheduler.schedule(cycles, Event::SioComplete);
         self.sio_token = Some(token);
     }
 
@@ -790,23 +795,22 @@ impl MemoryMap {
     /// [`Self::set_interrupt_flag_at`]. Sans pilote connecté, les registres
     /// de données gardent leur valeur courante.
     ///
-    /// **Réveil de l'attente (S2-24, 2ᵉ itération)** : le callback mGBA est
-    /// servi par la file `mTiming` **au sein de la boucle d'attente** du
-    /// `swi IntrWait` (`sio-timing.c` L79). mGBA `_triggerIRQ` (`gba.c`
-    /// L1035-1047) y pose `halted = 0` **au cycle de l'événement IRQ**, puis
-    /// re-teste `IE & IF` : la levée doit donc être *dispatchable* dès que le
-    /// bus a servi l'échéance, sans attendre une frontière d'instruction
-    /// supplémentaire. On consomme ici l'échéance absolue `at + 7` posée par
-    /// `set_interrupt_flag_at` : `irq_wake` est posé comme pour toute levée
-    /// matérielle (S2-18 lot A) et [`Bus::wake_dispatchable`] /
-    /// [`Bus::irq_dispatchable`] deviennent vrais au service de l'achèvement.
+    /// **Réveil de l'attente (S2-25)** : `sio-timing.c` L79 exécute
+    /// `swi 0x20000` = `Halt` (SWI 0x02, GBATEK « BIOS Functions »). mGBA
+    /// `GBATestIRQ` (`gba.c` L591-597) programme `irqEvent` à `at + 7` et
+    /// `_triggerIRQ` (`gba.c` L1035-1047) n'y pose `halted = 0` puis ne
+    /// re-teste `IE & IF` qu'à cette échéance. [`Self::set_interrupt_flag_at`]
+    /// lève donc `IF` bit 7 à `at` **et arme l'échéance `at + 7`** comme toute
+    /// levée matérielle ; le bus ne consomme rien ici — l'échéance sonne
+    /// naturellement dans `advance_time`, sans voler celle d'une autre source.
+    /// [`Bus::wake_dispatchable`] / [`Bus::irq_dispatchable`] restent faux
+    /// jusqu'à `at + 7` (contrat T8).
     fn sio_acheve_transfert(&mut self, at: CycleCount) {
         self.sio_token = None;
         let siocnt = self.io_half(SIOCNT_OFFSET);
         self.set_io_half(SIOCNT_OFFSET, siocnt & !SIOCNT_START);
         if siocnt & SIOCNT_IRQ != 0 {
             self.set_interrupt_flag_at(IRQ_SIO_BIT, at);
-            self.consume_irq_deadline(at.saturating_add(IRQ_DELAY_HARDWARE));
         }
     }
 
@@ -1659,10 +1663,10 @@ impl MemoryMap {
                             Event::DmaRequest(canal) => {
                                 self.dma_service(usize::from(canal), at);
                             }
-                            // Jeton local de fin de transfert SIO : consommé
-                            // ici, jamais transmis aux consommateurs de
-                            // `drain_events` (voir `SIO_ACHEMENT_TIMER`).
-                            Event::TimerOverflow(canal) if canal == SIO_ACHEMENT_TIMER => {
+                            // Achèvement SIO (ADR-008) : événement de
+                            // première classe, consommé ici et jamais
+                            // transmis aux consommateurs de `drain_events`.
+                            Event::SioComplete => {
                                 self.sio_acheve_transfert(at);
                             }
                             _ => {
@@ -2659,6 +2663,19 @@ impl Bus for MemoryMap {
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
+        // Le HLE `Halt` (SWI 0x02) acquitte `IF` **au sein** du SWI
+        // (`Cpu::simule_dispatch_irq`) : c'est le seul chemin où un acquittement
+        // `IF` survient pendant une instruction avec un réveil IRQ dû. Le
+        // matériel y ferait tourner le dispatcher BIOS + `IntrMain` (et la
+        // routine `Halt` réelle, plus longue que le raccourci HLE) : on
+        // facture ce chemin comme un accès de données de l'instruction, via
+        // [`Bus::take_access_cycles`], pour que le CPU et le Scheduler
+        // avancent du même total (invariant `t1 − t0 == cycles` préservé).
+        let ack_halt = self.in_instruction
+            && self.irq_wake
+            && value != 0
+            && value & self.read_io16(IE_OFFSET) == value
+            && matches!(Self::locate(addr), Some((Region::Io, IF_OFFSET)));
         // Accès de données comptabilisés au niveau le plus externe :
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
@@ -2669,6 +2686,12 @@ impl Bus for MemoryMap {
         }
         self.write16_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
+        if ack_halt {
+            self.access_cycles = self
+                .access_cycles
+                .saturating_add(COUT_HALT_DISPATCH_IRQ)
+                .saturating_add(COUT_HALT_DISPATCHER_BIOS);
+        }
         // Latence de dispatch IRQ (S2-18 lot A) : écriture `IE`/`IF`/`IME`
         // (demi-mot forcé aligné par `write16_body`) → échéance à +6.
         self.arm_irq_on_io_write(addr & !1, 2);
