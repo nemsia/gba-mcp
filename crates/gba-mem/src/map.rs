@@ -79,19 +79,6 @@ const IME_OFFSET: usize = 0x208;
 /// déjà consommé).
 const IRQ_DELAY_HARDWARE: u64 = 7;
 const IRQ_DELAY_WRITE: u64 = 6;
-/// **Surcoût du chemin matériel `Halt` → IRQ → retour** (S2-25), absent du
-/// raccourci HLE de `gba-cpu` : le BIOS officiel (`hle-bios.s`, vecteur
-/// `irqBase`) sauvegarde `r0-r3/r12/lr`, saute au vecteur utilisateur
-/// `03007FFCh`, exécute `IntrMain` (acquittement `IF` + miroir `03007FF8h`)
-/// puis revient par `subs pc, lr, #4` — **79 cycles** mesurés en exécutant
-/// cette chaîne dans notre modèle (HLE désactivé, BIOS officiel chargé),
-/// contre l'acquittement réseau sans coût du HLE. Le **préambule/épilogue
-/// du dispatcher SWI** (`0x08` → table de saut → `Halt` → `movs pc, lr`,
-/// `hle-bios.s`) coûte en outre **24 cycles** de plus que le corps HLE
-/// (`ARMRaiseSWI` + `N16` + refill de retour). Total dérivé du chemin
-/// d'instructions, jamais des colonnes de l'oracle SIO.
-const COUT_HALT_DISPATCH_IRQ: u64 = 79;
-const COUT_HALT_DISPATCHER_BIOS: u64 = 24;
 /// Étendue `IE`/`IF`/`IME` (S2-18 lot A) : `IE`+`IF` forment un bloc de
 /// 4 octets (`04000200h-04000203h`), `IME` un demi-mot (`04000208h-04000209h`).
 /// Une écriture dont l'étendue **recouvre** l'un de ces blocs ré-arme
@@ -2663,19 +2650,6 @@ impl Bus for MemoryMap {
     }
 
     fn write16(&mut self, addr: u32, value: u16) {
-        // Le HLE `Halt` (SWI 0x02) acquitte `IF` **au sein** du SWI
-        // (`Cpu::simule_dispatch_irq`) : c'est le seul chemin où un acquittement
-        // `IF` survient pendant une instruction avec un réveil IRQ dû. Le
-        // matériel y ferait tourner le dispatcher BIOS + `IntrMain` (et la
-        // routine `Halt` réelle, plus longue que le raccourci HLE) : on
-        // facture ce chemin comme un accès de données de l'instruction, via
-        // [`Bus::take_access_cycles`], pour que le CPU et le Scheduler
-        // avancent du même total (invariant `t1 − t0 == cycles` préservé).
-        let ack_halt = self.in_instruction
-            && self.irq_wake
-            && value != 0
-            && value & self.read_io16(IE_OFFSET) == value
-            && matches!(Self::locate(addr), Some((Region::Io, IF_OFFSET)));
         // Accès de données comptabilisés au niveau le plus externe :
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
@@ -2686,12 +2660,6 @@ impl Bus for MemoryMap {
         }
         self.write16_body(addr, value);
         self.access_depth = self.access_depth.saturating_sub(1);
-        if ack_halt {
-            self.access_cycles = self
-                .access_cycles
-                .saturating_add(COUT_HALT_DISPATCH_IRQ)
-                .saturating_add(COUT_HALT_DISPATCHER_BIOS);
-        }
         // Latence de dispatch IRQ (S2-18 lot A) : écriture `IE`/`IF`/`IME`
         // (demi-mot forcé aligné par `write16_body`) → échéance à +6.
         self.arm_irq_on_io_write(addr & !1, 2);
