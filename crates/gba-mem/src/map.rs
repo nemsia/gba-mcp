@@ -96,19 +96,6 @@ const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
 /// `TMxCNT_L` à `+0`, `TMxCNT_H` à `+2` (GBATEK « Timers », carte
 /// corrigée par `fix/mem-timer-map`).
 const TIMER_BASE: usize = 0x100;
-/// Latence de lecture d'un compteur (`1N + 1I` = 2 cycles), appliquée à la
-/// **valeur échantillonnée** et non au temps matériel.
-///
-/// mGBA `src/gba/io.c` L776-L788 (`GBAIORead`, bras `TM0CNT_L`..`TM3CNT_L`)
-/// appelle `GBATimerUpdateRegister(gba, n, 2)` avant de renvoyer le compteur :
-/// « Reading this takes two cycles (1N+1I) ». Ces deux cycles sont **déjà**
-/// facturés à l'instruction par `take_access_cycles` (`N + 2` du bus I/O) :
-/// les ajouter au `Scheduler`/`pre_ticked` les compterait deux fois. Dans
-/// `GBATimerUpdateRegister`, `cyclesLate` est converti en ticks matériels par
-/// `2 >> prescaleBits` (`2 / prescaler`) — unité de `tm_ticks` — avec repli sur
-/// la recharge lors d'un débordement. Aucun tick pour un timer en cascade
-/// (mGBA sort immédiatement sur `GBATimerFlagsIsCountUp`).
-const TIMER_READ_IO_CYCLES: u64 = 2;
 /// Début des registres SIO (`04000120h`, GBATEK « Serial I/O (SIO) »).
 const SIO_BASE: usize = 0x120;
 /// `SIOCNT` (`04000128h`) : bits 12-13 = mode, bit 14 = IRQ.
@@ -1740,62 +1727,35 @@ impl MemoryMap {
     /// de `ecoules` (`S(fetch) + (N - S)`, ou `S(fetch) - 1` avec prefetch)
     /// avant de servir la valeur, et mémorise ces cycles dans `pre_ticked`
     /// pour que le tick de fin d'instruction ne les recompte pas.
-    ///
-    /// La latence propre de la lecture I/O (`1N + 1I`, mGBA `io.c` L776-L788)
-    /// n'est **pas** ajoutée ici au temps : `take_access_cycles` la facture
-    /// déjà (`N + 2`). Elle ne décale que la **valeur lue**, exactement comme
-    /// `GBATimerUpdateRegister(gba, n, 2)` : `2 / prescaler` ticks, avec repli
-    /// sur la recharge si le compteur déborde, et zéro tick pour un timer
-    /// cascade (mGBA ignore `cyclesLate` sur `CountUp`). Le décalage est
-    /// retourné à l'enveloppe de lecture, qui l'applique au demi-mot servi,
-    /// sans muter l'état matériel ni lever d'IRQ.
-    fn advance_timer_read(&mut self, addr: u32) -> u16 {
+    fn advance_timer_read(&mut self, addr: u32) {
         if !self.in_instruction || self.speculative {
-            return 0;
+            return;
         }
-        let index = match Self::locate(addr) {
-            Some((Region::Io, offset)) if (TIMER_BASE..TIMER_BASE + 0x10).contains(&offset) => {
-                (offset - TIMER_BASE) / 4
+        let compteur = match Self::locate(addr) {
+            Some((Region::Io, offset)) => {
+                // TMxCNT_L des 4 Timers (0100h/0104h/0108h/010Ch, octets pair
+                // et impair) — GBATEK « Timers ».
+                matches!(
+                    offset,
+                    0x100 | 0x101 | 0x104 | 0x105 | 0x108 | 0x109 | 0x10C | 0x10D
+                )
             }
-            _ => return 0,
+            _ => false,
         };
+        if !compteur {
+            return;
+        }
         let fetch = self.fetch_cycles(self.exec_pc, self.exec_thumb);
         let ecoules = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
             fetch.saturating_sub(1)
         } else {
             fetch + self.access_penalty_cycles(self.exec_pc, self.exec_thumb)
         };
-        if ecoules > 0 {
-            self.pre_ticked = self.pre_ticked.saturating_add(ecoules);
-            self.advance_time(ecoules);
+        if ecoules == 0 {
+            return;
         }
-
-        // Correction de **valeur** seulement (mGBA `GBATimerUpdateRegister`) :
-        // un timer désactivé ou en cascade ne réévalue pas son compteur ici.
-        let control = self
-            .io
-            .get(TIMER_BASE + index * 4 + 2)
-            .copied()
-            .unwrap_or(0);
-        if control & TIMER_ENABLE == 0 || control & TIMER_CASCADE != 0 {
-            return 0;
-        }
-        let ticks = TIMER_READ_IO_CYCLES / Self::timer_prescaler(control);
-        if ticks == 0 {
-            return 0;
-        }
-        let valeur = u64::from(self.timer_counter(index)).saturating_add(ticks);
-        let periode = 0x1_0000_u64.saturating_sub(u64::from(self.timer_reload[index]));
-        let mut repliee = valeur;
-        while repliee >= 0x1_0000 {
-            repliee = repliee.saturating_sub(periode);
-        }
-        // Le compteur lu est `counter + ticks` (avec repli) ; l'enveloppe
-        // n'a besoin que du DELTA, sinon elle ajouterait la valeur courante
-        // une seconde fois.
-        u16::try_from(repliee)
-            .unwrap_or(0)
-            .wrapping_sub(self.timer_counter(index))
+        self.pre_ticked = self.pre_ticked.saturating_add(ecoules);
+        self.advance_time(ecoules);
     }
 
     /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé au cycle
@@ -2629,23 +2589,13 @@ impl Bus for MemoryMap {
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
         self.access_depth = self.access_depth.saturating_add(1);
-        let correction = if self.access_depth == 1 && !self.speculative {
+        if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 1, false);
-            self.advance_timer_read(addr)
-        } else {
-            0
-        };
+            self.advance_timer_read(addr);
+        }
         let value = self.read8_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
-        if correction == 0 {
-            return value;
-        }
-        let octet = if addr & 1 == 0 {
-            correction & 0xFF
-        } else {
-            correction >> 8
-        };
-        value.wrapping_add(u8::try_from(octet).unwrap_or(0))
+        value
     }
 
     fn read16(&mut self, addr: u32) -> u16 {
@@ -2653,19 +2603,13 @@ impl Bus for MemoryMap {
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
         self.access_depth = self.access_depth.saturating_add(1);
-        let correction = if self.access_depth == 1 && !self.speculative {
+        if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 2, false);
-            self.advance_timer_read(addr)
-        } else {
-            0
-        };
+            self.advance_timer_read(addr);
+        }
         let value = self.read16_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
-        if correction == 0 {
-            value
-        } else {
-            value.wrapping_add(correction)
-        }
+        value
     }
 
     fn read32(&mut self, addr: u32) -> u32 {
@@ -2673,21 +2617,13 @@ impl Bus for MemoryMap {
         // l'assemblage interne (32 -> 16 -> 8) n'ajoute pas de coût
         // (mGBA : charge `N + 2`, écriture `N + 1` — ADR-004 §3).
         self.access_depth = self.access_depth.saturating_add(1);
-        let correction = if self.access_depth == 1 && !self.speculative {
+        if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 4, false);
-            self.advance_timer_read(addr)
-        } else {
-            0
-        };
+            self.advance_timer_read(addr);
+        }
         let value = self.read32_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
-        if correction == 0 {
-            return value;
-        }
-        // Le compteur est le demi-mot bas : la correction ne doit pas
-        // déborder dans `TMxCNT_H` (demi-mot haut).
-        let bas = (value & 0xFFFF).wrapping_add(u32::from(correction));
-        (value & 0xFFFF_0000) | bas
+        value
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
