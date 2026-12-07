@@ -1167,6 +1167,7 @@ fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
             "le PC est sur le SWI Halt"
         );
         let t0 = cpu.bus().inner().scheduler().now();
+        let cycles_avant = cpu.cycle();
         let cycles = cpu.step_instruction();
         let t1 = cpu.bus().inner().scheduler().now();
 
@@ -1210,7 +1211,7 @@ fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
             "SIOCNT {siocnt:#06X} : testIrq a désarmé TM0 (L46)"
         );
         assert_eq!(t1 - t0, cycles, "invariant t1 - t0 == cycles");
-        assert_eq!(cpu.cycle(), cycles, "compteur CPU aligné");
+        assert_eq!(cpu.cycle() - cycles_avant, cycles, "compteur CPU aligné");
     }
 }
 
