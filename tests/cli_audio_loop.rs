@@ -6,11 +6,11 @@
 //! les draine dans l'APU **avant** `Apu::step(cycles)`, sans périphérique
 //! audio, sans horloge système et sans modifier le modèle de cycles.
 //!
-//! Les contrats sont rédigés avant l'implémentation de `feat/cli-audio-loop`
-//! et portent donc tous `#[ignore = "WIP"]`. Aucun test n'ouvre de fenêtre,
-//! aucun ne lance le verdict de référence, aucune valeur de verdict n'est
-//! recopiée. La ROM synthétique est identique à celle de
-//! `tests/cli_headless.rs` : les codes 0/1/2, la ligne de synthèse et la
+//! Les contrats ont été rédigés avant l'implémentation de `feat/cli-audio-loop`
+//! et portaient alors `#[ignore = "WIP"]` : ils sont réarmés depuis W8. Aucun
+//! test n'ouvre de fenêtre, aucun ne lance le verdict de référence, aucune
+//! valeur de verdict n'est recopiée. La ROM synthétique est identique à celle
+//! de `tests/cli_headless.rs` : les codes 0/1/2, la ligne de synthèse et la
 //! trace des registres doivent rester inchangés.
 
 use gba_apu::Apu;

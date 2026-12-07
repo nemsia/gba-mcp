@@ -21,16 +21,24 @@
 //! formule mGBA ci-dessus ; les valeurs de l'oracle (`0x279`, `0xB9`,
 //! `0x879`, `0x179`) ne sont PAS des attendus ici : leur surcoût d'environ
 //! 121 cycles provient de la séquence d'instructions du harnais (écritures
-//! TM0/TM1 puis `swi IntrWait`, `sio-timing.c` L65-79) et doit émerger du
-//! modèle de cycles existant, sans constante calée (décision CP S2-17).
+//! TM0/TM1 puis `swi 0x20000` = `Halt` — SWI 0x02, `sio-timing.c` L65-79,
+//! instruction L79) et doit émerger du modèle de cycles existant, sans
+//! constante calée (décision CP S2-17).
 //!
-//! Aucun attendu ne dépend du nom `suite.gba`, du PC ou de `KEY_A`. Tous les
-//! tests sont `#[ignore = "WIP"]` : ils compilent sur la base et deviennent
-//! rouges avant l'implémentation S2-24.
+//! Aucun attendu ne dépend du nom `suite.gba`, du PC ou de `KEY_A`. Les
+//! contrats T4–T7 ont été réarmés en W8. T8 (réveil/dispatch à `at + 7`) et
+//! la sonde SRAM restent `#[ignore = "WIP"]` : T8 doit être rouge avant
+//! l'implémentation S2-25 ; la sonde est un outil diagnostique permanent.
 
+mod common;
+
+use common::FlatBus;
 use gba_core::Bus;
+use gba_core::Machine;
 use gba_core::constants::MASTER_CLOCK_HZ;
+use gba_cpu::Cpu;
 use gba_mem::MemoryMap;
+use gba_mem::{KEY_A, KEY_B, KEY_DOWN};
 
 const SIOCNT: u32 = 0x0400_0128;
 const RCNT: u32 = 0x0400_0134;
@@ -394,43 +402,460 @@ fn non_regression_sio_io_et_sans_special_casing() {
     }
 }
 
-/// T8 — à l'échéance du transfert, la levée `SIO` doit être **prête au
-/// réveil** : `irq_pending()` (ligne `IE & IF`) mais aussi
-/// [`Bus::wake_dispatchable()`] et [`Bus::irq_dispatchable()`] (échéance de
-/// dispatch consommée — mGBA `_triggerIRQ`, `gba.c` L1035-1047, et contrat
-/// S2-18 lot A). Sans cela, le `swi IntrWait` du harnais (`sio-timing.c` L79)
-/// reste bloqué malgré `IF` bit 7 posé, et le chronomètre du test ne peut
-/// pas être lu.
+/// T8 (W9) — à l'achèvement `at` du transfert, `IF` bit 7 est **latché**, mais
+/// le réveil de l'attente et le dispatch IRQ ne sont dus qu'à `at + 7`.
+///
+/// Dérivation matérielle (sans constante calée) :
+///
+/// - `roms/mgba-suite/src/sio-timing.c` **L79** : `swi 0x20000`. L'immédiat
+///   `0x20000` code le **SWI 0x02 = `Halt`** (GBATEK « BIOS Functions »), et
+///   non `IntrWait` (SWI 0x04) : le harnais attend `IE & IF`, réveil dont
+///   `IME` est indifférent (GBATEK HALTCNT).
+/// - mGBA `GBASIONormal8FinishTransfer` / `GBASIONormal32FinishTransfer`
+///   (`sio.c` L391-405, appelés par `_sioFinish` L408+) effacent `Start` puis
+///   lèvent `GBA_IRQ_SIO` `cyclesLate` après l'échéance de
+///   `GBASIOTransferCycles` (`sio.c` L351-366) : `IF` est posé à `at`.
+/// - mGBA `GBATestIRQ` (`gba.c` L591-597) programme l'événement IRQ à
+///   `GBA_IRQ_DELAY − cyclesLate` avec `GBA_IRQ_DELAY = 7` (`gba.c` L28),
+///   soit **`at + 7`**. `_triggerIRQ` (`gba.c` L1035-1047) n'y pose
+///   `halted = 0` et ne re-teste `IE & IF` qu'à cette échéance.
+///
+/// Le contrat exige donc : ligne haute (`irq_pending()`) dès `at` — latch,
+/// déjà vérifié par T5 —, mais [`Bus::wake_dispatchable()`] et
+/// [`Bus::irq_dispatchable()`] faux à `at` et `at + 6`, vrais à `at + 7`
+/// (contrat S2-18 lot A appliqué à la levée SIO). RED avec l'implémentation
+/// W8 : `sio_acheve_transfert` y appelle `consume_irq_deadline(at + 7)` dès
+/// `at` (`crates/gba-mem/src/map.rs`, fonction `sio_acheve_transfert`), ce
+/// qui rend les deux prédicats vrais immédiatement.
 #[test]
+#[ignore = "WIP"]
 fn revelation_sio_due_a_lecheance_du_transfert() {
     for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
+        let at = scenario.cycles_transfert;
         let mut map = carte(scenario);
-        map.tick(scenario.cycles_transfert);
+        map.tick(at);
 
         assert_eq!(
             map.read16(IF) & SIO_BIT,
             SIO_BIT,
-            "L{} {} : IF bit 7 latché à l'échéance",
+            "L{} {} : IF bit 7 latché à l'échéance {at} du transfert",
             scenario.ligne,
             scenario.nom
         );
         assert!(
             map.irq_pending(),
-            "L{} {} : ligne SIO haute (IE/IME armés)",
+            "L{} {} : ligne SIO haute dès {at} (IE/IME armés)",
             scenario.ligne,
             scenario.nom
         );
-        assert!(
-            map.wake_dispatchable(),
-            "L{} {} : réveil d'attente dû à l'échéance du transfert",
+        assert_eq!(
+            u8::from(map.wake_dispatchable()),
+            0,
+            "L{} {} : Halt (SWI 0x02) non réveillé à l'achèvement {at} \
+             — réveil à at + 7 (gba.c L1035-1047)",
             scenario.ligne,
             scenario.nom
         );
-        assert!(
-            map.irq_dispatchable(),
-            "L{} {} : échéance de dispatch IRQ consommée",
+        assert_eq!(
+            u8::from(map.irq_dispatchable()),
+            0,
+            "L{} {} : dispatch IRQ non dû à l'achèvement {at} \
+             — échéance matérielle at + 7 (gba.c L591-597)",
+            scenario.ligne,
+            scenario.nom
+        );
+
+        map.tick(6); // at + 6 : latence de 7 cycles, pas de 6.
+        assert_eq!(
+            u8::from(map.wake_dispatchable()),
+            0,
+            "L{} {} : réveil toujours différé à at + 6",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert_eq!(
+            u8::from(map.irq_dispatchable()),
+            0,
+            "L{} {} : dispatch toujours différé à at + 6",
+            scenario.ligne,
+            scenario.nom
+        );
+
+        map.tick(1); // at + 7 : GBATestIRQ / _triggerIRQ.
+        assert_eq!(
+            u8::from(map.wake_dispatchable()),
+            1,
+            "L{} {} : Halt réveillé à at + 7",
+            scenario.ligne,
+            scenario.nom
+        );
+        assert_eq!(
+            u8::from(map.irq_dispatchable()),
+            1,
+            "L{} {} : dispatch IRQ dû à at + 7",
             scenario.ligne,
             scenario.nom
         );
     }
+}
+
+// ============================================================================
+// Sonde diagnostique W9 — ventilation de la suite SIO timing de `suite.gba`.
+// Outil permanent : `#[ignore = "WIP"]` ne doit PAS être retiré par S2-25.
+// ============================================================================
+
+/// Journal `savprintf` (`sio-timing.c` L101-118, L166-167), SRAM à `0E000000`.
+const SONDE_SRAM: u32 = 0x0E00_0000;
+/// Table `suites[]` de `suite.elf` (14 pointeurs, ROM épinglée ADR-003).
+const SONDE_SUITES_TABLE: u32 = 0x0803_D868;
+/// `struct ActiveInfo` (IWRAM, 8 octets) : `testId` à +6, `suiteId` à +7.
+const SONDE_ACTIVE_INFO: u32 = 0x0300_00AC;
+const SONDE_TEST_ID: u32 = SONDE_ACTIVE_INFO + 6;
+const SONDE_SUITE_ID: u32 = SONDE_ACTIVE_INFO + 7;
+/// `-1` stocké en `u8` : menu, aucune suite active.
+const SONDE_IDLE: u8 = 0xFF;
+/// `textGrid` global de `suite.elf` : le `>` de colonne 0 désigne la suite.
+const SONDE_TEXT_GRID: u32 = 0x0300_2EA8;
+const SONDE_GRID_STRIDE: u32 = 32;
+/// SIO Timing = 11 (`main.c` ; `sio-timing.c` L220-228 porte le nom).
+const SONDE_SIO_INDEX: u8 = 11;
+const SONDE_SUITE_NOM: &str = "SIO timing tests";
+
+/// Plafonds de navigation (instructions), calqués sur `ref_mgba_suite.rs`.
+const SONDE_BOOT_MAX: u64 = 3_000_000;
+const SONDE_IDLE_STEPS: u64 = 600_000;
+const SONDE_ENTER_MAX: u64 = 1_000_000;
+const SONDE_RUN_START_MAX: u64 = 10_000_000;
+const SONDE_DOWN_PULSE: u64 = 45_000;
+const SONDE_DOWN_RELAIS: u64 = 150_000;
+const SONDE_SETTLE: u64 = 8_000;
+const SONDE_DOWN_PULSATIONS_MAX: u32 = 40;
+const SONDE_BUDGET_MIN: u64 = 100_000_000;
+
+/// Budget borné et surchargeable (`GBA_REF_MAX_STEPS`), jamais descendant.
+fn sonde_budget() -> u64 {
+    std::env::var("GBA_REF_MAX_STEPS")
+        .ok()
+        .and_then(|valeur| valeur.parse::<u64>().ok())
+        .unwrap_or(SONDE_BUDGET_MIN)
+        .max(SONDE_BUDGET_MIN)
+}
+
+/// Raison d'un arrêt de phase dans le pilotage du menu.
+enum SondeAttente {
+    Budget,
+    Timeout(&'static str),
+}
+
+/// Avance au plus `count` instructions, sans dépasser le budget global.
+fn sonde_spin(cpu: &mut Cpu<FlatBus>, used: &mut u64, budget: u64, count: u64) {
+    let pas = count.min(budget.saturating_sub(*used));
+    for _ in 0..pas {
+        cpu.step_instruction();
+    }
+    *used = used.saturating_add(pas);
+}
+
+/// Attente bornée d'une condition lue sur le bus (même motif que la suite
+/// de référence : le `KEY_A`/`KEY_B` n'est vu que sur une arête `keysDown`).
+fn sonde_attend(
+    cpu: &mut Cpu<FlatBus>,
+    used: &mut u64,
+    budget: u64,
+    max: u64,
+    phase: &'static str,
+    condition: impl Fn(&mut FlatBus) -> Option<u8>,
+) -> Result<u8, SondeAttente> {
+    for _ in 0..max {
+        if *used >= budget {
+            return Err(SondeAttente::Budget);
+        }
+        if let Some(valeur) = condition(cpu.bus_mut()) {
+            return Ok(valeur);
+        }
+        cpu.step_instruction();
+        *used = used.saturating_add(1);
+    }
+    Err(SondeAttente::Timeout(phase))
+}
+
+fn sonde_read8(bus: &mut FlatBus, adresse: u32) -> u8 {
+    bus.read8(adresse)
+}
+
+/// Mot 32 bits little-endian (quatre lectures octet, IWRAM comprise).
+fn sonde_read32_le(bus: &mut FlatBus, adresse: u32) -> u32 {
+    (0..4_u32).fold(0_u32, |valeur, decalage| {
+        valeur | (u32::from(sonde_read8(bus, adresse.wrapping_add(decalage))) << (decalage * 8))
+    })
+}
+
+/// Fenêtre complète du journal `savprintf` (32 Ko, plafond de la ROM).
+fn sonde_journal(bus: &mut FlatBus) -> String {
+    (0..0x8000_u32)
+        .map(|index| sonde_read8(bus, SONDE_SRAM.wrapping_add(index)))
+        .map(|octet| if octet == 0 { '\0' } else { char::from(octet) })
+        .collect::<String>()
+        .replace('\0', "\n")
+}
+
+/// Nom de la suite sélectionnée, lu dans le `textGrid` du menu.
+fn sonde_curseur(cpu: &mut Cpu<FlatBus>) -> String {
+    for ligne in 0..20_u32 {
+        let base = SONDE_TEXT_GRID.wrapping_add(ligne * SONDE_GRID_STRIDE);
+        if sonde_read8(cpu.bus_mut(), base) != b'>' {
+            continue;
+        }
+        let mut nom = String::new();
+        for colonne in 1..31_u32 {
+            let octet = sonde_read8(cpu.bus_mut(), base.wrapping_add(colonne));
+            if octet == 0 {
+                break;
+            }
+            nom.push(char::from(octet));
+        }
+        return nom;
+    }
+    String::new()
+}
+
+/// Relecture bornée : le `memset` du `textGrid` laisse brièvement le curseur
+/// invisible (motif `curseur_menu_stable` de `ref_mgba_suite.rs`).
+fn sonde_curseur_stable(cpu: &mut Cpu<FlatBus>, used: &mut u64, budget: u64) -> String {
+    for _ in 0..16 {
+        let nom = sonde_curseur(cpu);
+        if !nom.is_empty() {
+            return nom;
+        }
+        sonde_spin(cpu, used, budget, SONDE_SETTLE);
+    }
+    sonde_curseur(cpu)
+}
+
+/// Machine fraîche : `suite.gba` + BIOS officiel (ADR-003, placement manuel).
+fn sonde_machine() -> Cpu<FlatBus> {
+    let rom = std::fs::read("roms/suite.gba").unwrap_or_default();
+    let bios = std::fs::read("roms/gba_bios.bin").unwrap_or_default();
+    assert!(
+        !rom.is_empty(),
+        "roms/suite.gba absente — construire avec : ./scripts/fetch-roms.sh --suite"
+    );
+    assert!(
+        !bios.is_empty(),
+        "roms/gba_bios.bin absente — déposer le BIOS GBA 16 Ko (ADR-003)"
+    );
+    let mut cpu = Cpu::new(FlatBus::new());
+    assert_eq!(cpu.load_rom(&rom), Ok(()), "chargement de suite.gba");
+    cpu.bus_mut().load_bios(&bios);
+    cpu
+}
+
+/// DOWN vérifiés sur le curseur du menu, avec relâche entre pulsations.
+fn sonde_navigue(cpu: &mut Cpu<FlatBus>, used: &mut u64, budget: u64, cible: &str) {
+    let mut pulsations = 0_u32;
+    let mut nom = sonde_curseur_stable(cpu, used, budget);
+    while nom != cible && pulsations < SONDE_DOWN_PULSATIONS_MAX {
+        cpu.bus_mut().set_keys(KEY_DOWN);
+        sonde_spin(cpu, used, budget, SONDE_DOWN_PULSE);
+        cpu.bus_mut().set_keys(0);
+        sonde_spin(cpu, used, budget, SONDE_DOWN_RELAIS);
+        pulsations = pulsations.saturating_add(1);
+        nom = sonde_curseur_stable(cpu, used, budget);
+    }
+    assert_eq!(
+        nom, cible,
+        "curseur sur « {nom} » après {pulsations} pulsation(s) DOWN — arêtes \
+         `keysDown` non observées ou `textGrid` déplacé"
+    );
+}
+
+/// `KEY_A` → `runSuite(index)` → `KEY_B` jusqu'au retour menu.
+fn sonde_pilote_suite(
+    cpu: &mut Cpu<FlatBus>,
+    used: &mut u64,
+    budget: u64,
+    index: u8,
+) -> Result<(), SondeAttente> {
+    cpu.bus_mut().set_keys(KEY_A);
+    let entre = sonde_attend(
+        cpu,
+        used,
+        budget,
+        SONDE_ENTER_MAX,
+        "KEY_A -> suite SIO timing",
+        |bus| {
+            let id = sonde_read8(bus, SONDE_SUITE_ID);
+            (id != SONDE_IDLE).then_some(id)
+        },
+    )?;
+    assert_eq!(
+        entre, index,
+        "la sélection doit viser la suite SIO timing ({index})"
+    );
+    cpu.bus_mut().set_keys(0);
+
+    sonde_attend(
+        cpu,
+        used,
+        budget,
+        SONDE_RUN_START_MAX,
+        "run() -> testId actif",
+        |bus| {
+            let id = sonde_read8(bus, SONDE_TEST_ID);
+            (id != SONDE_IDLE).then_some(id)
+        },
+    )?;
+
+    loop {
+        if *used >= budget {
+            return Err(SondeAttente::Budget);
+        }
+        sonde_spin(cpu, used, budget, SONDE_SETTLE);
+        cpu.bus_mut().set_keys(KEY_B);
+        let sortie = sonde_attend(
+            cpu,
+            used,
+            budget,
+            SONDE_SETTLE * 4,
+            "KEY_B -> retour menu",
+            |bus| {
+                let id = sonde_read8(bus, SONDE_SUITE_ID);
+                (id == SONDE_IDLE).then_some(id)
+            },
+        );
+        match sortie {
+            Ok(_) => break,
+            Err(SondeAttente::Budget) => return Err(SondeAttente::Budget),
+            Err(SondeAttente::Timeout(_)) => {} // run() toujours en cours
+        }
+    }
+    cpu.bus_mut().set_keys(0);
+    Ok(())
+}
+
+/// **Sonde W9 (diagnostique, jamais réarmée)** — isole la suite 11
+/// « SIO timing tests » sur une machine fraîche pour lire son journal SRAM
+/// avant la troncature à 32 Ko des autres suites. Chacune des 8 lignes
+/// (`sio-timing.c` L25-34) est ventilée en `Timed out` (L108) contre
+/// `Got X vs Y` (L111), avec les lignes `SKIPPED` (L103) et les réussites
+/// (aucune ligne `FAIL`) distinguées.
+///
+/// Aucun attendu de cycles n'est recopié, aucun score n'est figé, aucune
+/// constante n'est calée : la sonde imprime les lignes brutes pour expliquer
+/// le 0/8 sans jamais valider ni invalider le ticket S2-25. Exécution :
+/// `GBA_REF_ROMS=1 cargo test --release --test mem_sio_timing sonde -- --ignored --nocapture`.
+#[test]
+#[ignore = "WIP"]
+fn sonde_suite_sio_timing_ventile_le_journal_sram() {
+    let actif = std::env::var("GBA_REF_ROMS")
+        .map(|valeur| valeur == "1")
+        .unwrap_or(false);
+    if !actif {
+        eprintln!("ignoré : posez GBA_REF_ROMS=1 (ADR-003) pour exécuter suite.gba");
+        return;
+    }
+
+    let mut cpu = sonde_machine();
+    let budget = sonde_budget();
+    let mut used = 0_u64;
+
+    sonde_spin(&mut cpu, &mut used, budget, SONDE_BOOT_MAX);
+    let amorcage = sonde_journal(cpu.bus_mut());
+    assert!(
+        amorcage.contains("Game Boy Advance Test Suite"),
+        "en-tête absent du journal SRAM après amorçage"
+    );
+    sonde_spin(&mut cpu, &mut used, budget, SONDE_IDLE_STEPS);
+    assert_eq!(
+        sonde_read8(cpu.bus_mut(), SONDE_ACTIVE_INFO),
+        b'I',
+        "magic activeTestInfo absent : le CRT0 n'a pas copié les données"
+    );
+
+    sonde_navigue(&mut cpu, &mut used, budget, SONDE_SUITE_NOM);
+    let parcours = sonde_pilote_suite(&mut cpu, &mut used, budget, SONDE_SIO_INDEX);
+    let bloque: Option<&'static str> = match &parcours {
+        Ok(()) => None,
+        Err(SondeAttente::Budget) => Some("budget"),
+        Err(SondeAttente::Timeout(phase)) => Some(*phase),
+    };
+    assert!(
+        bloque.is_none(),
+        "phase « {} » jamais atteinte (used={used})",
+        bloque.unwrap_or("inconnue")
+    );
+
+    // Garde-fou structurel (aucun score) : la table `suites[]` pointe bien
+    // vers une structure à l'index 11.
+    let structure = sonde_read32_le(
+        cpu.bus_mut(),
+        SONDE_SUITES_TABLE + u32::from(SONDE_SIO_INDEX) * 4,
+    );
+    assert_ne!(
+        structure, 0,
+        "structure de la suite 11 absente (table suites[] @ 0x{SONDE_SUITES_TABLE:08X} ?)"
+    );
+
+    let journal = sonde_journal(cpu.bus_mut());
+    assert!(
+        journal.contains("SIO timing test:"),
+        "aucune ligne SIO dans le journal SRAM — la suite n'a pas tourné\n{journal}"
+    );
+    // Aucun compteur n'est lu ici : ils sont locaux à la suite et leur
+    // lecture directe s'est révélée non fiable (pointeurs périmés) — seul le
+    // journal SRAM, frais et non tronqué, sert de canal de diagnostic.
+    eprintln!("=== sonde W9 — suite 11 « {SONDE_SUITE_NOM} » ===");
+    eprintln!("=== journal SRAM (brut) ===\n{}", journal.trim_end());
+
+    // Ventilation : une ligne `SIO timing test: <nom>` ouvre un scénario, la
+    // ligne suivante (`Timed out: FAIL` L108 ou `Got ...: FAIL` L111) le
+    // clôt. `SKIPPED` (L103) et l'absence de FAIL sont conservés tels quels.
+    let mut statuts = vec![String::from("PASS (aucune ligne FAIL)"); SCENARIOS.len()];
+    let mut courant: Option<usize> = None;
+    for ligne in journal.lines() {
+        if let Some(nom) = ligne.strip_prefix("SIO timing test: ") {
+            courant = SCENARIOS.iter().position(|scenario| scenario.nom == nom);
+            continue;
+        }
+        if let Some(nom) = ligne.strip_prefix("SKIPPED: ") {
+            if let Some(index) = SCENARIOS.iter().position(|scenario| scenario.nom == nom) {
+                statuts[index] = ligne.to_string();
+            }
+            continue;
+        }
+        if ligne.ends_with(": FAIL") {
+            if let Some(index) = courant {
+                statuts[index] = ligne.to_string();
+            }
+        }
+    }
+
+    let mut nb_timeout = 0_usize;
+    let mut nb_got = 0_usize;
+    let mut nb_autre = 0_usize;
+    eprintln!("| scénario | catégorie | ligne SRAM |");
+    eprintln!("|---|---|---|");
+    for (scenario, statut) in SCENARIOS.iter().zip(statuts.iter()) {
+        let categorie = if statut.contains("Timed out") {
+            nb_timeout = nb_timeout.saturating_add(1);
+            "Timed out"
+        } else if statut.contains(": Got ") {
+            nb_got = nb_got.saturating_add(1);
+            "Got X vs Y"
+        } else if statut.contains("SKIPPED") {
+            "SKIPPED"
+        } else {
+            nb_autre = nb_autre.saturating_add(1);
+            "PASS / absent"
+        };
+        eprintln!(
+            "| L{} {} | {categorie} | {statut} |",
+            scenario.ligne, scenario.nom
+        );
+    }
+    eprintln!(
+        "ventilation : {nb_timeout} Timed out, {nb_got} Got X vs Y, \
+         {nb_autre} autre(s) — PC final = 0x{:08X} ({used} instructions)",
+        cpu.registers().pc()
+    );
 }
