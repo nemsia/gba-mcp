@@ -96,6 +96,19 @@ const DISPSTAT_HARDWARE_BITS: u8 = 0b0000_0111;
 /// `TMxCNT_L` à `+0`, `TMxCNT_H` à `+2` (GBATEK « Timers », carte
 /// corrigée par `fix/mem-timer-map`).
 const TIMER_BASE: usize = 0x100;
+/// Latence propre d'une lecture de compteur (`1N + 1I` = 2 cycles), distincte
+/// des cycles déjà écoulés de l'instruction (`S` + `N - S`).
+///
+/// mGBA `src/gba/io.c` L776-L788 (`GBAIORead`, bras `TM0CNT_L`..`TM3CNT_L`)
+/// réévalue le timer avant de renvoyer sa valeur :
+/// `GBATimerUpdateRegister(gba, index, 2, ...)`. Le commentaire source est
+/// explicite — « Reading this takes two cycles (1N+1I) ». Le compteur lu est
+/// donc échantillonné à la fin de l'accès, deux cycles après le dernier temps
+/// de l'instruction déjà pris en compte par
+/// [`MemoryMap::advance_timer_read`]. Coût du bus I/O — non un calage
+/// empirique — il s'ajoute aux cycles de l'instruction et est mémorisé dans
+/// `pre_ticked` pour ne pas être re-compté en fin d'instruction.
+const TIMER_READ_IO_CYCLES: u64 = 2;
 /// Début des registres SIO (`04000120h`, GBATEK « Serial I/O (SIO) »).
 const SIO_BASE: usize = 0x120;
 /// `SIOCNT` (`04000128h`) : bits 12-13 = mode, bit 14 = IRQ.
@@ -710,7 +723,14 @@ impl MemoryMap {
                 self.set_io_half(SIOCNT_OFFSET, value);
                 // mGBA `GBASIOWriteSIOCNT` (`sio.c` L213-214) : seul le front
                 // montant 0→1 de `Start` lance un transfert Normal8/Normal32.
-                // En Multi, sans liaison physique, aucun transfert n'achève.
+                // En Multi, sans liaison physique, aucun transfert n'achève :
+                // ni registre de données modifié, ni IRQ bit 7 levée. Le
+                // réveil des quatre scénarios `sio-timing.c` L26-L29 vient
+                // uniquement du garde Timer1 (recharge FFFEh, cascade TM0,
+                // IRQ bit 4) : 2 débordements de TM0 = 2 × 0x10000 cycles
+                // après l'armement, levée et dispatch à +7 par le chemin
+                // générique des timers — aucune reconnaissance de ROM,
+                // d'adresse d'exécution ni de touche ici.
                 if value & SIOCNT_START != 0
                     && precedent & SIOCNT_START == 0
                     && matches!(self.sio_mode(), SioMode::Normal8 | SioMode::Normal32)
@@ -1720,13 +1740,18 @@ impl MemoryMap {
     /// avant de servir la valeur, puis mémorise ces cycles ([`MemoryMap::pre_ticked`])
     /// pour que le tick de fin d'instruction ne les recompte pas.
     ///
-    /// Montant calibré sur mGBA (`GBAIORead` « Reading this takes two cycles
-    /// (1N+1I) ») et sur la suite `timing.c` : le compteur est capturé juste
-    /// avant les temps internes et le cycle d'accès, soit
-    /// `S(fetch) + (N − S)` de la région d'exécution — soit
-    /// `S(fetch) − 1` quand le buffer de prefetch paie l'accès (`A = 0`,
-    /// mGBA `GBAMemoryStall` : l'attente est compensée, il ne reste que le
-    /// cycle interne).
+    /// Deux temps distincts, dérivés de mGBA (aucun calage) :
+    ///
+    /// 1. les cycles **déjà écoulés de l'instruction** :
+    ///    `S(fetch) + (N − S)` de la région d'exécution — soit `S(fetch) − 1`
+    ///    quand le buffer de prefetch paie l'accès (`A = 0`, mGBA
+    ///    `GBAMemoryStall`) —, mémorisés dans `pre_ticked` ;
+    /// 2. la **latence propre de la lecture I/O** : `1N + 1I` = 2 cycles
+    ///    ([`TIMER_READ_IO_CYCLES`], mGBA `io.c` L776-L788). Le registre est
+    ///    échantillonné en fin d'accès, donc ces deux cycles sont déjà visibles
+    ///    dans la valeur renvoyée. Ils entrent aussi dans `pre_ticked` : le
+    ///    `tick` de fin d'instruction ne recompte que `total − pre_ticked`, ce
+    ///    qui interdit tout double comptage à la frontière suivante.
     fn advance_timer_read(&mut self, addr: u32) {
         if !self.in_instruction || self.speculative {
             return;
@@ -1746,11 +1771,12 @@ impl MemoryMap {
             return;
         }
         let fetch = self.fetch_cycles(self.exec_pc, self.exec_thumb);
-        let cycles = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
+        let ecoules = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
             fetch.saturating_sub(1)
         } else {
             fetch + self.access_penalty_cycles(self.exec_pc, self.exec_thumb)
         };
+        let cycles = ecoules.saturating_add(TIMER_READ_IO_CYCLES);
         if cycles == 0 {
             return;
         }
