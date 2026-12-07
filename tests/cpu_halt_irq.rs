@@ -806,7 +806,6 @@ fn machine_halt(index: usize, masque: u16) -> Cpu<TraceBus<MemoryMap>> {
 /// son numéro de ligne ; les totaux sont des sommes de `1S+nI` / `2+N+S`,
 /// jamais des valeurs lues dans une colonne d'oracle.
 #[test]
-#[ignore = "WIP"]
 fn table_de_cycles_est_derivee_instruction_par_instruction() {
     assert_eq!(C_ENTREE, 5, "ARMWritePC(0x18) 2 + b irqBase 3");
     assert_eq!(C_STUB, 25, "irqBase L117-L122 : 7+1+1+5+8+3");
@@ -852,7 +851,6 @@ fn table_de_cycles_est_derivee_instruction_par_instruction() {
 /// suite de référence ne doit être recopié : les durées de la table sont
 /// toutes des sommes d'étapes élémentaires, jamais des littéraux isolés.
 #[test]
-#[ignore = "WIP"]
 fn table_sans_ancre_de_score_ni_valeur_doracle() {
     let code = sans_commentaires(&lire("tests/cpu_halt_irq.rs"));
     for ligne in code
@@ -907,7 +905,6 @@ fn table_sans_ancre_de_score_ni_valeur_doracle() {
 // ============================================================================
 
 #[test]
-#[ignore = "WIP"]
 fn irq_window_defaut_est_le_descripteur_gbatek() {
     let carte = MemoryMap::new();
     let fenetre = carte.irq_window();
@@ -947,7 +944,6 @@ fn irq_window_defaut_est_le_descripteur_gbatek() {
 /// ce chemin. Le contrôle porte sur le code (commentaires retirés), sans
 /// imposer de nom de fonction à `@dev-core`.
 #[test]
-#[ignore = "WIP"]
 fn exec_halt_ouvre_la_fenetre_irq_sans_replication_hle() {
     let code = sans_commentaires(&lire("crates/gba-cpu/src/exec.rs"));
     assert_eq!(
@@ -1002,7 +998,6 @@ fn exec_halt_ouvre_la_fenetre_irq_sans_replication_hle() {
 /// le CPSR d'origine est restauré, le PC revient juste après le SWI et la
 /// comptabilité `t1 − t0 == Cpu::cycle() == step` tient.
 #[test]
-#[ignore = "WIP"]
 fn halt_execute_stub_bios_et_intrmain_avec_handler() {
     let mut cpu = machine_halt(0, IF_VBLANK);
     assert_eq!(
@@ -1096,7 +1091,6 @@ fn halt_execute_stub_bios_et_intrmain_avec_handler() {
 /// bascule sur `no_handler`, `IF` est acquitté une fois et le contexte est
 /// restauré — sans exécuter le handler de test.
 #[test]
-#[ignore = "WIP"]
 fn halt_execute_intrmain_sans_handler_et_acquitte_if_une_fois() {
     let mut cpu = machine_halt(16, IF_VBLANK); // 16 => 16 entrées sans concordance
     assert_eq!(
@@ -1141,7 +1135,6 @@ fn halt_execute_intrmain_sans_handler_et_acquitte_if_une_fois() {
 /// colonnes de la table committée. C'est la preuve que `@dev-core` facture
 /// réellement `findIRQ` et les deux épilogues, et non un offset plat.
 #[test]
-#[ignore = "WIP"]
 fn ecart_des_deux_chemins_egale_lecart_de_la_table() {
     let mut avec = machine_halt(0, IF_VBLANK);
     let cycles_avec = avec.step_instruction();

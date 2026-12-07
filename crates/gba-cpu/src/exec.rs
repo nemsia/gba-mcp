@@ -17,7 +17,7 @@
 //!   *waitstates* arrivent avec `gba-mem` (Sprint 2), ce qui alimentera le
 //!   décompte réel de [`Cpu::run_frame`].
 
-use gba_core::Bus;
+use gba_core::{Bus, IrqWindow};
 
 use crate::cpu::Cpu;
 use crate::decode::{
@@ -222,9 +222,12 @@ impl<B: Bus> Cpu<B> {
         // exécutée (`fetch`) + 4 — `SUBS PC, LR, #4` la ré-exécute au retour
         // (ARM7TDMI TRM DDI 0029, Table 2-3).
         if !self.registers.flag(FLAG_I) && self.bus.irq_dispatchable() {
-            self.enter_irq(fetch);
+            // Adr-009 : le vecteur d'entrée est fourni par le descripteur
+            // matériel [`IrqWindow`] du bus (GBATEK `00000018h` par défaut).
+            let vector = self.bus.irq_window().vector;
+            self.enter_irq(fetch, vector);
             // Entrée d'exception = rechargement de pipeline vers le
-            // vecteur `0x18` (mGBA `ARMRaiseIRQ` → `ARMWritePC`) : le coût
+            // vecteur d'IRQ (mGBA `ARMRaiseIRQ` → `ARMWritePC`) : le coût
             // total est `2 + N + S` = 2 sur le BIOS interne, soit
             // `branch_refill_cycles` seul — `ARMWritePC`
             // (`include/mgba/internal/arm/isa-inlines.h` L73-81) facture
@@ -233,7 +236,7 @@ impl<B: Bus> Cpu<B> {
             // `CYCLES_PER_INSTRUCTION` ne fait pas partie de ce coût
             // (S2-18 lot A : entrée IRQ 3 → 2). La latence d'IRQ mesurée par
             // la suite « Timer IRQ » dépend de ce coût.
-            let cycles = self.bus.branch_refill_cycles(0x0000_0018, false);
+            let cycles = self.bus.branch_refill_cycles(vector, false);
             self.bus.tick(cycles);
             self.cycles = self.cycles.saturating_add(cycles);
             return cycles;
@@ -899,7 +902,8 @@ impl<B: Bus> Cpu<B> {
 
     /// Bascule en mode IRQ (ticket S2-04) : `SPSR <- CPSR`, masque I posé,
     /// drapeau T effacé (le handler est ARM), `LR = fetch + 4` et
-    /// `PC = 0x18` (vecteur IRQ).
+    /// `PC = vector` (vecteur fourni par [`IrqWindow::vector`], ADR-009 —
+    /// `00000018h` sur le matériel GBA).
     ///
     /// `fetch` est l'adresse de l'instruction **non exécutée** (l'entrée a
     /// consommé le pas avant de l'exécuter) : ARM7TDMI TRM DDI 0029,
@@ -907,14 +911,14 @@ impl<B: Bus> Cpu<B> {
     /// qui n'a pas été exécutée »*. Le retour `SUBS PC, LR, #4` doit donc
     /// ré-exécuter cette instruction : `LR = fetch + 4` (et non `+ 8`, qui
     /// la sautait à chaque interruption — régression S2-10).
-    fn enter_irq(&mut self, fetch: u32) {
+    fn enter_irq(&mut self, fetch: u32, vector: u32) {
         let previous = self.registers.cpsr();
         self.registers.switch_mode(CpuMode::Irq);
         let _ = self.registers.set_spsr(previous);
         self.registers.set_flag(FLAG_I, true);
         self.registers.set_flag(FLAG_T, false);
         let _ = self.registers.set(14, fetch.wrapping_add(4));
-        self.set_pc(0x18);
+        self.set_pc(vector);
     }
 
     /// Écrit `value` dans le registre `index` (hors PC, géré par l'appelant).
@@ -1660,13 +1664,15 @@ impl<B: Bus> Cpu<B> {
     /// `t1 − t0 == cycles` exacte), `run_frame` et la CLI ne voient qu'un
     /// seul bond de cycles.
     ///
-    /// **Fenêtre imbriquée (04/05, ticket count-up)** : après le réveil,
-    /// l'entrée IRQ, le stub BIOS et le **handler utilisateur** sont
-    /// exécutés réellement au sein du SWI ([`Cpu::execution_imbriquee`],
-    /// paire `enter/exit_nested_execution` PR #41) — les cycles de la
-    /// fenêtre entrent dans `attente` et le total retourné, comptés une
-    /// seule fois. Le Halt (0x02) conserve la simple réplication du
-    /// dispatch (contrat 5 de `tests/cpu_swi_halt.rs`).
+    /// **Fenêtre imbriquée (02/04/05)** : après le réveil, l'entrée IRQ,
+    /// le stub BIOS et le **handler utilisateur** sont exécutés réellement
+    /// au sein du SWI ([`Cpu::execution_imbriquee`], paire
+    /// `enter/exit_nested_execution` PR #41) — les cycles de la fenêtre
+    /// entrent dans `attente` et le total retourné, comptés une seule fois.
+    /// Le Halt (0x02) ouvre cette fenêtre via [`Cpu::fenetre_irq_halt`],
+    /// qui lit le descripteur [`IrqWindow`] du bus (ADR-009) et ne retombe
+    /// sur la réplication réseau que si aucun dispatcher n'est installé
+    /// (configuration du contrat 5 de `tests/cpu_swi_halt.rs`).
     fn exec_swi(&mut self, comment: u32, fetch: u32, thumb: bool) -> u64 {
         // Deux conventions de numéro : bits 16:23 (GBATEK, `swi 0x060000`)
         // et commentaire direct (< 0x100, certains assembleurs).
@@ -1687,14 +1693,22 @@ impl<B: Bus> Cpu<B> {
         match number {
             // Halt (0x02) : suspend l'exécution jusqu'à `IE & IF ≠ 0`
             // (GBATEK HALTCNT « IME don't care ») — `IME` et `CPSR.I` sont
-            // indifférents au réveil, aucun registre n'est touché et le SWI
-            // n'entraîne **aucune entrée en mode IRQ** : seul le dispatch
-            // réseau éventuel (si `IME && !CPSR.I`) est répliqué — voir
-            // `attente_reveil`. Chemin **conservé tel quel** : la fenêtre
-            // imbriquée n'appartient qu'aux chemins 0x04/0x05 (contrat 5 de
-            // `tests/cpu_swi_halt.rs`, configurations disjointes).
+            // indifférents au réveil lui-même. Quand l'IRQ est réellement
+            // dispatchable à la frontière (`IME && !CPSR.I`), la fenêtre
+            // matérielle s'ouvre au sein du SWI : vecteur du descripteur,
+            // stub BIOS, `IntrMain`, handler utilisateur, retour `subs`.
+            // Sans dispatcher installé, `fenetre_irq_halt` conserve les
+            // effets réseau historiques (contrat 5 de `cpu_swi_halt.rs`).
             0x02 => {
-                attente = self.attente_reveil(BORNE_ATTENTE_SWI, true);
+                attente = self.attente_reveil(BORNE_ATTENTE_SWI, false);
+                if attente < BORNE_ATTENTE_SWI
+                    && self.bus.irq_dispatchable()
+                    && !self.registers.flag(FLAG_I)
+                {
+                    attente = attente.saturating_add(
+                        self.fenetre_irq_halt(BORNE_ATTENTE_SWI.saturating_sub(attente)),
+                    );
+                }
             }
             // IntrWait (0x04) : `r0` = 0 (ancien drapeau) / 1 (discard),
             // `r1` = masque — sémantique complète dans `hle_intr_wait`.
@@ -1871,17 +1885,15 @@ impl<B: Bus> Cpu<B> {
     /// l'IRQ serait *réellement* prise à la frontière suivante
     /// ([`Bus::irq_dispatchable`] — ligne **et** échéance dues — et
     /// `CPSR.I` libre), les effets réseau du dispatcher sont appliqués ici
-    /// ([`Cpu::simule_dispatch_irq`]) — c'est le chemin du **Halt (0x02)**,
-    /// qui n'entraîne aucune entrée en mode IRQ (contrat 5 de
-    /// `tests/cpu_swi_halt.rs`).
+    /// ([`Cpu::simule_dispatch_irq`]) — repli des fenêtres sans dispatcher
+    /// installé (contrat 5 de `tests/cpu_swi_halt.rs`, garde de profondeur).
     ///
-    /// Les chemins **IntrWait/VBlankIntrWait (0x04/0x05)** passent
-    /// `simule = false` : acquitter `IF` ici, **avant** la fenêtre
-    /// imbriquée, rendrait `irq_pending` faux à l'entrée et le handler
-    /// utilisateur ne tournerait jamais (ticket count-up — note
-    /// d'implémentation des tests PR #43). L'entrée IRQ, le stub et le
-    /// handler tournent alors réellement dans [`Cpu::execution_imbriquee`],
-    /// qui se charge de l'acquittement.
+    /// **Toutes les entrées HLE (0x02/0x04/0x05) passent `simule = false`**
+    /// depuis S2-26 : acquitter `IF` ici, **avant** la fenêtre imbriquée,
+    /// rendrait `irq_pending` faux à l'entrée et le handler utilisateur ne
+    /// tournerait jamais (ticket count-up — note d'implémentation des tests
+    /// PR #43). L'entrée IRQ, le stub et le handler tournent réellement dans
+    /// [`Cpu::execution_imbriquee`], qui se charge de l'acquittement.
     ///
     /// Le budget de réveil inclut donc la **latence de dispatch** (+7
     /// après la levée) : la boucle avance d'un cycle à la fois, si bien que
@@ -1917,21 +1929,47 @@ impl<B: Bus> Cpu<B> {
     ///   at 3007FF8h … required when using the (VBlank)IntrWait functions »* ;
     /// - acquittement `IF &= !(IE & IF)` (écriture « 1 pour effacer »).
     ///
-    /// Le **handler utilisateur** n'est pas exécuté sur ce chemin (le Halt
-    /// ne doit produire **aucune entrée en mode IRQ observable** — contrat 5
-    /// de `tests/cpu_swi_halt.rs`) : écart assumé, verrouillé. Les chemins
-    /// IntrWait/VBlankIntrWait (0x04/0x05) n'appellent plus cette
-    /// réplication : ils exécutent le dispatch **réel** au sein de la
-    /// fenêtre imbriquée ([`Cpu::execution_imbriquee`], ticket count-up).
+    /// Le **handler utilisateur** n'est pas exécuté sur ce chemin : repli
+    /// réservé aux configurations sans dispatcher installé (contrat 5 de
+    /// `tests/cpu_swi_halt.rs`) et à la garde de profondeur. Les entrées
+    /// HLE normales (0x02/0x04/0x05) exécutent le dispatch **réel** au sein
+    /// de la fenêtre imbriquée ([`Cpu::execution_imbriquee`], ADR-009).
+    ///
+    /// L'adresse du miroir est lue dans le descripteur matériel
+    /// [`IrqWindow::flag`] — aucune adresse propre au CPU n'est figée ici.
     fn simule_dispatch_irq(&mut self) {
         let ie_if = self.bus.read16(IE_IO) & self.bus.read16(IF_IO);
         if ie_if == 0 {
             return;
         }
-        let drapeau = self.bus.read32(DRAPEAU_INTERRUPTION);
-        self.bus
-            .write32(DRAPEAU_INTERRUPTION, drapeau | u32::from(ie_if));
+        let drapeau_addr: u32 = self.bus.irq_window().flag;
+        let drapeau = self.bus.read32(drapeau_addr);
+        self.bus.write32(drapeau_addr, drapeau | u32::from(ie_if));
         self.bus.write16(IF_IO, ie_if);
+    }
+
+    /// **Fenêtre IRQ matérielle du `Halt` (0x02, S2-26)** (ADR-009) : lit le
+    /// descripteur [`Bus::irq_window`] et ouvre la même fenêtre imbriquée
+    /// que `IntrWait`/`VBlankIntrWait` ([`Cpu::execution_imbriquee`]).
+    ///
+    /// Le stub BIOS (`hle-bios.s::irqBase`) charge le dispatcher applicatif
+    /// depuis [`IrqWindow::handler_pointer`] (`03007FFCh`) : quand cette
+    /// case vaut `0`, il sauterait à `00000000h` et la machine ne pourrait
+    /// pas revenir. Cette configuration — un programme sans `IntrMain`
+    /// installé — est précisément celle du contrat 5 de
+    /// `tests/cpu_swi_halt.rs` : on y conserve les **effets réseau** du
+    /// dispatcher ([`Cpu::simule_dispatch_irq`] : miroir + acquittement `IF`,
+    /// sans handler) au lieu d'ouvrir une fenêtre invalide. Dès qu'un
+    /// dispatcher est présent, la chaîne complète s'exécute : vecteur
+    /// [`IrqWindow::vector`], stub, `IntrMain` de la ROM, handler
+    /// utilisateur, retour `subs pc, lr, #4`.
+    fn fenetre_irq_halt(&mut self, budget: u64) -> u64 {
+        let fenetre: IrqWindow = self.bus.irq_window();
+        if self.bus.read32(fenetre.handler_pointer) == 0 {
+            self.simule_dispatch_irq();
+            return 0;
+        }
+        self.execution_imbriquee(budget)
     }
 
     /// HLE `IntrWait` (0x04) / `VBlankIntrWait` (0x05 ≡ `IntrWait(1, 1)`) —
@@ -2020,7 +2058,8 @@ impl<B: Bus> Cpu<B> {
     ///    `step_instruction` ([`Cpu::enter_irq`] : mode IRQ, `SPSR ← CPSR`,
     ///    `I` posé, `T` effacé, `LR ← pc_retour + 4` pour que le retour
     ///    `subs pc, lr, #4` **ré-exécute** l'instruction non exécutée —
-    ///    ARM7TDMI TRM Table 2-3) + rechargement de pipeline vers `0x18` ;
+    ///    ARM7TDMI TRM Table 2-3) + rechargement de pipeline vers le
+    ///    vecteur du descripteur [`IrqWindow::vector`] (`00000018h`) ;
     /// 2. **instructions réelles** (boucle [`Cpu::step_instruction`] dans la
     ///    fenêtre) : vecteur `0x18` → stub BIOS du dispatch (`stmfd` …
     ///    `ldr pc, [r0, #-4]` → handler au vecteur `[03007FFCh]`) →
@@ -2084,18 +2123,21 @@ impl<B: Bus> Cpu<B> {
         let cycles_avant = self.cycles;
         let cpsr_externe = self.registers.cpsr();
         let pc_retour = self.registers.pc();
+        // Points de passage matériels (ADR-009) : le vecteur d'entrée est
+        // fourni par le bus, pas encodé dans l'exécuteur.
+        let desc: IrqWindow = self.bus.irq_window();
 
         // Fenêtre bus : sauvegarde LIFO (PR #41) — le temps, la mémoire,
         // les Timers et le DMA fluxent, l'état de l'externe est suspendu.
         self.bus.enter_nested_execution();
 
         // 1. Entrée IRQ matérielle (identique au chemin d'exception) puis
-        //    rechargement de pipeline vers le vecteur `0x18` : `ARMRaiseIRQ`
+        //    rechargement de pipeline vers `desc.vector` : `ARMRaiseIRQ`
         //    → `ARMWritePC` = `2 + N + S` = 2 sur le BIOS interne (tables
         //    `0`/`0`, S2-18 lot A : entrée 3 → 2), avancé ici comme le
         //    ferait le pas d'exception.
-        self.enter_irq(pc_retour);
-        let entree = self.bus.branch_refill_cycles(0x0000_0018, false);
+        self.enter_irq(pc_retour, desc.vector);
+        let entree = self.bus.branch_refill_cycles(desc.vector, false);
         self.bus.tick(entree);
         self.cycles = self.cycles.saturating_add(entree);
 
@@ -3021,11 +3063,12 @@ mod tests {
         );
     }
 
-    /// Note d'implémentation PR #43 : les chemins 0x04/0x05 passent
-    /// `simule = false` — acquitter `IF` et écrire le drapeau **avant** la
-    /// fenêtre imbriquée rendrait `irq_pending` faux à l'entrée et le
-    /// handler utilisateur ne tournerait jamais. Le Halt (0x02) conserve
-    /// `simule = true` (contrat 5 de `tests/cpu_swi_halt.rs`).
+    /// Note d'implémentation PR #43 (étendue en S2-26) : les chemins
+    /// 0x02/0x04/0x05 passent `simule = false` — acquitter `IF` et écrire le
+    /// drapeau **avant** la fenêtre imbriquée rendrait `irq_pending` faux à
+    /// l'entrée et le handler utilisateur ne tournerait jamais. Le repli
+    /// `simule = true` reste réservé aux bus sans dispatcher installé et à
+    /// la garde de profondeur.
     #[test]
     fn attente_reveil_sans_simulation_laisse_if_et_drapeau_intacts() {
         // État commun : IRQ déjà dispatchable (réveil présent, `IE & IF`).
@@ -3038,7 +3081,7 @@ mod tests {
             cpu
         };
 
-        // `simule = true` (Halt) : réplication réseau.
+        // `simule = true` (repli sans dispatcher) : réplication réseau.
         let mut halt = preparer(true);
         assert_eq!(
             halt.attente_reveil(BORNE_ATTENTE_SWI, true),
@@ -3048,7 +3091,7 @@ mod tests {
         assert_eq!(
             halt.bus.read32(DRAPEAU_INTERRUPTION),
             0x0001,
-            "drapeau répliqué par le dispatch simulé (Halt)"
+            "drapeau répliqué par le dispatch simulé (repli)"
         );
         // L'acquittement `IF` (écriture « 1 pour effacer ») vit dans
         // `MemoryMap` (bus de mémoire brute ici) : il est verrouillé par le
