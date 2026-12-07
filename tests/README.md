@@ -244,7 +244,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_prefetch_s1.rs` | GREEN (5 passed, 0 ignored) |
 | `mem_rom.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_sio_read.rs` | GREEN (7 passed, 0 ignored) |
-| `mem_sio_timing.rs` | GREEN (5 passed, 0 ignored) |
+| `mem_sio_timing.rs` | GREEN (5 passed, 1 ignored) |
 | `mem_sram.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
@@ -279,6 +279,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/7002 | 6028/7002 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 12b2a478677c0d65a66fb909ecf5e84388e3f5c89dda8c71ebae1a065e711438 -->
+<!-- VERDICT:SHA256 85d4603249377dd3b311ed9c2f246c7640cc222b1b67bcdd43fa8cab49d0d951 -->
 
 <!-- LEDGER:END -->
