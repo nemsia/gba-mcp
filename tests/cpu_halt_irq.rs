@@ -733,7 +733,7 @@ fn sans_commentaires(source: &str) -> String {
 fn bios_synthe() -> Vec<u8> {
     let mut image = vec![0_u8; 0x4000];
     for (offset, word) in [
-        (0x18_usize, 0xEAFF_FFDB_u32), // b 0x128 (`b irqBase`)
+        (0x18_usize, 0xEA00_0042_u32), // b 0x128 (`b irqBase`) : 0x18 + 8 + 4×0x42
         (0x128, 0xE92D_500F),          // stmfd sp!, {r0-r3,r12,lr}
         (0x12C, 0xE3A0_0301),          // mov r0, #0x04000000
         (0x130, 0xE28F_E000),          // add lr, pc, #0
@@ -751,7 +751,9 @@ fn bios_synthe() -> Vec<u8> {
 }
 
 /// Machine `swi Halt` · BIOS stub · `IntrMain` réel · `IntrTable` à `index`
-/// (0 = VBlank pour le contrat comportemental, 4 = `testIrq` pour la table).
+/// (0 = VBlank pour le contrat comportemental, 4 = `testIrq` pour la table,
+/// 16 = 16 entrées sans masque VBlank ni handler : `findIRQ` les parcourt
+/// toutes puis bascule sur `no_handler`).
 fn machine_halt(index: usize, masque: u16) -> Cpu<TraceBus<MemoryMap>> {
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + 8];
     if let Some(slot) = rom.get_mut(0..4) {
@@ -778,6 +780,15 @@ fn machine_halt(index: usize, masque: u16) -> Cpu<TraceBus<MemoryMap>> {
         cpu.bus_mut().write32(entree, ADRESSE_HANDLER);
         cpu.bus_mut()
             .write32(entree.wrapping_add(4), u32::from(masque));
+    } else if index == 16 {
+        // 16 entrées non nulles, sans bit VBlank et sans handler : `findIRQ`
+        // visite les 16 masques puis lit une sonde finale à zéro -> no_handler.
+        for i in 0..16_u32 {
+            let entree = INTR_TABLE.wrapping_add(i.wrapping_mul(8));
+            cpu.bus_mut().write32(entree, 0);
+            cpu.bus_mut()
+                .write32(entree.wrapping_add(4), 1_u32 << (i + 1));
+        }
     }
     cpu.bus_mut().write32(VECTEUR_HANDLER, ADRESSE_INTR_MAIN);
     cpu.bus_mut().write16(DISPSTAT, ENABLE_VBLANK);
@@ -1080,13 +1091,14 @@ fn halt_execute_stub_bios_et_intrmain_avec_handler() {
     );
 }
 
-/// **Sans handler** (`IntrTable` vide, réveil VBlank) : `findIRQ` parcourt les
-/// 16 entrées, la sonde finale bascule sur `no_handler`, `IF` est acquitté une
-/// fois et le contexte est restauré — sans exécuter le handler de test.
+/// **Sans handler** (`IntrTable` : 16 masques non nuls hors VBlank, handler
+/// nul, réveil VBlank) : `findIRQ` parcourt les 16 entrées, la sonde finale
+/// bascule sur `no_handler`, `IF` est acquitté une fois et le contexte est
+/// restauré — sans exécuter le handler de test.
 #[test]
 #[ignore = "WIP"]
 fn halt_execute_intrmain_sans_handler_et_acquitte_if_une_fois() {
-    let mut cpu = machine_halt(16, IF_VBLANK); // 16 => pas d'entrée installée
+    let mut cpu = machine_halt(16, IF_VBLANK); // 16 => 16 entrées sans concordance
     assert_eq!(
         cpu.bus_mut().read32(MARQUEUR),
         0,
