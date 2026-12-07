@@ -868,8 +868,13 @@ fn sonde_suite_sio_timing_ventile_le_journal_sram() {
 // - mGBA `src/gba/io.c` **L776-L788** :
 //   `GBAIORead` — « Reading this takes two cycles (1N+1I), so let's remove
 //   them preemptively » — appelle `GBATimerUpdateRegister(gba, n, 2)` pour
-//   `TM0CNT_LO` … `TM3CNT_LO`. Le compteur **lu** est donc celui de
-//   `maintenant + 2` cycles, avant la fin de l'instruction qui lit.
+//   `TM0CNT_LO` … `TM3CNT_LO`. Ces 2 cycles sont le **coût de l'accès I/O**
+//   (`1N + 1I`), déjà facturé au niveau de l'instruction par
+//   `Bus::take_access_cycles` (`N + 2` sur la fenêtre I/O, `map.rs`).
+//   `advance_timer_read` ne doit donc ajouter aucun cycle supplémentaire :
+//   ni au `Scheduler`, ni à la **valeur lue** de `TMxCNT_L` — sinon l'accès
+//   est doublement facturé (arbitrage utilisateur W10, après régression du
+//   verdict 14 suites).
 // - GBATEK « Timers » : `TMxCNT_L` est recharge en écriture, compteur en
 //   lecture, préscaleur /1 pour le garde ; `TM1CNT_H` bit 2 = cascade
 //   (*count-up*), bit 6 = IRQ, bit 7 = enable (`sio-timing.c` L69).
@@ -895,8 +900,6 @@ const W10_CONTROLE_GARDE: u16 = 0x00C4;
 const W10_IE_GARDE: u16 = 0x0090;
 /// Bit 4 de `IF` : Timer1 (débordement du garde).
 const W10_IF_TIMER1: u16 = 0x0010;
-/// Latence de lecture d'un compteur I/O : `1N + 1I` (mGBA `io.c` L776-L778).
-const W10_LATENCE_LECTURE: u64 = 2;
 /// Échéance matérielle du garde : 2 débordements de TM0 (recharge 0, /1).
 const W10_ECHEANCE_GARDE: u64 = 2 * 0x1_0000;
 /// Latence de dispatch mGBA `GBA_IRQ_DELAY = 7`.
@@ -1097,11 +1100,15 @@ fn w10_machine_multi(siocnt: u16) -> gba_cpu::Cpu<common::TraceBus<gba_mem::Memo
     cpu
 }
 
-/// **Créneau de lecture (W10-L1)** — `TM0CNT_L` / `TM1CNT_L` lus pendant une
-/// instruction doivent refléter les **2 cycles (1N+1I)** de l'accès I/O
-/// (mGBA `io.c` L776-L788), pas l'état d'avant l'instruction. La frontière
-/// suivante conserve exactement les cycles de l'instruction : le pré-tick est
-/// bien inclus dans le total, jamais compté deux fois.
+/// **Créneau de lecture (W10-L1, révision après arbitrage)** — `TM0CNT_L` /
+/// `TM1CNT_L` lus pendant une instruction reflètent les cycles **déjà écoulés**
+/// (`S(fetch) + (N − S)` de la région d'exécution) avancés par
+/// `advance_timer_read` avant de servir la valeur. Les `1N + 1I` de l'accès
+/// I/O (mGBA `io.c` L776-L788) sont déjà facturés à l'instruction par
+/// `Bus::take_access_cycles` (`N + 2`) : `advance_timer_read` n'ajoute aucun
+/// cycle au temps ni à la valeur lue. La frontière suivante conserve
+/// exactement les cycles de l'instruction : le pré-tick est inclus une seule
+/// fois dans le total, jamais compté deux fois.
 #[test]
 fn w10_lecture_du_compteur_voit_les_deux_cycles_de_lacces_io() {
     for (adresse, controle) in [(W10_TM0_L, W10_TM0_H), (W10_TM1_L, W10_TM1_H)] {
@@ -1117,9 +1124,10 @@ fn w10_lecture_du_compteur_voit_les_deux_cycles_de_lacces_io() {
         let lu = u64::from(cpu.registers().get(4).unwrap_or(0));
         // Cycles déjà écoulés dans l'instruction : S(fetch) + (N − S) de la
         // région d'exécution (tables mGBA memory.c L35-L38, déjà verrouillées
-        // par le contrat C2 de mem_timer_granularity.rs). S'y ajoute la
-        // latence propre de la lecture I/O : 1N + 1I = 2 cycles (io.c
-        // L776-L778). Le compteur lu est donc échantillonné à cette frontière.
+        // par le contrat C2 de mem_timer_granularity.rs). La latence propre de
+        // la lecture I/O (1N + 1I, mGBA io.c L776-L788) est déjà portée par
+        // `Bus::take_access_cycles` : elle ne s'ajoute ni au temps ni à la
+        // valeur lue ici, sous peine de double facturation.
         let ecoules = cpu
             .bus_mut()
             .fetch_cycles(gba_cpu::ROM_BASE, false)
@@ -1129,10 +1137,11 @@ fn w10_lecture_du_compteur_voit_les_deux_cycles_de_lacces_io() {
             );
         assert_eq!(
             lu,
-            u64::from(depart) + ecoules + W10_LATENCE_LECTURE,
+            u64::from(depart) + ecoules,
             "0x{adresse:04X} : la lecture pendant l'instruction voit le \
-             compteur après les {ecoules} cycles déjà écoulés ET les 2 cycles \
-             (1N+1I) de l'accès I/O (mGBA io.c L776-L778)"
+             compteur après les {ecoules} cycles déjà écoulés ; les 2 cycles \
+             (1N+1I) de l'accès I/O sont déjà facturés par take_access_cycles \
+             et ne décalent pas la valeur lue (mGBA io.c L776-L788)"
         );
         assert_eq!(
             u64::from(cpu.bus_mut().read16(adresse)),
