@@ -13,6 +13,7 @@
 //! connaisse l'APU.
 
 use crate::audio::{AudioRegisterWrite, AudioWriteSink};
+use crate::irq::IrqWindow;
 
 /// Bus mémoire de la console.
 ///
@@ -180,6 +181,32 @@ pub trait Bus {
     /// Un appel **sans** fenêtre ouverte est également un no-op (zéro
     /// panique ; voir [`Bus::enter_nested_execution`]).
     fn exit_nested_execution(&mut self) {}
+
+    /// **Description matérielle de la fenêtre d'IRQ** (ADR-009) : points de
+    /// passage que le CPU doit suivre quand il exécute réellement une
+    /// interruption — vecteur BIOS, pointeur du handler utilisateur, miroir de
+    /// l'*Interrupt Check Flag* et registres préservés par le stub.
+    ///
+    /// La paire [`Bus::enter_nested_execution`] / [`Bus::exit_nested_execution`]
+    /// définit la *portée* de la fenêtre ; celle-ci définit son *contenu
+    /// matériel*. Le contrat ne contient **aucun cycle** : le coût de chaque
+    /// instruction (`hle-bios.s::irqBase` puis l'éventuel `IntrMain`
+    /// applicatif) est dérivé par `@qa-reviewer` dans ses tests et jamais
+    /// encodé dans `gba-core` (décision CP S2-17 : pas d'ajustement empirique).
+    /// Le CPU démarre au [`IrqWindow::vector`], charge le dispatcher depuis
+    /// [`IrqWindow::handler_pointer`], met à jour [`IrqWindow::flag`] comme
+    /// le fait le code applicatif, puis restaure [`IrqWindow::saved_registers`]
+    /// avant de revenir à l'instruction interrompue.
+    ///
+    /// Implémentation par défaut : [`IrqWindow::GBATEK`]. Tous les bus
+    /// existants (`MemoryMap`, `StubBus`, `TestBus`, `BusReveil`) gardent donc
+    /// leur comportement : la valeur est descriptive, aucune implémentation
+    /// existante n'est modifiée et aucun appelant ne la consomme dans cette PR.
+    /// Un bus chargeant une image BIOS différente peut surcharger la méthode
+    /// sans toucher au CPU (généricité statique, pas de `dyn`).
+    fn irq_window(&self) -> IrqWindow {
+        IrqWindow::GBATEK
+    }
 
     /// **Waitstates du pré-fetch** à `addr` (ADR-004 §3) : coût « S » de la
     /// région pour le mode `thumb` (S16) ou ARM (S32) — la formule

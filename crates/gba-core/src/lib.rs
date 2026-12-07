@@ -26,10 +26,12 @@
 //! | [`scheduler`] | Ordonnanceur d'événements centralisé ([`Scheduler`]). |
 //! | [`savestate`] | Contrat [`Savestate`] appliqué à toute structure d'état. |
 //! | [`machine`] | Porte d'entrée unique d'une console émulée ([`Machine`], ADR-001). |
+//! | [`irq`] | Description matérielle de la fenêtre d'IRQ ([`IrqWindow`], ADR-009). |
 
 pub mod audio;
 pub mod bus;
 pub mod constants;
+pub mod irq;
 pub mod machine;
 pub mod savestate;
 pub mod scheduler;
@@ -41,6 +43,7 @@ pub use constants::{
     SCREEN_WIDTH, TIMER_ENABLE_MASK, TIMER_PRESCALER_MASK, TMNCNT_H_BASE, TMNCNT_L_BASE,
     VISIBLE_SCANLINES,
 };
+pub use irq::{IRQ_FLAG_ADDR, IRQ_HANDLER_POINTER_ADDR, IRQ_VECTOR_ADDR, IrqRegister, IrqWindow};
 pub use machine::{GBA_HEADER_SIZE, Machine, RomError};
 pub use savestate::Savestate;
 pub use scheduler::{CycleCount, Event, Scheduler};

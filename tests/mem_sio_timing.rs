@@ -858,3 +858,321 @@ fn sonde_suite_sio_timing_ventile_le_journal_sram() {
         cpu.registers().pc()
     );
 }
+
+// ============================================================================
+// W10 (S9-02) — créneaux de lecture des compteurs et timeouts Multi matériels
+// ============================================================================
+//
+// Dérivation (aucune valeur d'oracle, décision CP S2-17) :
+//
+// - mGBA `src/gba/io.c` **L776-L788** :
+//   `GBAIORead` — « Reading this takes two cycles (1N+1I), so let's remove
+//   them preemptively » — appelle `GBATimerUpdateRegister(gba, n, 2)` pour
+//   `TM0CNT_LO` … `TM3CNT_LO`. Le compteur **lu** est donc celui de
+//   `maintenant + 2` cycles, avant la fin de l'instruction qui lit.
+// - GBATEK « Timers » : `TMxCNT_L` est recharge en écriture, compteur en
+//   lecture, préscaleur /1 pour le garde ; `TM1CNT_H` bit 2 = cascade
+//   (*count-up*), bit 6 = IRQ, bit 7 = enable (`sio-timing.c` L69).
+// - `sio-timing.c` **L65-L79** : TM0 recharge 0 (déborde toutes les 65536
+//   cycles), TM1 recharge `0xFFFE` en cascade → débordement du garde après
+//   **2** débordements de TM0, soit `2 × 0x10000` cycles ; c'est la borne
+//   matérielle du timeout Multi, sans liaison physique. Aucune colonne
+//   `expected` de L26-L29 n'intervient.
+// - Les quatre lignes Multi (`sio-timing.c` L26-L29) partagent le même
+//   mécanisme : `IE = Timer1 | Serial` (L58), seul `testIrq` est enregistré
+//   (L56), donc l'IRQ du garde exécute le handler et pose `timedOut` (L48).
+
+/// Adresses des compteurs/contrôles TM0 et TM1 (GBATEK).
+const W10_TM0_L: u32 = 0x0400_0100;
+const W10_TM0_H: u32 = 0x0400_0102;
+const W10_TM1_L: u32 = 0x0400_0104;
+const W10_TM1_H: u32 = 0x0400_0106;
+/// Recharge du garde Timer1 (`sio-timing.c` L69 : `0x00C4FFFE`).
+const W10_RECHARGE_GARDE: u16 = 0xFFFE;
+/// Contrôle Timer1 : enable | IRQ | count-up (`0xC4`, `sio-timing.c` L69).
+const W10_CONTROLE_GARDE: u16 = 0x00C4;
+/// `IE` : Timer1 (bit 4) | Serial (bit 7) (`sio-timing.c` L58).
+const W10_IE_GARDE: u16 = 0x0090;
+/// Bit 4 de `IF` : Timer1 (débordement du garde).
+const W10_IF_TIMER1: u16 = 0x0010;
+/// Latence de lecture d'un compteur I/O : `1N + 1I` (mGBA `io.c` L776-L778).
+const W10_LATENCE_LECTURE: u64 = 2;
+/// Échéance matérielle du garde : 2 débordements de TM0 (recharge 0, /1).
+const W10_ECHEANCE_GARDE: u64 = 2 * 0x1_0000;
+/// Latence de dispatch mGBA `GBA_IRQ_DELAY = 7`.
+const W10_LATENCE_DISPATCH: u64 = 7;
+/// Marqueur IWRAM posé par le handler (équivalent de `timedOut = true`).
+const W10_MARQUEUR: u32 = 0x0300_0000;
+/// Vecteur du handler utilisateur (GBATEK `03007FFCh`).
+const W10_VECTEUR_HANDLER: u32 = 0x0300_7FFC;
+/// Handler de test en IWRAM (rôle de `testIrq`, `sio-timing.c` L44-L49).
+const W10_HANDLER: u32 = 0x0300_0100;
+/// `SWI Halt` (0x02) — `swi 0x20000` de `sio-timing.c` L79.
+const W10_SWI_HALT: u32 = 0xEF02_0000;
+
+/// Machine ARM exécutant `code` en tête de ROM (`Cpu::load_rom`).
+fn w10_machine(code: &[u32]) -> gba_cpu::Cpu<gba_mem::MemoryMap> {
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + code.len() * 4];
+    for (index, word) in code.iter().enumerate() {
+        let debut = index * 4;
+        if let Some(slot) = rom.get_mut(debut..debut + 4) {
+            slot.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    let mut cpu = gba_cpu::Cpu::new(gba_mem::MemoryMap::new());
+    assert_eq!(cpu.load_rom(&rom), Ok(()));
+    cpu
+}
+
+/// BIOS factice minimal : vecteur IRQ `b irqBase` puis le stub GBATEK qui
+/// charge le handler depuis `[03007FFCh]` et revient par `subs pc,lr,#4`.
+fn w10_bios() -> Vec<u8> {
+    let mut image = vec![0_u8; 0x4000];
+    for (offset, word) in [
+        (0x18_usize, 0xEAFF_FFDB_u32), // b 0x128
+        (0x128, 0xE92D_500F),          // stmfd sp!, {r0-r3,r12,lr}
+        (0x12C, 0xE3A0_0301),          // mov r0, #0x04000000
+        (0x130, 0xE28F_E000),          // add lr, pc, #0
+        (0x134, 0xE510_F004),          // ldr pc, [r0,#-4]
+        (0x138, 0xE8BD_500F),          // ldmfd sp!, {r0-r3,r12,lr}
+        (0x13C, 0xE25E_F004),          // subs pc, lr, #4
+        (0x188, 0xE1B0_F00E),          // movs pc, lr (retour SWI)
+        (0x190, 0xE3A0_2004),          // mov r2, #4
+    ] {
+        if let Some(slot) = image.get_mut(offset..offset + 4) {
+            slot.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    image
+}
+
+/// `testIrq` de test : désarme TM0 (`sio-timing.c` L46), acquitte `IF` bit 4
+/// (rôle du handler libgba, `InterruptDispatcher.s` L68/L89) et pose le
+/// marqueur `timedOut` (L48), puis `bx lr`.
+const W10_HANDLER_CODE: [u32; 12] = [
+    0xE3A0_0301, // mov r0, #0x04000000
+    0xE280_0C01, // add r0, r0, #0x100    -> TM0CNT_L
+    0xE3A0_1000, // mov r1, #0
+    0xE1C0_10B2, // strh r1, [r0,#2]      -> TM0CNT_H = 0
+    0xE3A0_1401, // mov r1, #0x04000000
+    0xE281_1C02, // add r1, r1, #0x200    -> IE
+    0xE3A0_2010, // mov r2, #0x10         -> masque Timer1
+    0xE1C1_20B2, // strh r2, [r1,#2]      -> IF = 0x10 (acquittement)
+    0xE3A0_2403, // mov r2, #0x03000000
+    0xE3A0_3042, // mov r3, #0x42         -> timedOut
+    0xE582_3000, // str r3, [r2]
+    0xE12F_FF1E, // bx lr
+];
+
+/// Séquence matérielle de `sio-timing.c` L74-L79, réduite aux temps qui
+/// comptent : armement TM0, `Start` SIO, `Halt`, désarmement TM0 au retour.
+const W10_CODE_MULTI: [u32; 6] = [
+    0xE3A0_0080,  // mov r0, #0x80
+    0xE1C4_00B2,  // strh r0, [r4,#2]      -> TM0CNT_H = enable
+    0xE1C4_12B8,  // strh r1, [r4,#0x28]   -> SIOCNT Start
+    W10_SWI_HALT, // swi 0x20000           -> Halt
+    0xE1C4_50B2,  // strh r5, [r4,#2]      -> TM0CNT_H = 0
+    0xE1A0_5005,  // mov r5, r5
+];
+
+/// Machine Multi : `siocnt` configuré **sans** `Start`, garde Timer1 armé,
+/// `IE = Timer1 | Serial`, `IME = 1`, `CPSR.I` libre, handler de test installé.
+/// Le bus est tracé pour observer les acquittements de `IF`.
+fn w10_machine_multi(siocnt: u16) -> gba_cpu::Cpu<common::TraceBus<gba_mem::MemoryMap>> {
+    let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + W10_CODE_MULTI.len() * 4];
+    for (index, word) in W10_CODE_MULTI.iter().enumerate() {
+        let debut = index * 4;
+        if let Some(slot) = rom.get_mut(debut..debut + 4) {
+            slot.copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    let mut cpu = gba_cpu::Cpu::new(common::TraceBus::new(gba_mem::MemoryMap::new()));
+    assert_eq!(cpu.load_rom(&rom), Ok(()));
+    cpu.bus_mut().load_bios(&w10_bios());
+    for (index, word) in W10_HANDLER_CODE.iter().enumerate() {
+        let decalage = u32::try_from(index).unwrap_or(0).wrapping_mul(4);
+        cpu.bus_mut()
+            .write32(W10_HANDLER.wrapping_add(decalage), *word);
+    }
+    cpu.bus_mut().write32(W10_VECTEUR_HANDLER, W10_HANDLER);
+    cpu.bus_mut().write16(IE, W10_IE_GARDE);
+    cpu.bus_mut().write32(IME, 1);
+    cpu.bus_mut().write16(RCNT, 0);
+    cpu.bus_mut().write16(SIOCNT, siocnt);
+    cpu.bus_mut().write16(W10_TM0_L, 0);
+    cpu.bus_mut().write32(
+        W10_TM1_L,
+        u32::from(W10_RECHARGE_GARDE) | (u32::from(W10_CONTROLE_GARDE) << 16),
+    );
+    cpu.registers_mut().set(4, 0x0400_0100);
+    cpu.registers_mut()
+        .set(1, u32::from(siocnt) | u32::from(START));
+    cpu.registers_mut().set(5, 0);
+    cpu.registers_mut().set_flag(gba_cpu::FLAG_I, false);
+    cpu
+}
+
+/// **Créneau de lecture (W10-L1)** — `TM0CNT_L` / `TM1CNT_L` lus pendant une
+/// instruction doivent refléter les **2 cycles (1N+1I)** de l'accès I/O
+/// (mGBA `io.c` L776-L788), pas l'état d'avant l'instruction. La frontière
+/// suivante conserve exactement les cycles de l'instruction : le pré-tick est
+/// bien inclus dans le total, jamais compté deux fois.
+#[test]
+#[ignore = "WIP"]
+fn w10_lecture_du_compteur_voit_les_deux_cycles_de_lacces_io() {
+    for (adresse, controle) in [(W10_TM0_L, W10_TM0_H), (W10_TM1_L, W10_TM1_H)] {
+        let mut cpu = w10_machine(&[0xE1D0_40B0]); // ldrh r4, [r0]
+        cpu.registers_mut().set(0, adresse);
+        cpu.bus_mut().write16(adresse, 0x0040);
+        cpu.bus_mut().write16(controle, 0x0080); // enable, préscaleur /1
+        cpu.bus_mut().tick(10);
+        let depart = cpu.bus_mut().read16(adresse);
+        assert_eq!(depart, 0x004A, "prérequis : recharge 0x40 + 10 cycles");
+
+        let cycles = cpu.step_instruction();
+        let lu = u64::from(cpu.registers().get(4).unwrap_or(0));
+        // Cycles déjà écoulés dans l'instruction : S(fetch) + (N − S) de la
+        // région d'exécution (tables mGBA memory.c L35-L38, déjà verrouillées
+        // par le contrat C2 de mem_timer_granularity.rs). S'y ajoute la
+        // latence propre de la lecture I/O : 1N + 1I = 2 cycles (io.c
+        // L776-L778). Le compteur lu est donc échantillonné à cette frontière.
+        let ecoules = cpu
+            .bus_mut()
+            .fetch_cycles(gba_cpu::ROM_BASE, false)
+            .saturating_add(
+                cpu.bus_mut()
+                    .access_penalty_cycles(gba_cpu::ROM_BASE, false),
+            );
+        assert_eq!(
+            lu,
+            u64::from(depart) + ecoules + W10_LATENCE_LECTURE,
+            "0x{adresse:04X} : la lecture pendant l'instruction voit le \
+             compteur après les {ecoules} cycles déjà écoulés ET les 2 cycles \
+             (1N+1I) de l'accès I/O (mGBA io.c L776-L778)"
+        );
+        assert_eq!(
+            u64::from(cpu.bus_mut().read16(adresse)),
+            u64::from(depart) + cycles,
+            "0x{adresse:04X} : à la frontière suivante, le compteur cumule \
+             exactement les cycles de l'instruction (anti-double-comptage)"
+        );
+    }
+}
+
+/// **Timeout matériel (W10-T1)** — les quatre scénarios Multi de
+/// `sio-timing.c` L26-L29, sans liaison physique : aucun transfert ne
+/// s'achève, aucune IRQ `SIO` n'est levée, le débordement du garde Timer1
+/// (2 × 65536 cycles après l'armement de TM0) est la seule source de réveil,
+/// et son handler pose `timedOut`.
+#[test]
+#[ignore = "WIP"]
+fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
+    for siocnt in [0x6000_u16, 0x6001, 0x6002, 0x6003] {
+        let mut cpu = w10_machine_multi(siocnt);
+        assert_eq!(cpu.bus_mut().read32(W10_MARQUEUR), 0, "timedOut vierge");
+
+        // Préambule `sio-timing.c` L74-L78 : armement TM0 puis Start SIO.
+        // Le SWI L79 est la 4ᵉ instruction : on l'exécute seul ci-dessous.
+        for _ in 0..3 {
+            let _ = cpu.step_instruction();
+        }
+        assert_eq!(
+            cpu.registers().pc(),
+            gba_cpu::ROM_BASE + 12,
+            "le PC est sur le SWI Halt"
+        );
+        let t0 = cpu.bus().inner().scheduler().now();
+        let cycles = cpu.step_instruction();
+        let t1 = cpu.bus().inner().scheduler().now();
+
+        assert!(
+            t1 >= t0 + W10_ECHEANCE_GARDE + W10_LATENCE_DISPATCH,
+            "SIOCNT {siocnt:#06X} : réveil à l'échéance matérielle du garde \
+             (2 débordements TM0 + latence IRQ de 7 cycles)"
+        );
+        let ecritures = cpu.bus_mut().if_writes();
+        assert!(
+            ecritures.iter().any(|masque| masque & W10_IF_TIMER1 != 0),
+            "SIOCNT {siocnt:#06X} : IF bit 4 a été latché puis acquitté par \
+             le handler ({ecritures:?})"
+        );
+        assert!(
+            ecritures.iter().all(|masque| masque & SIO_BIT == 0),
+            "SIOCNT {siocnt:#06X} : aucune IRQ SIO sans liaison physique"
+        );
+
+        assert_eq!(
+            cpu.bus_mut().read32(W10_MARQUEUR),
+            0x42,
+            "SIOCNT {siocnt:#06X} : le handler du garde Timer1 a posé \
+             timedOut (sio-timing.c L48) — aucun transfert n'a achevé"
+        );
+        assert_eq!(
+            cpu.bus_mut().read16(IF) & SIO_BIT,
+            0,
+            "SIOCNT {siocnt:#06X} : IF bit 7 reste bas"
+        );
+        for registre in [SIOMULTI0, SIOMULTI1, SIOMULTI2, SIOMULTI3, SIODATA8] {
+            assert_eq!(
+                cpu.bus_mut().read16(registre),
+                0,
+                "SIOCNT {siocnt:#06X} : registre SIO 0x{registre:04X} intact"
+            );
+        }
+        assert_eq!(
+            cpu.bus_mut().read16(W10_TM0_H) & 0x0080,
+            0,
+            "SIOCNT {siocnt:#06X} : testIrq a désarmé TM0 (L46)"
+        );
+        assert_eq!(t1 - t0, cycles, "invariant t1 - t0 == cycles");
+        assert_eq!(cpu.cycle(), cycles, "compteur CPU aligné");
+    }
+}
+
+/// Garde anti-empirisme : le timeout est dérivé des timers, jamais d'une
+/// reconnaissance de ROM, du PC ou d'une touche clavier dans `gba-mem`.
+#[test]
+#[ignore = "WIP"]
+fn w10_timeout_sans_special_casing_de_rom_pc_ou_touche() {
+    let code = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
+    for ligne in code.lines().filter(|ligne| {
+        ligne.contains("SIOCNT")
+            || ligne.contains("RCNT")
+            || ligne.contains("SIOMULTI")
+            || ligne.contains("timer_")
+            || ligne.contains("0x0400_0128")
+            || ligne.contains("0x0400_0100")
+    }) {
+        for interdit in ["suite.gba", "mgba-suite", "KEY_A", ".pc", "pc("] {
+            assert_eq!(
+                u8::from(ligne.contains(interdit)),
+                0,
+                "aucun special-casing {interdit} dans le code SIO/timer de gba-mem"
+            );
+        }
+    }
+}
+
+/// La sonde diagnostique W9 n'est **jamais** réarmée : son attribut
+/// `#[cfg_attr(test, ignore = "diagnostic SIO permanent")]` doit rester tel
+/// quel, sans `#[ignore = "WIP"]` sur le chemin de sa déclaration.
+#[test]
+fn w10_sonde_sram_reste_un_diagnostic_permanent() {
+    let source = lire("tests/mem_sio_timing.rs");
+    let position = match source.find("fn sonde_suite_sio_timing_ventile_le_journal_sram") {
+        Some(position) => position,
+        None => return,
+    };
+    let debut = position.saturating_sub(320);
+    let extrait = source.get(debut..position).unwrap_or("");
+    assert_eq!(
+        u8::from(extrait.contains("#[cfg_attr(test, ignore = \"diagnostic SIO permanent\")]")),
+        1,
+        "la sonde SRAM doit rester ignorée en permanence"
+    );
+    assert_eq!(
+        u8::from(extrait.contains("#[ignore = \"WIP\"]")),
+        0,
+        "aucun réarmement WIP de la sonde SRAM"
+    );
+}
