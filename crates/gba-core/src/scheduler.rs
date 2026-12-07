@@ -30,6 +30,22 @@ pub enum Event {
     TimerOverflow(u8),
     /// Requête de transfert du canal DMA `0..=3`.
     DmaRequest(u8),
+    /// Achèvement d'un transfert série Normal8 / Normal32 (GBATEK : `SIOCNT`
+    /// bit 7 `Start` retombé à 0). L'échéance est celle de
+    /// `GBASIOTransferCycles` (mGBA `sio.c` L351-366 : `8`/`32` bits ×
+    /// `MASTER_CLOCK_HZ` / ((horloge interne ? 2048 : 256) × 1024)).
+    ///
+    /// L'IRQ `SIO` est levée à l'échéance matérielle `+7` quand le bit `Irq`
+    /// (`SIOCNT` bit 14) est posé (mGBA `GBATestIRQ`, `gba.c` L591-597) ; le
+    /// réveil de `Halt`/`IntrWait` suit `_triggerIRQ` (`gba.c` L1035-1047).
+    /// Le délai et la levée `IF` restent appliqués par le bus au service de
+    /// l'événement, jamais par `gba-core`.
+    ///
+    /// **Signal d'achèvement sans donnée** : ni valeur reçue, ni index de
+    /// timer, ni canal. Cette variante remplace le jeton emprunté
+    /// `Event::TimerOverflow(u8::MAX)` (ADR-008) et ne doit jamais être
+    /// exposée comme un débordement de Timer aux consommateurs d'événements.
+    SioComplete,
 }
 
 /// Entrée du tas : un événement planifié à un cycle donné.
