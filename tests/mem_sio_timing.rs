@@ -907,6 +907,14 @@ const W10_MARQUEUR: u32 = 0x0300_0000;
 const W10_VECTEUR_HANDLER: u32 = 0x0300_7FFC;
 /// Handler de test en IWRAM (rôle de `testIrq`, `sio-timing.c` L44-L49).
 const W10_HANDLER: u32 = 0x0300_0100;
+/// `IntrMain` de libgba (ROM épinglée, `suite.elf.map` L2041), identique au
+/// fixture corrigé de `tests/cpu_halt_irq.rs`.
+const W10_INTR_MAIN: u32 = 0x0300_2D88;
+/// `IntrTable` de libgba (mot de pool de `IntrMain`).
+const W10_INTR_TABLE: u32 = 0x0300_3358;
+/// `testIrq` est enregistré sur `IRQ_TIMER1` (`sio-timing.c` L56) : bit 4 de
+/// `IE`/`IF`, donc entrée 4 de `IntrTable` (libgba `irqSet`).
+const W10_INDEX_TEST_IRQ: usize = 4;
 /// `SWI Halt` (0x02) — `swi 0x20000` de `sio-timing.c` L79.
 const W10_SWI_HALT: u32 = 0xEF02_0000;
 
@@ -925,11 +933,11 @@ fn w10_machine(code: &[u32]) -> gba_cpu::Cpu<gba_mem::MemoryMap> {
 }
 
 /// BIOS factice minimal : vecteur IRQ `b irqBase` puis le stub GBATEK qui
-/// charge le handler depuis `[03007FFCh]` et revient par `subs pc,lr,#4`.
+/// charge `IntrMain` depuis `[03007FFCh]` et revient par `subs pc,lr,#4`.
 fn w10_bios() -> Vec<u8> {
     let mut image = vec![0_u8; 0x4000];
     for (offset, word) in [
-        (0x18_usize, 0xEAFF_FFDB_u32), // b 0x128
+        (0x18_usize, 0xEA00_0042_u32), // b 0x128 (`b irqBase`, comme cpu_halt_irq.rs)
         (0x128, 0xE92D_500F),          // stmfd sp!, {r0-r3,r12,lr}
         (0x12C, 0xE3A0_0301),          // mov r0, #0x04000000
         (0x130, 0xE28F_E000),          // add lr, pc, #0
@@ -946,9 +954,63 @@ fn w10_bios() -> Vec<u8> {
     image
 }
 
+/// Code machine de `IntrMain` (libgba `InterruptDispatcher.s`, 45
+/// instructions + le mot de pool `IntrTable`), identique au fixture corrigé
+/// de `tests/cpu_halt_irq.rs`. C'est désormais lui qui acquitte `IF` dans
+/// `no_handler` (L68) ou `jump_intr` (L89), avant d'appeler le handler.
+const W10_INTR_MAIN_CODE: [u32; 46] = [
+    0xE3A0_3301,    // mov r3, #0x04000000
+    0xE593_2200,    // ldr r2, [r3,#0x200]  (IE)
+    0xE593_1208,    // ldr r1, [r3,#0x208]  (IME)
+    0xE583_3208,    // str r3, [r3,#0x208]
+    0xE14F_0000,    // mrs r0, spsr
+    0xE92D_400B,    // stmfd sp!, {r0,r1,r3,lr}
+    0xE002_1822,    // and r1, r2, r2, lsr #16
+    0xE153_20B8,    // ldrh r2, [r3,#-8]
+    0xE182_2001,    // orr r2, r2, r1
+    0xE143_20B8,    // strh r2, [r3,#-8]
+    0xE59F_2084,    // ldr r2, [pc,#0x84]  (IntrTable)
+    0xE283_3C02,    // add r3, r3, #0x200
+    0xE592_0004,    // ldr r0, [r2,#4]      (findIRQ)
+    0xE350_0000,    // cmp r0, #0
+    0x0A00_0003,    // beq no_handler
+    0xE010_0001,    // ands r0, r0, r1
+    0x1A00_0005,    // bne jump_intr
+    0xE282_2008,    // add r2, r2, #8
+    0xEAFF_FFF8,    // b findIRQ
+    0xE1C3_10B2,    // strh r1, [r3,#2]     (no_handler : IF)
+    0xE8BD_400B,    // ldmfd sp!, {r0,r1,r3,lr}
+    0xE583_1208,    // str r1, [r3,#0x208]
+    0xE1A0_F00E,    // mov pc, lr
+    0xE592_2000,    // ldr r2, [r2]         (jump_intr)
+    0xE352_0000,    // cmp r2, #0
+    0x0AFF_FFF8,    // beq no_handler
+    0xE10F_1000,    // mrs r1, cpsr
+    0xE3C1_10DF,    // bic r1, r1, #0xdf
+    0xE381_101F,    // orr r1, r1, #0x1f
+    0xE129_F001,    // msr cpsr, r1
+    0xE1C3_00B2,    // strh r0, [r3,#2]     (IF acquitté)
+    0xE52D_E004,    // str lr, [sp,#-4]!    (push {lr})
+    0xE28F_E000,    // add lr, pc, #0       (IntrRet)
+    0xE12F_FF12,    // bx r2
+    0xE49D_E004,    // ldr lr, [sp], #4     (pop {lr})
+    0xE3A0_3301,    // mov r3, #0x04000000
+    0xE583_3208,    // str r3, [r3,#0x208]
+    0xE10F_3000,    // mrs r3, cpsr
+    0xE3C3_30DF,    // bic r3, r3, #0xdf
+    0xE383_3092,    // orr r3, r3, #0x92
+    0xE129_F003,    // msr cpsr, r3
+    0xE8BD_400B,    // ldmfd sp!, {r0,r1,r3,lr}
+    0xE583_1208,    // str r1, [r3,#0x208]
+    0xE169_F000,    // msr spsr, r0
+    0xE1A0_F00E,    // mov pc, lr
+    W10_INTR_TABLE, // pool : IntrTable
+];
+
 /// `testIrq` de test : désarme TM0 (`sio-timing.c` L46), acquitte `IF` bit 4
-/// (rôle du handler libgba, `InterruptDispatcher.s` L68/L89) et pose le
-/// marqueur `timedOut` (L48), puis `bx lr`.
+/// (écriture conservée telle quelle dans ce fixture ; `IntrMain` acquitte
+/// déjà `IE & IF` au passage) et pose le marqueur `timedOut` (L48), puis
+/// `bx lr`.
 const W10_HANDLER_CODE: [u32; 12] = [
     0xE3A0_0301, // mov r0, #0x04000000
     0xE280_0C01, // add r0, r0, #0x100    -> TM0CNT_L
@@ -976,8 +1038,12 @@ const W10_CODE_MULTI: [u32; 6] = [
 ];
 
 /// Machine Multi : `siocnt` configuré **sans** `Start`, garde Timer1 armé,
-/// `IE = Timer1 | Serial`, `IME = 1`, `CPSR.I` libre, handler de test installé.
-/// Le bus est tracé pour observer les acquittements de `IF`.
+/// `IE = Timer1 | Serial`, `IME = 1`, `CPSR.I` libre. Le vecteur
+/// `[03007FFCh]` pointe sur `IntrMain`, qui parcourt `IntrTable`, acquitte
+/// `IF` et appelle le handler `testIrq` enregistré pour le bit Timer1 —
+/// chemin matériel complet `irqBase` → `IntrMain` → `IntrTable` → handler,
+/// et non plus l'ancien raccourci HLE. Le bus est tracé pour observer les
+/// acquittements de `IF`.
 fn w10_machine_multi(siocnt: u16) -> gba_cpu::Cpu<common::TraceBus<gba_mem::MemoryMap>> {
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE + W10_CODE_MULTI.len() * 4];
     for (index, word) in W10_CODE_MULTI.iter().enumerate() {
@@ -989,12 +1055,31 @@ fn w10_machine_multi(siocnt: u16) -> gba_cpu::Cpu<common::TraceBus<gba_mem::Memo
     let mut cpu = gba_cpu::Cpu::new(common::TraceBus::new(gba_mem::MemoryMap::new()));
     assert_eq!(cpu.load_rom(&rom), Ok(()));
     cpu.bus_mut().load_bios(&w10_bios());
+    for (index, word) in W10_INTR_MAIN_CODE.iter().enumerate() {
+        let decalage = u32::try_from(index).unwrap_or(0).wrapping_mul(4);
+        cpu.bus_mut()
+            .write32(W10_INTR_MAIN.wrapping_add(decalage), *word);
+    }
     for (index, word) in W10_HANDLER_CODE.iter().enumerate() {
         let decalage = u32::try_from(index).unwrap_or(0).wrapping_mul(4);
         cpu.bus_mut()
             .write32(W10_HANDLER.wrapping_add(decalage), *word);
     }
-    cpu.bus_mut().write32(W10_VECTEUR_HANDLER, W10_HANDLER);
+    // `IntrTable` de libgba : un masque par bit d'IRQ. Seule l'entrée Timer1
+    // porte le handler utilisateur ; les autres masques non nuls permettent
+    // à `findIRQ` d'avancer jusqu'à elle (une entrée vide l'arrêterait).
+    for index in 0..16_usize {
+        let entree = W10_INTR_TABLE.wrapping_add(u32::try_from(index).unwrap_or(15) * 8);
+        let handler = if index == W10_INDEX_TEST_IRQ {
+            W10_HANDLER
+        } else {
+            0
+        };
+        cpu.bus_mut().write32(entree, handler);
+        cpu.bus_mut()
+            .write32(entree.wrapping_add(4), 1_u32 << index);
+    }
+    cpu.bus_mut().write32(W10_VECTEUR_HANDLER, W10_INTR_MAIN);
     cpu.bus_mut().write16(IE, W10_IE_GARDE);
     cpu.bus_mut().write32(IME, 1);
     cpu.bus_mut().write16(RCNT, 0);
@@ -1082,6 +1167,7 @@ fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
             "le PC est sur le SWI Halt"
         );
         let t0 = cpu.bus().inner().scheduler().now();
+        let cycles_avant = cpu.cycle();
         let cycles = cpu.step_instruction();
         let t1 = cpu.bus().inner().scheduler().now();
 
@@ -1125,7 +1211,7 @@ fn w10_quatre_timeouts_multi_sans_liaison_levent_le_garde_timer1() {
             "SIOCNT {siocnt:#06X} : testIrq a désarmé TM0 (L46)"
         );
         assert_eq!(t1 - t0, cycles, "invariant t1 - t0 == cycles");
-        assert_eq!(cpu.cycle(), cycles, "compteur CPU aligné");
+        assert_eq!(cpu.cycle() - cycles_avant, cycles, "compteur CPU aligné");
     }
 }
 
