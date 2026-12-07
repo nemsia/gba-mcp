@@ -213,6 +213,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `cpu_dma_block.rs` | GREEN (5 passed, 0 ignored) |
 | `cpu_exec_arm.rs` | GREEN (33 passed, 0 ignored) |
 | `cpu_exec_thumb.rs` | GREEN (18 passed, 0 ignored) |
+| `cpu_halt_irq.rs` | GREEN (7 passed, 0 ignored) |
 | `cpu_ldm_stm.rs` | GREEN (7 passed, 0 ignored) |
 | `cpu_open_bus.rs` | GREEN (3 passed, 0 ignored) |
 | `cpu_ref_roms.rs` | WIP (2 ignored) |
@@ -244,7 +245,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_prefetch_s1.rs` | GREEN (5 passed, 0 ignored) |
 | `mem_rom.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_sio_read.rs` | GREEN (7 passed, 0 ignored) |
-| `mem_sio_timing.rs` | GREEN (5 passed, 1 ignored) |
+| `mem_sio_timing.rs` | GREEN (9 passed, 1 ignored) |
 | `mem_sram.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_timer_granularity.rs` | GREEN (4 passed, 0 ignored) |
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
@@ -273,12 +274,12 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | BIOS math tests | 615/615 | 615/615 |
 | DMA tests | 1244/1244 | 1244/1244 |
 | SIO register R/W tests | 90/90 | 90/90 |
-| SIO timing tests | 0/8 | 0/8 |
+| SIO timing tests | 0/8 | 0/4 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 6028/7002 | 6028/7002 |
+| **TOTAL** | 6028/7002 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 85d4603249377dd3b311ed9c2f246c7640cc222b1b67bcdd43fa8cab49d0d951 -->
+<!-- VERDICT:SHA256 2cd0ffdc3aa83ee93db63dac0f0093f3cb0ea451d5aaa8cbf5b3900281395ecd -->
 
 <!-- LEDGER:END -->
