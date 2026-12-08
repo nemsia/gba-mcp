@@ -63,7 +63,6 @@ fn ecrire_rom_synthetique(chemin: &std::path::Path) {
 /// de `--rom`. Le contrat d'erreur d'arguments est le code 2, pas le code 1
 /// d'une ROM « introuvable ».
 #[test]
-#[ignore = "WIP"]
 fn drapeau_trace_nest_pas_une_valeur_de_rom() {
     let (code, _out, err) = lance(&["--rom", "--trace"]);
 
@@ -85,7 +84,6 @@ fn drapeau_trace_nest_pas_une_valeur_de_rom() {
 /// (ADR-002 : échec => code non nul), que ce soit sur l'aide ou sur le
 /// rapport d'exécution ; l'échec doit être signalé sur le flux d'erreur.
 #[test]
-#[ignore = "WIP"]
 fn echec_ecriture_sortie_ne_doit_pas_retourner_zero() {
     let chemin = std::env::temp_dir().join("gba_cli_w13_args_synthetique.gba");
     ecrire_rom_synthetique(&chemin);
