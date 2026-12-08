@@ -171,7 +171,6 @@ fn scenario_avec_historique() -> Option<(McpServer, Session)> {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_frames_restaure_la_memoire_et_le_pc() {
     let Some((mut serveur, reference)) = scenario_avec_historique() else {
         return;
@@ -205,7 +204,6 @@ fn rewind_frames_restaure_la_memoire_et_le_pc() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_frames_restaure_le_clavier() {
     let Some((mut serveur, _reference)) = scenario_avec_historique() else {
         return;
@@ -234,7 +232,6 @@ fn rewind_frames_restaure_le_clavier() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_frames_restaure_les_compteurs() {
     let Some((mut serveur, reference)) = scenario_avec_historique() else {
         return;
@@ -279,7 +276,6 @@ fn rewind_frames_restaure_les_compteurs() {
 /// présents mais l'historique des PC est vide. Le rembobinage doit retomber
 /// sur les snapshots, exactement comme une session récente.
 #[test]
-#[ignore = "WIP"]
 fn rewind_d_une_session_anterieure_a_w4_utilise_les_snapshots() {
     let mut session = Session::new();
     session.set_pc(PC_DEPART);
