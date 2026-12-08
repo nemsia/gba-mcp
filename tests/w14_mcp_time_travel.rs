@@ -280,7 +280,6 @@ fn observation_video(bus: &MemoryMap) -> Value {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_apres_fenetre_irq_imbriquee_restaure_l_etat_observe() {
     let mut serveur = session_initiale(1);
     // Deux niveaux de fenêtre (ADR-009 : `execution_imbriquee`), miroir IF
@@ -304,7 +303,6 @@ fn rewind_apres_fenetre_irq_imbriquee_restaure_l_etat_observe() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_apres_lecture_video_brute_restaure_l_observation() {
     let mut bus = MemoryMap::new();
     bus.write16(ADRESSE_VRAM, MOT_VIDEO_OBSERVE);
@@ -335,7 +333,6 @@ fn rewind_apres_lecture_video_brute_restaure_l_observation() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn rewind_apres_drain_audio_restaure_les_ecritures_en_attente() {
     let ecritures = vec![
         AudioRegisterWrite::new(TMNCNT_H_BASE, 0x0080),
