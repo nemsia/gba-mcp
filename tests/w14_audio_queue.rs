@@ -17,9 +17,9 @@
 //! stockage**. Aucune valeur d'oracle n'est recopiée, aucune mesure de
 //! performance n'est calée : la capacité attendue est un identifiant déclaré
 //! dans `gba-mem`, et la rafale de stress est dérivée de la largeur du
-//! compteur DMA GBATEK. Les tests restent `#[ignore = "WIP"]` jusqu'à la
-//! branche `feat/*` qui livrera le correctif ; seul le retrait de l'attribut
-//! sera alors autorisé.
+//! compteur DMA GBATEK. La branche `feat/mem-audio-queue` a livré le correctif :
+//! le dernier attribut d'ignoration a été retiré, tous les contrats sont actifs.
+//! Seul ce retrait était autorisé ici ; aucune assertion n'a été modifiée.
 
 use gba_apu::Apu;
 use gba_core::Bus;
@@ -294,7 +294,6 @@ fn rafale_dma_maximale_reste_bornee_sans_miroir_fabrique() {
 /// échantillon déterministe, sans cycle propre, et l'absence de drain avant
 /// l'échéance ne le donne pas.
 #[test]
-#[ignore = "WIP"]
 fn drain_avant_step_est_deterministe_et_sans_cycle_propre() {
     fn montage() -> (MemoryMap, Apu) {
         let mut bus = MemoryMap::new();
