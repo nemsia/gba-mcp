@@ -171,7 +171,6 @@ fn appele_le_chemin_bus_backed(source: &str) -> bool {
 /// l'adaptateur graphique sont examinés ; les définitions sont retirées pour
 /// qu'une déclaration seule ne puisse pas satisfaire le contrat.
 #[test]
-#[ignore = "WIP"]
 fn hote_dispatche_hblank_vers_le_hook_bus_backed() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
     let graphique = sans_commentaires(&lire("crates/gba-app/src/gui.rs"));
@@ -196,7 +195,6 @@ fn hote_dispatche_hblank_vers_le_hook_bus_backed() {
 /// vidéo privé du PPU, ni allouer une ligne par scanline. Il doit passer par
 /// le hook bus-backed (ou directement par `render_scanline_from`).
 #[test]
-#[ignore = "WIP"]
 fn rendu_production_utilise_le_bus_partage_pas_le_bus_prive() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
     let avance = corps(&noyau, "fn advance_cycles");
@@ -220,7 +218,6 @@ fn rendu_production_utilise_le_bus_partage_pas_le_bus_prive() {
 /// l'observation par emprunt `&bus` reste pure (aucun cycle, aucun effet de
 /// bord matériel). Les deux points sont dérivés de GBATEK / ADR-011.
 #[test]
-#[ignore = "WIP"]
 fn ecriture_cpu_sur_bus_est_visible_dans_le_framebuffer() {
     let mut bus = MemoryMap::new();
     bus.write16(DISPCNT, MODE3);

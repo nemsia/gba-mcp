@@ -347,6 +347,39 @@ impl<B: Bus> PpuGenerique<B> {
         ligne
     }
 
+    /// Rend la ligne `y` en composant depuis le **bus vidéo local** du PPU,
+    /// sans allocation (W14, chemin headless déterministe).
+    ///
+    /// Même source que [`Self::render_scanline_from`] — `Bus::raw_read16`
+    /// aux adresses GBATEK, aucun tick, aucun cycle — mais le bus observé est
+    /// celui que le PPU possède déjà : les champs sont séparés avant l'appel à
+    /// [`composer_ligne`] pour éviter tout emprunt croisé. La ligne est
+    /// composée sur la pile puis écrite dans le framebuffer pré-alloué ; la
+    /// tranche retournée est celle du framebuffer, sans `Vec` intermédiaire.
+    /// Une ligne hors écran ne touche pas au framebuffer (GBATEK).
+    pub fn render_scanline_local(&mut self, y: u16) -> &[u16] {
+        let largeur = usize::from(SCREEN_WIDTH);
+        if y >= SCREEN_HEIGHT {
+            return &[];
+        }
+        let registres = Registres {
+            dispcnt: self.dispcnt,
+            mode: self.mode,
+            bg0_cnt: self.bg0_cnt,
+            bg0_x: self.bg0_x,
+            bg0_y: self.bg0_y,
+        };
+        let Self {
+            memoire,
+            framebuffer,
+            ..
+        } = self;
+        let mut ligne = [0u16; LARGEUR];
+        composer_ligne(y, memoire, registres, &mut ligne, framebuffer);
+        let debut = usize::from(y) * largeur;
+        framebuffer.get(debut..debut + largeur).unwrap_or(&[])
+    }
+
     /// Restitue le mode issu de `DISPCNT` conservé dans l'état.
     pub fn mode(&self) -> u8 {
         self.mode

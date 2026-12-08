@@ -1,15 +1,31 @@
 //! Adaptateur graphique de la fenêtre desktop (S3-06, vague W6).
 //!
 //! L'horloge réelle est lue **uniquement ici**, sous forme de delta de frame
-//! `egui`, puis convertie en cycles injectés dans [`crate::App::advance_cycles`].
-//! Le noyau déterministe ne voit ni horloge système ni génération aléatoire.
-//! Aucune fenêtre n'est ouverte par les contrats : ce module est compilé
-//! seulement hors `cfg(test)`.
+//! `egui`, puis convertie en cycles. Quand une ROM est chargée, ces cycles
+//! font avancer le CPU sur le `MemoryMap` possédé par l'adaptateur : les
+//! événements du bus sont drainés à la frontière de chaque instruction et
+//! transmis à [`crate::App::on_event`], qui rend par
+//! [`crate::App::on_hblank`] sur le bus partagé (ADR-011). Sans ROM, le mode
+//! headless [`crate::App::advance_cycles`] reste disponible.
+//!
+//! Le noyau déterministe ne voit ni horloge système ni génération aléatoire :
+//! tout est cadencé par les cycles injectés. Aucune fenêtre n'est ouverte par
+//! les contrats : ce module est compilé seulement hors `cfg(test)`.
 
 use eframe::egui;
 use gba_core::constants::{MASTER_CLOCK_HZ, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{Event, Machine};
+use gba_cpu::Cpu;
+use gba_mem::MemoryMap;
 
 use crate::App;
+
+/// File d'observation pré-allouée des levées du bus (ADR-011).
+///
+/// Une instruction peut franchir au plus une frame GBATEK (228 HBlank) ;
+/// 512 entrées couvrent cette borne avec marge, sans jamais d'allocation
+/// dans la boucle de production.
+const CAPACITE_EVENEMENTS: usize = 512;
 
 /// Convertit un delta de temps en secondes en cycles de l'horloge maître.
 ///
@@ -49,8 +65,16 @@ fn rgb555_vers_rgba8(demi_mot: u16) -> egui::Color32 {
 /// État de la fenêtre : noyau déterministe et ressources graphiques
 /// pré-allouées une seule fois à l'ouverture.
 struct Fenetre {
-    /// Noyau émulé, avancé uniquement par les cycles injectés.
+    /// Noyau émulé : état sérialisable et framebuffer pré-alloué.
     noyau: App,
+    /// Machine réelle (CPU + bus partagé), absente en mode headless sans ROM.
+    machine: Option<Cpu<MemoryMap>>,
+    /// Accumulateur de cycles découplant l'horloge réelle de l'émulation.
+    budget: u64,
+    /// File FIFO pré-allouée des événements du bus, réutilisée à chaque pas.
+    evenements: [Event; CAPACITE_EVENEMENTS],
+    /// Nombre d'entrées valides dans `evenements` pour le pas courant.
+    compte_evenements: usize,
     /// Image RGBA8 pré-allouée à 240 × 160, réutilisée à chaque frame.
     image: egui::ColorImage,
     /// Texture GPU créée au premier rendu puis mise à jour sur place.
@@ -58,11 +82,22 @@ struct Fenetre {
 }
 
 impl Fenetre {
-    /// Pré-alloue l'image une seule fois, à l'ouverture de la fenêtre.
-    fn nouveau(noyau: App) -> Self {
+    /// Pré-alloue l'image et la file d'événements une seule fois, à
+    /// l'ouverture de la fenêtre. Le chargement ROM, s'il y a lieu, est lui
+    /// aussi unique : aucune allocation dans la boucle de scanline.
+    fn nouveau(noyau: App, image: Option<&[u8]>) -> Self {
         let taille = [usize::from(SCREEN_WIDTH), usize::from(SCREEN_HEIGHT)];
+        let machine = image.map(|octets| {
+            let mut machine = Cpu::new(MemoryMap::new());
+            let _ = machine.load_rom(octets);
+            machine
+        });
         Self {
             noyau,
+            machine,
+            budget: 0,
+            evenements: [Event::SioComplete; CAPACITE_EVENEMENTS],
+            compte_evenements: 0,
             image: egui::ColorImage::new(taille, egui::Color32::BLACK),
             texture: None,
         }
@@ -71,8 +106,10 @@ impl Fenetre {
     /// Mappe quelques touches de l'adaptateur sur le registre `KEYINPUT`.
     ///
     /// GBATEK : bit à zéro = touche pressée ; le masque complet est relâché.
-    fn lire_clavier(&mut self, ctx: &egui::Context) {
-        let masque = ctx.input(|entree| {
+    /// Le masque est retourné pour pouvoir être écrit soit dans le noyau
+    /// (mode headless), soit dans le `MemoryMap` (mode ROM).
+    fn masque_clavier(&self, ctx: &egui::Context) -> u16 {
+        ctx.input(|entree| {
             let mut masque = 0x03FF_u16;
             for (cle, bit) in [
                 (egui::Key::Z, 0_u32),      // A
@@ -91,20 +128,61 @@ impl Fenetre {
                 }
             }
             masque
-        });
-        self.noyau.set_keypad(masque);
+        })
     }
 }
 
 impl eframe::App for Fenetre {
-    /// Une frame de l'adaptateur : injecte le temps, rend le framebuffer.
+    /// Une frame de l'adaptateur : injecte le temps, avance la machine, rend
+    /// le framebuffer.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Horloge réelle : unique entrée de temps, immédiatement convertie en
-        // cycles. L'accumulateur de `advance_cycles` découple le rythme de la
-        // fréquence de rafraîchissement de la fenêtre.
+        // cycles. L'accumulateur découple l'avance de l'émulateur de la
+        // fréquence de rafraîchissement de la fenêtre (invariant 3).
         let secondes = f64::from(ctx.input(|entree| entree.stable_dt.min(0.1)));
-        self.noyau.advance_cycles(secondes_en_cycles(secondes));
-        self.lire_clavier(ctx);
+        let cycles = secondes_en_cycles(secondes);
+        let masque = self.masque_clavier(ctx);
+        self.noyau.set_keypad(masque);
+
+        if self.machine.is_some() {
+            // GBATEK `KEYINPUT` : le registre matériel est actif à bas ; le
+            // hook MCP stocke lui aussi un masque actif à bas, d'où la
+            // conversion complémentaire sur 10 bits.
+            if let Some(machine) = self.machine.as_mut() {
+                machine.bus_mut().set_keys((!masque) & 0x03FF);
+            }
+            self.budget = self.budget.saturating_add(cycles);
+
+            // Exclusivité des chemins : ici `advance_cycles` n'est jamais
+            // appelé, sinon scanline/frame_count avanceraient deux fois.
+            while self.budget > 0 {
+                let Some(machine) = self.machine.as_mut() else {
+                    break;
+                };
+                let consommes = machine.step_instruction();
+                if consommes == 0 {
+                    break;
+                }
+                self.budget = self.budget.saturating_sub(consommes);
+
+                // Drainage FIFO sans allocation ni cycle propre : les levées
+                // sont déjà émises par l'ordonnanceur du bus (ADR-011).
+                machine.bus_mut().pour_chaque_evenement(|evenement| {
+                    if self.compte_evenements < CAPACITE_EVENEMENTS {
+                        self.evenements[self.compte_evenements] = evenement;
+                        self.compte_evenements = self.compte_evenements.saturating_add(1);
+                    }
+                });
+                for evenement in self.evenements[..self.compte_evenements].iter().copied() {
+                    self.noyau.on_event(evenement, machine.bus());
+                }
+                self.compte_evenements = 0;
+            }
+        } else {
+            // Sans ROM : le noyau reste pilotable par injection de cycles
+            // (headless MCP), sans bus partagé à drainer.
+            self.noyau.advance_cycles(cycles);
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             // Conversion RGB555 -> RGBA8 dans l'image pré-allouée.
@@ -135,7 +213,10 @@ impl eframe::App for Fenetre {
 /// provoque aucune panique, mais le noyau a déjà été transféré ici par
 /// [`crate::App::run`] via `std::mem::take` : l'appelant retrouve alors un état
 /// par défaut, et non son état initial.
-pub(crate) fn lancer(noyau: App) {
+pub(crate) fn lancer(noyau: App, image: Option<&[u8]>) {
+    // Copie unique de l'image ROM avant la closure `'static` : aucune
+    // allocation ensuite, ni à l'ouverture de la fenêtre ni par scanline.
+    let rom = image.map(<[u8]>::to_vec);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GBA-MCP")
@@ -146,7 +227,8 @@ pub(crate) fn lancer(noyau: App) {
         "GBA-MCP",
         options,
         Box::new(move |_contexte: &eframe::CreationContext<'_>| {
-            let application: Box<dyn eframe::App> = Box::new(Fenetre::nouveau(noyau));
+            let application: Box<dyn eframe::App> =
+                Box::new(Fenetre::nouveau(noyau, rom.as_deref()));
             Ok(application)
         }),
     );
