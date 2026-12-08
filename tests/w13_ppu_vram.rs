@@ -192,7 +192,6 @@ fn ecrire_scene_sur_le_bus(bus: &mut MemoryMap) {
 /// Préalable matériel : les écritures CPU sont bien reçues par le bus, aux
 /// adresses GBATEK. Côté PPU, c'est l'inverse qui est exigé et encore faux.
 #[test]
-#[ignore = "WIP"]
 fn bus_recoit_les_ecritures_video_et_ppu_ne_doit_pas_dupliquer_les_regions() {
     let mut bus = MemoryMap::new();
     ecrire_scene_sur_le_bus(&mut bus);
@@ -244,7 +243,6 @@ fn bus_recoit_les_ecritures_video_et_ppu_ne_doit_pas_dupliquer_les_regions() {
 /// lisent `self.vram` / `self.palette` / `self.oam`, une écriture CPU dans
 /// `MemoryMap` ne peut pas atteindre le framebuffer.
 #[test]
-#[ignore = "WIP"]
 fn rendu_ne_doit_lire_aucune_copie_privee_de_video() {
     let ppu = sans_commentaires(&lire("crates/gba-ppu/src/lib.rs"));
     for fonction in ["render_scanline", "composer_sprites", "rendre_mode0"] {
@@ -266,7 +264,6 @@ fn rendu_ne_doit_lire_aucune_copie_privee_de_video() {
 /// ADR-001/ADR-002) et rester sérialisable pour le Time-Travel : supprimer les
 /// copies privées ne doit pas supprimer l'état rejouable.
 #[test]
-#[ignore = "WIP"]
 fn ppu_doit_consommer_le_trait_bus_et_rester_serialisable() {
     let ppu = sans_commentaires(&lire("crates/gba-ppu/src/lib.rs"));
     assert!(

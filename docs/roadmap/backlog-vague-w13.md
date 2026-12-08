@@ -47,7 +47,7 @@ merge-commit**.
 | **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-02** | W13 | **Contrats RED pont ADR-007 vers FIFO Direct Sound** : écritures `SOUND1CNT_*` et données `0x040000A0`/`0x040000A4`, y compris via DMA, jusqu'à `Apu::write_fifo` | `@qa-reviewer` | `test/w13-apu-contracts` · `test-w13-apu` | `tests/w13_apu_fifo.rs` | GBATEK, ADR-007 ; implémentation : pont étendu cadré après la porte A | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-03** | W13 | **Contrats RED dette Timer count-up** : dériver instruction par instruction le comportement manquant depuis GBATEK/mGBA et `tests/mem_timer_granularity.rs` | `@qa-reviewer` | `test/w13-countup-contracts` · `test-w13-countup` | `tests/w13_timer_countup.rs` | GBATEK, sources mGBA, harnais de timings ; aucun code avant la porte A | Contrats WIP déposés, preuve RED journalisée ; seul ticket de cycles de la vague |
-| **W13-04** | W13 | **Contrats RED cas limites Misc edge case** : verrouiller les cas de la suite Misc, dérivés de GBATEK et du harnais `roms/mgba-suite/src/misc.c` si présent | `@qa-reviewer` | `test/w13-misc-contracts` · `test-w13-misc` | `tests/w13_misc_edge.rs` | GBATEK, harnais local ; reste hors cycles | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
+| **W13-04** | W13 | **Contrats RED cas limites Misc edge case** : verrouiller les cas de la suite Misc, dérivés de GBATEK et du harnais `roms/mgba-suite/src/misc.c` si présent | `@qa-reviewer` | `test/w13-misc-contracts` · `test-w13-misc` | ex-`tests/w13_misc_edge.rs` (supprimé par la révision QA `test/w13-misc-retract`) | GBATEK, sources mGBA épinglées ; reste hors cycles | ⛔ INFIRMÉ / RETIRÉ — aucun code intégré, 4 contrats retirés par révision QA, dette classée sans calage |
 | **W13-05** | W13 | **Contrats RED robustesse CLI** : refuser `--rom --trace` comme nom de ROM et signaler une erreur d'écriture par un code de retour non nul | `@qa-reviewer` | `test/w13-cli-contracts` · `test-w13-cli` | `tests/w13_cli_args.rs` | ADR-002, `crates/gba-cli/src/lib.rs` ; implémentation ultérieure `@dev-core` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-06** | W13 | **Contrats RED cas MCP supplémentaires** : débordement du RingBuffer, désassemblage d'opcodes inconnus, aller-retour de sérialisation d'une session riche | `@qa-reviewer` | `test/w13-mcp-extra-contracts` · `test-w13-mcp-extra` | `tests/w13_mcp_extra.rs` | ADR-001, gardes de `tests/mcp_server.rs` et `tests/mcp_disassembler.rs` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-07** | W13 | **Cadrage de la vague** : tableau des dix tickets, périmètres disjoints, dépendances, portes et mode de fusion | `@architect` | `arch/w13-cadrage` · `arch-w13-cadrage` | `docs/roadmap/backlog-vague-w13.md` | ADR-006 amendée, audit W12, brief commun | Ce document ; livré avant la porte A |
@@ -82,6 +82,23 @@ ils ne valent ni livraison ni fusion.
 - **W13-07 / W13-09 / W13-10 → porte A.** Ce sont des livrables de cadrage :
   aucun ne modifie d'implémentation. Le plan de W13-10 est une entrée de la
   séquence TDD, pas un droit d'écrire `crates/gba-ppu/` dès cette phase.
+
+## Infirmation W13-04
+
+La dérivation GBATEK/mGBA infirme l'hypothèse d'un miroir IWRAM à
+`0x10000000` : `10000000-FFFFFFFF` est « Not used » et ses lectures renvoient le
+pré-fetch ; le miroir IWRAM n'existe qu'à `3XXXXXXh`. Le mapping fondé sur cette
+hypothèse a fait perdre 1 point sur `Read` (`dmaPrefetch`) dans Misc. edge : le
+journal épinglé passe de `4/12` à `3/12`. Cet écart est un fait historique de
+diagnostic, **pas un score à reconstituer** : ni calage, ni ancre, ni
+special-casing, ni ajustement empirique.
+
+Aucun code issu de W13-04 n'a été intégré. La révision QA `test/w13-misc-retract`
+supprime `tests/w13_misc_edge.rs` (4 contrats) ; `tests/mem_map.rs` reste intact.
+La dette est classée sans calage : le point « W13-04 → GBATEK/harnais » ci-dessus
+est caduc, aucun ticket de cycles n'est ouvert et W13-03 reste le seul ticket
+habilité à toucher aux cycles. Toute reprise exigerait une nouvelle dérivation
+matérielle et la porte humaine, sans réintroduire le miroir `0x10000000`.
 
 ## Propriété des écritures
 
