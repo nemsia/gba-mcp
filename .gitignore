@@ -15,3 +15,6 @@
 # Traceurs locaux
 *.profraw
 perf.data*
+
+# Worktrees OpenCode locaux : jamais versionnés
+/.worktree/
