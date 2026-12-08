@@ -139,6 +139,16 @@ const TIMER_IRQ: u8 = 0x40;
 const TIMER_CASCADE: u8 = 0x04;
 /// `TMxCNT_H` : préscaleur (bits 1..0) : 0=1, 1=64, 2=256, 3=1024.
 const TIMER_PRESCALER_MASK: u8 = 0x03;
+/// Début des registres sonores GBATEK (`SOUND1CNT_L` = `0400_0060h`) ;
+/// `SOUND1CNT_X` est le dernier du bloc notifié au pont ADR-007.
+const SOUND1CNT_BASE: usize = 0x60;
+const SOUND1CNT_X_OFFSET: usize = 0x64;
+/// Registres de données Direct Sound (GBATEK) : FIFO A en `040000A0h`,
+/// FIFO B en `040000A4h` (le demi-mot haut d'un accès 32 bits suit à +2).
+const FIFO_A_OFFSET: usize = 0xA0;
+const FIFO_A_HI_OFFSET: usize = 0xA2;
+const FIFO_B_OFFSET: usize = 0xA4;
+const FIFO_B_HI_OFFSET: usize = 0xA6;
 /// Début des registres DMA (`DMA0SAD` = `0x0400_00B0`).
 const DMA_BASE: usize = 0xB0;
 /// Registres par canal : SAD(4) + DAD(4) + CNT_L(2) + CNT_H(2).
@@ -1043,26 +1053,36 @@ impl MemoryMap {
         }
     }
 
-    /// **Pont audio (S4-08, ADR-007)** : dépose un miroir de l'écriture I/O
-    /// qui vient d'avoir lieu dans `04000100h-0400010Fh` (les 4 timers).
+    /// **Pont audio (S4-08, ADR-007 ; extension W13)** : dépose un miroir de
+    /// l'écriture I/O qui vient d'avoir lieu dans `04000100h-0400010Fh` (les
+    /// 4 timers), `SOUND1CNT_L/H/X` (`04000060h/62h/64h`) ou les données
+    /// Direct Sound FIFO A/B (`040000A0h`/`040000A4h`).
     ///
     /// `addr` est l'adresse **canonique du demi-mot** (bit 0 masqué par
     /// l'appelant) : les écritures octet par octet sont ainsi coalescées en
     /// une seule notification, avec la valeur complète lue dans l'état I/O
     /// **après** l'écriture — `TMxCNT_L` vit dans [`Self::timer_reload`] (et
-    /// non dans `io`, qui porte le compteur), `TMxCNT_H` dans `io`. Le miroir
-    /// n'appelle ni le `Scheduler`, ni [`Self::advance_time`] : ni cycle, ni
-    /// compteur de timer, ni waitstate ne sont modifiés.
-    fn note_audio_timer_write(&mut self, addr: u32, octet: bool) {
+    /// non dans `io`, qui porte le compteur), les autres registres dans `io`.
+    /// Le miroir n'appelle ni le `Scheduler`, ni [`Self::advance_time`] : ni
+    /// cycle, ni compteur de timer, ni waitstate ne sont modifiés. Les accès
+    /// DMA passent par les mêmes enveloppes d'écriture (fenêtre spéculative)
+    /// et sont donc notifiés exactement comme les accès CPU.
+    fn note_audio_io_write(&mut self, addr: u32, octet: bool) {
         let Some((Region::Io, offset)) = Self::locate(addr) else {
             return;
         };
-        if !(TIMER_BASE..TIMER_BASE + 0x10).contains(&offset) {
+        let base = offset & !1;
+        let timer = (TIMER_BASE..TIMER_BASE + 0x10).contains(&base);
+        let son = (SOUND1CNT_BASE..=SOUND1CNT_X_OFFSET).contains(&base)
+            || matches!(
+                base,
+                FIFO_A_OFFSET | FIFO_A_HI_OFFSET | FIFO_B_OFFSET | FIFO_B_HI_OFFSET
+            );
+        if !timer && !son {
             return;
         }
-        let base = offset & !1;
-        let index = (base - TIMER_BASE) / 4;
-        let value = if (base - TIMER_BASE) % 4 == 0 {
+        let index = base.saturating_sub(TIMER_BASE) / 4;
+        let value = if timer && (base - TIMER_BASE) % 4 == 0 {
             self.timer_reload.get(index).copied().unwrap_or(0)
         } else {
             self.io_half(base)
@@ -2739,6 +2759,35 @@ impl Bus for MemoryMap {
         value
     }
 
+    /// **Observation pure** (ADR-011) : demi-mot aligné directement lu dans
+    /// les régions partagées — palette (`05000000h`), VRAM (`06000000h`,
+    /// miroirs inclus), OAM (`07000000h`) et fenêtre I/O (`04000000h`,
+    /// `DISPCNT`/`BGxCNT`/défilements...). Le bit 0 est ignoré (bus 16 bits,
+    /// GBATEK « Bus-Width ») et les miroirs sont ceux de [`Self::locate`].
+    ///
+    /// Aucun effet de bord : ni `Bus::read16`, ni `Scheduler`, ni `tick`, ni
+    /// `take_access_cycles`, ni IRQ/DMA/timers/open bus/prefetch. La valeur
+    /// est dérivée de l'état sérialisable du bus, donc rejouable (ADR-001) ;
+    /// les masques, acquittements et *open bus* des lectures CPU restent dans
+    /// [`Bus::read16`]. Hors régions partagées, le défaut neutre `0` est
+    /// conservé.
+    fn raw_read16(&self, addr: u32) -> u16 {
+        let Some((region, offset)) = Self::locate(addr) else {
+            return 0;
+        };
+        let octets: &[u8] = match region {
+            Region::Io => &self.io,
+            Region::Palette => &self.palette,
+            Region::Vram => &self.vram,
+            Region::Oam => &self.oam,
+            _ => return 0,
+        };
+        let base = offset & !1;
+        let low = u16::from(octets.get(base).copied().unwrap_or(0));
+        let high = u16::from(octets.get(base + 1).copied().unwrap_or(0));
+        low | (high << 8)
+    }
+
     /// **Échantillonnage pur** d'un `TMxCNT_L` (W11 / S5-04, ADR-010) :
     /// cycles déjà écoulés dans l'instruction courante au point de lecture.
     /// Surcharge de l'accesseur fourni par `gba-core` (défaut `0` pour les bus
@@ -2768,7 +2817,7 @@ impl Bus for MemoryMap {
         // la notification. Les deux octets d'un demi-mot sont ainsi vus
         // comme une seule écriture canonique (coalescence).
         if externe {
-            self.note_audio_timer_write(addr & !1, true);
+            self.note_audio_io_write(addr & !1, true);
         }
     }
 
@@ -2789,7 +2838,7 @@ impl Bus for MemoryMap {
         // Pont APU (S4-08) : un STRH = un miroir, même si le corps est
         // assemblé en deux écritures octet (voir `write8`).
         if externe {
-            self.note_audio_timer_write(addr & !1, false);
+            self.note_audio_io_write(addr & !1, false);
         }
     }
 
@@ -3240,8 +3289,8 @@ impl Bus for MemoryMap {
         // deux miroirs canoniques, dans l'ordre croissant des adresses.
         if externe {
             let base = addr & !3;
-            self.note_audio_timer_write(base, false);
-            self.note_audio_timer_write(base.wrapping_add(2), false);
+            self.note_audio_io_write(base, false);
+            self.note_audio_io_write(base.wrapping_add(2), false);
         }
     }
 
@@ -3272,7 +3321,7 @@ mod tests {
     use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
     use std::collections::VecDeque;
 
-    use super::MemoryMap;
+    use super::{IF_OFFSET, MemoryMap};
 
     /// Contrat PR #41 : la fenêtre imbriquée sauve/restore l'état S2-16 et
     /// **pré-bille** le temps écoulé dans la fenêtre — invariant
@@ -3547,5 +3596,95 @@ mod tests {
             assert_eq!(base.scheduler().now(), maintenant, "temps intact");
             assert_eq!(base.scheduler().next_cycle(), prochaine, "échéance intacte");
         }
+    }
+
+    /// ADR-011 : l'observation des régions partagées est un demi-mot aligné,
+    /// sans cycle, sans open bus, sans IRQ et sans effet sur le prefetch.
+    #[test]
+    fn lecture_brute_video_est_pure_et_alignee() {
+        let mut map = MemoryMap::new();
+        map.write16(0x0500_0000, 0x7FFF);
+        map.write16(0x0601_0000, 0xFA95);
+        map.write16(0x0700_0000, 0x1234);
+        map.write16(0x0400_0000, 0x1000); // DISPCNT : bit 12 = objets
+
+        let cycle = map.scheduler().now();
+        let prochaine = map.scheduler().next_cycle();
+        let acces = map.access_cycles;
+        let profondeur = map.access_depth;
+        let open_bus = map.open_bus;
+        let if_avant = map.io[IF_OFFSET];
+
+        assert_eq!(map.raw_read16(0x0500_0000), 0x7FFF);
+        assert_eq!(
+            map.raw_read16(0x0601_0001),
+            0xFA95,
+            "bit 0 ignoré (bus 16 bits)"
+        );
+        assert_eq!(map.raw_read16(0x0601_8000), 0xFA95, "miroir OBJ VRAM");
+        assert_eq!(map.raw_read16(0x0700_0000), 0x1234);
+        assert_eq!(map.raw_read16(0x0400_0000), 0x1000);
+        assert_eq!(map.raw_read16(0x0300_0000), 0, "hors régions partagées");
+
+        assert_eq!(map.scheduler().now(), cycle, "aucun temps avancé");
+        assert_eq!(map.scheduler().next_cycle(), prochaine, "aucune échéance");
+        assert_eq!(map.access_cycles, acces, "aucun waitstate");
+        assert_eq!(map.access_depth, profondeur);
+        assert_eq!(map.open_bus, open_bus, "open bus intact");
+        assert_eq!(map.io[IF_OFFSET], if_avant, "IF intact");
+    }
+
+    /// Extension ADR-007 : Sound1 et FIFO A/B sont notifiés dans l'ordre
+    /// GBATEK, avec coalescence des accès octet et sans cycle propre.
+    #[test]
+    fn pont_audio_son1_et_fifo_emettent_sans_cycle() {
+        let mut map = MemoryMap::new();
+        let cycle = map.scheduler().now();
+        map.write16(0x0400_0060, 0x0012);
+        map.write16(0x0400_0062, 0x0080);
+        map.write16(0x0400_0064, 0x8000);
+        map.write8(0x0400_00A0, 0x78);
+        map.write8(0x0400_00A1, 0x56);
+        map.write32(0x0400_00A4, 0x1234_5678);
+        assert_eq!(map.scheduler().now(), cycle);
+
+        let mut recepteur = RecepteurAudio::default();
+        map.drain_audio_writes(&mut recepteur);
+        assert_eq!(
+            recepteur.ecritures,
+            vec![
+                AudioRegisterWrite::new(0x0400_0060, 0x0012),
+                AudioRegisterWrite::new(0x0400_0062, 0x0080),
+                AudioRegisterWrite::new(0x0400_0064, 0x8000),
+                AudioRegisterWrite::new(0x0400_00A0, 0x5678),
+                AudioRegisterWrite::new(0x0400_00A4, 0x5678),
+                AudioRegisterWrite::new(0x0400_00A6, 0x1234),
+            ]
+        );
+        assert_eq!(
+            map.scheduler().now(),
+            cycle,
+            "le drain n'avance pas l'horloge"
+        );
+    }
+
+    /// Les écritures DMA vers la FIFO passent par la fenêtre spéculative :
+    /// le pont doit les notifier comme les écritures CPU, sans les facturer.
+    #[test]
+    fn ecritures_dma_vers_fifo_sont_notifiees() {
+        let mut map = MemoryMap::new();
+        map.set_speculative(true);
+        map.write32(0x0400_00A0, 0x1234_5678);
+        map.set_speculative(false);
+
+        let mut recepteur = RecepteurAudio::default();
+        map.drain_audio_writes(&mut recepteur);
+        assert_eq!(
+            recepteur.ecritures,
+            vec![
+                AudioRegisterWrite::new(0x0400_00A0, 0x5678),
+                AudioRegisterWrite::new(0x0400_00A2, 0x1234),
+            ]
+        );
     }
 }
