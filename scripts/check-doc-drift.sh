@@ -53,7 +53,9 @@ compteurs_perimes() {
       [[ -z "$numero" ]] && continue
       ratio=$(printf '%s\n' "$ligne" | grep -oE '[0-9]+[[:space:]]*/[[:space:]]*[0-9]+' | head -1)
       contexte=$(sed -n "$((numero > 1 ? numero - 1 : 1)),$((numero + 1))p" "$fichier")
-      if printf '%s\n' "$contexte" | grep -qiE 'gate|check|vérif'; then
+      # here-string + lecture intégrale : un `printf … | grep -q` peut mourir
+      # de SIGPIPE (141) sous pipefail et laisser passer un compteur périmé.
+      if grep -iE 'gate|check|vérif' >/dev/null <<< "$contexte"; then
         printf 'ERREUR : %s:%s : compteur « %s » près de gate/check/vérif ; la source unique est scripts/gate.sh.\n' \
           "$fichier" "$numero" "$ratio"
         faux=1

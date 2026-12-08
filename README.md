@@ -25,7 +25,7 @@ Détail et critères d'acceptation : [`docs/roadmap/sprints.md`](./docs/roadmap/
 ```bash
 # Prérequis : Rust stable + clippy + rustfmt (voir rust-toolchain.toml)
 
-# 1. Valider l'état du dépôt (fmt, clippy, check, tests) — 0 exigé avant toute PR
+# 1. Valider l'état du dépôt (commandes et décompte définis par gate.sh) — 0 exigé avant toute PR
 ./scripts/gate.sh
 
 # 2. Récupérer les ROMs de test (licences vérifiées, jamais versionnées — ADR-003)
@@ -62,7 +62,7 @@ cargo bench --workspace
 | `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). | ⬜ squelette (Sprint 3) |
 | `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. | ✅ |
 | `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées — `roms/checksums.txt` → `@qa-reviewer`) — ADR-003. | ⚙ local |
-| `scripts/` | `gate.sh` (4 contrôles pré-PR), `check-perimeter.sh` (CI), `fetch-roms.sh` (ROMs) — `@architect`. | ✅ |
+| `scripts/` | `gate.sh` (contrôles pré-PR : source unique des commandes et du décompte), `check-perimeter.sh` et `check-branch-integrity.sh` (CI), `check-doc-drift.sh` (dérive doc ↔ code), `fetch-roms.sh` (ROMs) — `@architect`. | ✅ |
 | `.github/workflows/ci.yml` | CI : `gate.sh` puis contrôle des périmètres de branches — `@architect`. | ✅ |
 
 ## Workflow en 5 étapes

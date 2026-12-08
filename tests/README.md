@@ -226,6 +226,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
+| `mcp_rewind_state.rs` | GREEN (4 passed, 0 ignored) |
 | `mcp_ring_buffer.rs` | GREEN (3 passed, 0 ignored) |
 | `mcp_server.rs` | GREEN (10 passed, 0 ignored) |
 | `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
@@ -256,9 +257,11 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
-| `vague_workflow.rs` | GREEN (4 passed, 0 ignored) |
+| `vague_workflow.rs` | GREEN (4 passed, 1 ignored) |
 | `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
 | `w11_io_read_boundary.rs` | GREEN (4 passed, 0 ignored) |
+| `w12_sio_normal.rs` | GREEN (1 passed, 2 ignored) |
+| `w12_sio_rederive.rs` | GREEN (2 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -281,6 +284,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 99e3be3b6315023b7119d96820661d0a83c2335783d55d4b58998595567362de -->
+<!-- VERDICT:SHA256 d1fe1ec47cc956d5977a9d68abdbcee7779da314462e9463ddc595794cecc65c -->
 
 <!-- LEDGER:END -->
