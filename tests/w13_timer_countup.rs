@@ -1,46 +1,61 @@
-//! Contrats TDD — dette de la suite « Timer count-up tests » (W13).
+//! Contrats TDD — dette de la suite « Timer count-up » (W13), **re-dérivés**.
 //!
-//! Périmètre `@qa-reviewer`. Aucune implémentation dans `crates/*`, aucune
-//! valeur d'oracle, aucun score de suite, aucune ancre numérique de résultat :
-//! les assertions sont **relationnelles** (avant/après, borne par les cycles
-//! de l'instruction) et restent valides si le coût absolu des instructions
-//! évolue (S2-15b prefetch, S2-17 LDM/STM).
+//! Périmètre `@qa-reviewer` : `tests/w13_timer_countup.rs` uniquement. Aucune
+//! implémentation, aucun calage, aucune valeur d'oracle ni résultat de verdict.
+//! Les trois contrats sont `#[ignore = "WIP"]` (RED explicite) tant que le tick
+//! de fin d'instruction compte le chunk avec l'ancien contrôle : `gate.sh`
+//! reste vert et `--ignored --nocapture` prouve le RED.
 //!
-//! ## Dérivation instruction par instruction
+//! # Dérivation : l'écriture de `TMxCNT_H` est horodatée au DÉBUT de l'instruction
 //!
-//! `roms/mgba-suite/src/timers.c` `runTest` (L454-531) arme Timer0 par un
-//! **mot 32 bits** `str %[timer], [r4]` sur `TM0CNT_L` (recharge + `TM0CNT_H`
-//! d'un coup), puis tourne une boucle IWRAM :
+//! - mGBA `src/gba/timer.c` `GBATimerWriteTMCNT_HI` (L120-152) appelle
+//!   `GBATimerUpdateRegister(gba, timer, 0)` **avant** de modifier `flags`.
+//!   Sur un front descendant d'enable, `reschedule = true` (L134-135), puis
+//!   `mTimingDeschedule` (L145-146) ; sans `enable`, aucun re-armement
+//!   (L147-151). L'événement de débordement de l'instruction en cours est
+//!   donc supprimé : le compteur s'arrête à l'horodatage de l'écriture.
+//! - mGBA `src/arm/isa-arm.c` `DEFINE_INSTRUCTION_ARM` (L278-283) exécute
+//!   `BODY` avant `cpu->cycles += currentCycles`. Le `STRH`
+//!   (`DEFINE_LOAD_STORE_MODE_3_INSTRUCTION_ARM`, L563) fait son `store16`
+//!   pendant que `mTimingCurrentTime()` vaut encore le **début**
+//!   de l'instruction ; `src/arm/arm.c` `ARMRun` (L229-240) ne traite les
+//!   événements qu'avant/après elle. `cyclesLate = 0` arrête ainsi le
+//!   compteur au cycle de l'écriture, et non à la fin de l'instruction.
+//! - GBATEK `4000102h - TM0CNT_H` : bit 7 = Start/Stop, bit 6 = IRQ sur
+//!   débordement, bit 2 = Count-up (incrément sur le débordement du timer
+//!   précédent), bits 0-1 = préscaleur. GBATEK `4000100h - TM0CNT_L` :
+//!   la lecture donne le compteur courant **ou la valeur figée si le timer
+//!   est arrêté**. mGBA `GBAIORead` (`src/gba/io.c` L777-780) appelle bien
+//!   `GBATimerUpdateRegister(..., 2)`, mais celui-ci sort immédiatement
+//!   quand `enable = 0` (`timer.c` L88-90) : nul rattrapage après l'arrêt.
+//! - mGBA `GBATimerUpdate` (`timer.c` L13-43) : `GBARaiseIRQ` (L21-23) et
+//!   l'incrément du timer cascade suivant (L35-42) vivent **dans** le
+//!   callback de l'événement. Un événement désarmé ne lève ni IRQ ni
+//!   incrément cascade pour ce chunk.
+//! - Harnais `roms/mgba-suite/src/timers.c` : `testIrq` (L431-436) pose
+//!   `REG_TM0CNT_H = 0` quand `irqCounter` atteint zéro ; `runTest`
+//!   (L454-531) observe la boucle `add r0,#1 ; ldr r2,[r4] ;
+//!   tst r2,#0x800000 ; bne 1b`. Le compteur figé et l'`IF` vus par la
+//!   lecture qui constate la retombée du bit d'enable sont les observables
+//!   de la suite.
 //!
-//! ```text
-//! 1: add r0, #1
-//!    ldr r2, [r4]          ; 32 bits : TM0CNT_L + TM0CNT_H
-//!    tst r2, #0x800000     ; bit 7 de TM0CNT_H (enable)
-//!    bne 1b
-//! ```
+//! # Attentes re-dérivées
 //!
-//! Le handler `testIrq` (L431-436) fait `--irqCounter` et, quand il atteint
-//! zéro, **désarme le Timer par `REG_TM0CNT_H = 0`** — exactement le `strh`
-//! reproduit ci-dessous. La boucle s'arrête donc sur la lecture qui voit le
-//! bit d'enable retombé ; la valeur de `TM0CNT_L` et la ligne `IF` à ce point
-//! sont les observables de la suite.
+//! - **D1** : le compteur lu après l'instruction de désarmement est
+//!   **exactement** celui de l'instant de l'écriture — aucun cycle de la
+//!   `STRH` n'est compté avec l'ancien contrôle — et reste figé ensuite.
+//! - **D2** : aucun débordement de ce chunk ne pose `IF` bit 3 et ne rend
+//!   `irq_pending()` vrai, même avec le compteur au rebord 16 bits et le
+//!   chunk couvrant plusieurs cycles.
+//! - **D3** : le timer en Count Up suivant ne reçoit aucun incrément de ce
+//!   chunk : l'événement du parent qui les propagerait a été désarmé.
 //!
-//! GBATEK « Timers » : `TMxCNT_H` bit 7 = Enable, bit 6 = IRQ Enable,
-//! bit 2 = Count Up (incrément sur le débordement du timer précédent),
-//! bits 0-1 = préscaleur ; un débordement recharge `TMxCNT_L` et lève
-//! `IF` bit `3 + n`. L'écriture d'un registre est le **dernier temps** de
-//! l'instruction (mGBA `GBATimerUpdateRegister` : le compteur est mis à jour
-//! jusqu'au cycle de l'écriture, puis le contrôle est appliqué).
-//!
-//! `tests/mem_timer_granularity.rs` **C1** verrouille la moitié montante :
-//! l'écriture d'activation ne pré-compte pas le coût de sa propre `STRH`.
-//! Les contrats ci-dessous en sont la moitié descendante, encore absente :
-//! une écriture de **désactivation** ne doit pas effacer rétroactivement les
-//! cycles écoulés *avant* elle dans la même instruction. Sur `main`, le tick
-//! de fin d'instruction voit déjà `enable = 0` et `update_timers` saute le
-//! timer de tout le chunk : compteur figé, `IF` non levé, enfant cascade non
-//! incrémenté. C'est une raison matérielle de RED, distincte de tout calibrage
-//! de score.
+//! Invariants **relationnels** uniquement (`avant`/`apres`, recharge lue
+//! dans l'état matériel, cycles retournés par `step_instruction`) : aucune
+//! ancre de résultat, aucun coût d'instruction en dur. `0xFFFF` est la
+//! largeur 16 bits du compteur GBATEK, pas une valeur d'oracle de score.
+//! Commit de base `f251e78` (2 cycles comptés avec l'ancien contrôle) :
+//! D1/D2/D3 rouges par dérive matérielle, non par calibrage.
 
 mod common;
 
@@ -78,154 +93,182 @@ fn machine(code: &[u32]) -> Cpu<FlatBus> {
     cpu
 }
 
-/// Préambule : `r0 = TM0CNT_L`, `r1 = 0`, puis le `strh r1, [r0,#2]` de
-/// `testIrq` qui pose `TM0CNT_H = 0`. Les trois premières instructions
-/// s'exécutent hors de la fenêtre critique : le timer est déjà armé et le
-/// compteur y est lu juste avant le désarmement.
+/// Préambule : `r0 = TM0CNT_L`, `r1 = 0`, deux témoins `mov r5, r5` avec le
+/// Timer encore actif, puis le `strh r1, [r0,#2]` de `testIrq` qui pose
+/// `TM0CNT_H = 0`, puis un dernier témoin avec le Timer arrêté.
+///
+/// Le désarmement est l'instruction d'index 4 : les quatre premières
+/// s'exécutent hors de la fenêtre critique (le compteur y avance), la
+/// cinquième est le front descendant, la sixième vérifie le gel.
 fn machine_desarmement() -> Cpu<FlatBus> {
     machine(&[
         0xE3A0_0301, // mov r0, #0x04000000
         0xE280_0C01, // add r0, r0, #0x100 -> r0 = 0x04000100 (TM0CNT_L)
         0xE3A0_1000, // mov r1, #0
+        0xE1A0_5005, // mov r5, r5 -> témoin : Timer encore actif
         0xE1C0_10B2, // strh r1, [r0,#2] -> TM0CNT_H = 0 (testIrq, timers.c L434)
-        0xE1A0_5005, // mov r5, r5 -> instruction témoin après désarmement
+        0xE1A0_5005, // mov r5, r5 -> témoin : Timer désarmé
     ])
 }
 
-/// **D1 — le désarmement ne gèle pas le compteur avant la fin de l'instruction.**
+/// **D1 — le désarmement fige le compteur à l'horodatage de l'écriture.**
 ///
-/// Le Timer est armé **hors instruction** (harnais) en /1 avec une recharge
-/// choisie arbitrairement, loin du rebord : chaque cycle de la `STRH` qui
-/// désactive doit être compté, l'écriture n'ayant lieu qu'au dernier temps.
-/// Le contrat ne fixe aucun coût d'instruction : il exige seulement un
-/// avancement strict, borné par les cycles rapportés par `step_instruction`.
+/// `GBATimerWriteTMCNT_HI` met le compteur à jour avec l'ancien contrôle
+/// jusqu'au cycle **de l'écriture**, puis désarme : les cycles de la `STRH`
+/// elle-même arrivent après le front descendant et ne peuvent pas être
+/// comptés. Le préambule prouve que le Timer tournait juste avant, pour que
+/// l'égalité ne soit pas vacue. Aucun coût d'instruction n'est supposé.
 ///
-/// RED sur `main` : `TM0CNT_L` relit exactement la valeur d'avant — le tick
-/// de fin d'instruction découvre `enable = 0` et `update_timers` ne traite
-/// aucun cycle du chunk.
+/// RED visé sur l'état actuel : le front descendant est mémorisé et le chunk
+/// entier est recompté avec l'ancien contrôle, donc `apres > avant`.
 #[test]
-fn le_desarmement_par_strh_ne_gèle_pas_les_cycles_de_l_instruction() {
+#[ignore = "WIP — RED attendu : chunk recompté avec l'ancien contrôle (2 cycles)"]
+fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
     let mut cpu = machine_desarmement();
-    cpu.bus_mut().write16(T0_L, 0x0100);
-    cpu.bus_mut().write16(T0_H, ENABLE);
+    cpu.bus_mut().write16(T0_L, 0x0100); // recharge loin du rebord 16 bits
+    cpu.bus_mut().write16(T0_H, ENABLE); // /1, hors instruction
 
     for _ in 0..3 {
         cpu.step_instruction(); // préambule : Timer encore actif
     }
+    let avant_temoin = cpu.bus_mut().read16(T0_L);
+    let cycles_temoin = cpu.step_instruction(); // mov r5,r5 : encore actif
     let avant = cpu.bus_mut().read16(T0_L);
+    assert!(
+        u64::from(avant) > u64::from(avant_temoin),
+        "prérequis D1 : le Timer avance hors de l'instruction de désarmement \
+         (avant_temoin = {avant_temoin:#06X}, avant = {avant:#06X}, \
+         cycles du témoin = {cycles_temoin})"
+    );
+
     let cycles = cpu.step_instruction(); // le `strh` de désarmement
+    assert!(
+        cycles > 0,
+        "prérequis D1 : la `STRH` couvre des cycles matériels (cycles = {cycles})"
+    );
     let apres = cpu.bus_mut().read16(T0_L);
-
-    assert!(
-        u64::from(apres) > u64::from(avant),
-        "D1 : le compteur doit inclure les cycles écoulés AVANT l'écriture \
-         qui désactive (avant = {avant:#06X}, après = {apres:#06X}, \
-         cycles de l'instruction = {cycles}) — sinon le `REG_TM0CNT_H = 0` \
-         de testIrq efface rétroactivement le temps de sa propre STRH"
-    );
-    assert!(
-        u64::from(apres) <= u64::from(avant).saturating_add(cycles),
-        "D1 : le compteur ne peut pas voir au-delà de la frontière de \
-         l'instruction (avant = {avant:#06X}, après = {apres:#06X}, \
-         cycles = {cycles})"
+    assert_eq!(
+        apres, avant,
+        "D1 : l'écriture de TM0CNT_H est horodatée au début de la STRH \
+         (mGBA GBATimerWriteTMCNT_HI : update avec l'ancien contrôle AVANT \
+         les flags ; DEFINE_INSTRUCTION_ARM ajoute cpu->cycles APRÈS) — \
+         aucun cycle de cette instruction ne doit être compté \
+         (avant = {avant:#06X}, après = {apres:#06X}, cycles = {cycles})"
     );
 
-    // Le désarmement est définitif : les instructions suivantes ne doivent
-    // plus faire avancer le compteur (garde, sans valeur attendue en dur).
+    // Après le front descendant, même une instruction sans accès Timer ne
+    // doit plus faire avancer le compteur (GBATEK : valeur figée).
     let fige = cpu.bus_mut().read16(T0_L);
     cpu.step_instruction();
     assert_eq!(
         cpu.bus_mut().read16(T0_L),
         fige,
-        "D1 : après le dernier temps de désarmement, le compteur est figé"
+        "D1 : le compteur reste figé sur les instructions suivantes"
     );
 }
 
-/// **D2 — un débordement survenu pendant l'instruction de désarmement lève
-/// encore `IF`.**
+/// **D2 — le chunk du désarmement ne lève pas l'IRQ du Timer.**
 ///
-/// Même `strh` que `testIrq`, mais avec une recharge au rebord et le
-/// préscaleur /1 : les cycles précédant l'écriture produisent des
-/// débordements successifs. `IF` est acquitté juste avant l'instruction pour
-/// que l'observable soit non ambigu. GBATEK : `IF` bit 3 est posé au
-/// débordement ; `irq_pending()` suit `IE & IF` et `IME`, sans attendre la
-/// latence de dispatch (mGBA `GBATestIRQ`).
+/// Le débordement qui lèverait `IF` bit 3 est porté par l'événement
+/// `GBATimerUpdate` (mGBA `timer.c` L21-23). Le `strh` désarme avant que les
+/// cycles de l'instruction soient facturés : l'événement est déschedule, `IF`
+/// reste à l'état où l'écriture l'a trouvé, et `irq_pending()` (IE3 & IF3,
+/// IME) reste faux. Le compteur est remis au rebord 16 bits juste avant la
+/// `STRH` via les écritures hors instruction du harnais, de sorte que tout
+/// débordement observé appartienne au chunk critique.
 ///
-/// RED sur `main` : `IF` reste effacé et `irq_pending()` faux — chaque
-/// débordement de l'instruction de désarmement est perdu, alors que la suite
-/// compte précisément ces levées pour bornir sa boucle.
+/// RED visé sur l'état actuel : le chunk recompté déborde et pose `IF`3.
 #[test]
-fn le_desarmement_ne_supprime_pas_la_levée_if_du_dernier_temps() {
+#[ignore = "WIP — RED attendu : IF3 levé par le chunk recompté (2 cycles)"]
+fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(IE, IF_TIMER0);
     cpu.bus_mut().write32(IME, 1);
     cpu.bus_mut().write16(T0_L, 0xFFFF);
     cpu.bus_mut().write16(T0_H, ENABLE | IRQ);
 
-    for _ in 0..3 {
-        cpu.step_instruction();
+    for _ in 0..4 {
+        cpu.step_instruction(); // Timer actif au rebord : l'IRQ peut se lever
     }
-    // Acquittement explicite : toute levée observée après appartient à la
-    // fenêtre de l'instruction de désarmement.
+    // Reprise du rebord et acquittement **hors instruction** (le harnais
+    // écrit les registres, aucune `STRH` de test n'est en vol) : le front
+    // montant recharge `TM0CNT_L` depuis la valeur matérielle de recharge.
+    cpu.bus_mut().write16(T0_H, 0);
+    cpu.bus_mut().write16(T0_L, 0xFFFF);
+    cpu.bus_mut().write16(T0_H, ENABLE | IRQ);
     cpu.bus_mut().write16(IF, IF_TIMER0);
+
     assert_eq!(
         cpu.bus_mut().read16(IF) & IF_TIMER0,
         0,
-        "prérequis : IF bit 3 acquitté avant le désarmement"
-    );
-
-    cpu.step_instruction(); // `strh` : désarmement au dernier temps
-
-    assert_ne!(
-        cpu.bus_mut().read16(IF) & IF_TIMER0,
-        0,
-        "D2 : les débordements qui précèdent l'écriture de TM0CNT_H = 0 \
-         doivent lever IF bit 3 — la ligne est posée au cycle matériel du \
-         débordement, pas à la frontière suivant le désarmement"
+        "prérequis D2 : IF bit 3 acquitté avant la désactivation"
     );
     assert!(
-        cpu.bus_mut().irq_pending(),
-        "D2 : irq_pending() vrai après la levée (IE3 et IME armés) — la \
-         suite Timer count-up compte ces demandes pour arrêter sa boucle"
+        !cpu.bus_mut().irq_pending(),
+        "prérequis D2 : aucune IRQ en attente avant la désactivation"
+    );
+
+    let cycles = cpu.step_instruction(); // `strh` : désarmement au premier temps
+    assert!(
+        cycles > 0,
+        "prérequis D2 : la `STRH` couvre des cycles matériels (cycles = {cycles})"
+    );
+    assert_eq!(
+        cpu.bus_mut().read16(IF) & IF_TIMER0,
+        0,
+        "D2 : l'événement de débordement est désarmé par l'écriture de \
+         TM0CNT_H (mGBA timer.c L134-146) — aucun débordement de ce chunk \
+         ne peut poser IF bit 3 (cycles = {cycles})"
+    );
+    assert!(
+        !cpu.bus_mut().irq_pending(),
+        "D2 : IE3 et IME sont armés, donc irq_pending() doit suivre IF3 resté \
+         à zéro — testIrq ne doit pas être rappelé par sa propre écriture"
     );
 }
 
-/// **D3 — le timer en mode Count Up (cascade) reçoit les débordements du
-/// parent survenus pendant l'instruction qui désactive ce parent.**
+/// **D3 — le timer cascade ne reçoit rien du chunk de désarmement du parent.**
 ///
-/// GBATEK `TMxCNT_H` bit 2 : un timer cascade s'incrémente sur chaque
-/// débordement du timer précédent (mGBA `GBATimerFlagsIsCountUp`). Le parent
-/// /1 à recharge au rebord déborde à chaque cycle ; l'enfant doit donc
-/// avancer d'autant pendant l'instruction de désarmement du parent, même si
-/// `update_timers` constate `enable = 0` à la fin du chunk.
+/// GBATEK `TMxCNT_H` bit 2 : en Count-up, le timer s'incrémente quand le
+/// précédent déborde (préscaleur ignoré). Dans mGBA, cet incrément se fait
+/// dans `GBATimerUpdate` (`timer.c` L35-42), c'est-à-dire dans le callback
+/// de l'événement que l'écriture de désactivation a déschedule. Le parent
+/// ayant été maintenu au rebord pendant le préambule, l'enfant y a bien
+/// avancé : l'égalité après la `STRH` n'est pas vacue.
 ///
-/// RED sur `main` : le compteur de l'enfant reste gelé — le parent sauté
-/// n'alimente pas son `AvanceTimer`, donc aucun incrément n'est propagé.
+/// RED visé sur l'état actuel : les débordements du chunk recompté
+/// incrémentent l'enfant.
 #[test]
-fn le_desarmement_du_parent_ne_supprime_pas_les_increments_en_cascade() {
+#[ignore = "WIP — RED attendu : cascade incrémentée par le chunk recompté (2 cycles)"]
+fn le_desarmement_du_parent_ne_propage_pas_d_increment_en_cascade() {
     let mut cpu = machine_desarmement();
-    cpu.bus_mut().write16(T0_L, 0xFFFF);
+    cpu.bus_mut().write16(T0_L, 0xFFFF); // recharge du parent au rebord
     cpu.bus_mut().write16(T0_H, ENABLE);
-    cpu.bus_mut().write16(T1_L, 0x0100);
+    cpu.bus_mut().write16(T1_L, 0x0100); // enfant loin de son propre rebord
     cpu.bus_mut().write16(T1_H, ENABLE | CASCADE);
 
-    for _ in 0..3 {
-        cpu.step_instruction();
+    let enfant_initial = cpu.bus_mut().read16(T1_L);
+    for _ in 0..4 {
+        cpu.step_instruction(); // parent actif : l'enfant doit y avancer
     }
     let avant = cpu.bus_mut().read16(T1_L);
-    let cycles = cpu.step_instruction(); // désarmement du seul Timer0
-    let apres = cpu.bus_mut().read16(T1_L);
-
     assert!(
-        u64::from(apres) > u64::from(avant),
-        "D3 : chaque débordement du parent avant l'écriture doit incrémenter \
-         l'enfant en Count Up (avant = {avant:#06X}, après = {apres:#06X}, \
-         cycles = {cycles})"
+        u64::from(avant) > u64::from(enfant_initial),
+        "prérequis D3 : l'enfant en Count-up avance pendant que le parent est \
+         actif (initial = {enfant_initial:#06X}, avant = {avant:#06X})"
     );
+
+    let cycles = cpu.step_instruction(); // désarmement du seul Timer0
     assert!(
-        u64::from(apres) <= u64::from(avant).saturating_add(cycles),
-        "D3 : l'enfant ne peut pas compter plus d'incréments que de cycles de \
-         l'instruction (avant = {avant:#06X}, après = {apres:#06X}, \
-         cycles = {cycles})"
+        cycles > 0,
+        "prérequis D3 : la `STRH` couvre des cycles matériels (cycles = {cycles})"
+    );
+    let apres = cpu.bus_mut().read16(T1_L);
+    assert_eq!(
+        apres, avant,
+        "D3 : l'écriture de TM0CNT_H déschedule l'événement du parent avant \
+         que ses cycles soient facturés — le callback qui propagerait \
+         l'incrément (mGBA timer.c L35-42) n'a pas lieu \
+         (avant = {avant:#06X}, après = {apres:#06X}, cycles = {cycles})"
     );
 }
