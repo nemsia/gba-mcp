@@ -13,10 +13,9 @@ HLE : `Cpu::simule_dispatch_irq` (`crates/gba-cpu/src/exec.rs`) pose le bit du
 miroir `03007FF8h` et acquitte `IF` **sans exécuter le stub BIOS ni le
 dispatcher utilisateur**. Les chemins `IntrWait` / `VBlankIntrWait`
 (SWI `0x04`/`0x05`) exécutent déjà une fenêtre imbriquée réelle via
-`Cpu::execution_imbriquee`. Cette asymétrie est la dette W10 consignée dans
-`docs/roadmap/backlog-vague-w9.md` §« Dette W10 » (le fichier
-`backlog-vague-w10.md` n'est pas encore présent sur `origin/main` au moment de
-cette décision ; aucun roadmap n'est modifié ici).
+`Cpu::execution_imbriquee`. Cette asymétrie a été consignée comme dette W10 dans
+`docs/roadmap/backlog-vague-w9.md` §« Dette W10 » ; sa résolution est enregistrée
+dans `docs/roadmap/backlog-vague-w10.md` (aucun roadmap n'est modifié ici).
 
 Une tentative antérieure avait compensé l'écart de cycles par un offset plat ;
 elle a été rejetée par deux audits indépendants comme **calage empirique**
@@ -129,10 +128,10 @@ aucune horloge système, aucune génération aléatoire, aucune panique
   `PROFONDEUR_MAX_IMBRIQUEE` ainsi que l'invariant de cycles sont conservés ;
   `crates/gba-mem/src/map.rs` (`BIOS_IRQ_DISPATCH`) n'a pas été revu, aucune
   image BIOS n'ayant changé. Aucun offset plat, aucune constante d'oracle.
-- **Livraison `@qa-reviewer` :** le contrat TDD de la vague W10 a été écrit en
-  dérivant les cycles instruction par instruction, sans modifier d'assertion
-  existante ni ajouter d'`#[ignore]` ; la sonde SRAM et le verdict 14 suites
-  ont été rejoués avant/après implémentation, sans gain annoncé.
+- **Livraison `@qa-reviewer` :** le contrat TDD S9-02 couvrant la fenêtre IRQ a
+  été écrit en dérivant les cycles instruction par instruction, sans modifier
+  d'assertion existante ni ajouter d'`#[ignore]` ; la sonde SRAM et le verdict
+  14 suites ont été rejoués avant/après implémentation, sans gain annoncé.
 - **Inertie de la PR de contrat :** cette PR n'exécutait aucune instruction,
   n'armait aucune échéance, ne modifiait aucun test et ne changeait aucun
   comportement observable ; `gate.sh` et `check-doc-drift.sh` sont restés
@@ -168,7 +167,7 @@ chemin sans handler** au titre de `IntrRet`. Le contrat vert
 (`tests/cpu_halt_irq.rs`) exige que l'écart entre les deux chemins reste
 l'écart dérivé de la table `1S+nI`, qui est immuable ; ajouter l'épilogue au
 chemin `no_handler` casserait ce contrat. L'hypothèse W12 d'un déficit uniforme
-causé par `IntrRet` non exécuté est ainsi **infirmée** (voir
-`docs/roadmap/backlog-vague-w12.md`) : le déficit Normal reste ouvert et doit
-être re-dérivé instruction par instruction par `@qa-reviewer` (S9-06) avant
-toute nouvelle branche `gba-cpu`.
+causé par `IntrRet` non exécuté a ainsi été **infirmée** (voir
+`docs/roadmap/backlog-vague-w12.md`) : la re-dérivation S9-06 a été livrée par
+`@qa-reviewer`, le déficit Normal reste ouvert et aucune nouvelle branche
+`gba-cpu` n'a été fusionnée (S2-28 arrêté).
