@@ -104,6 +104,34 @@ pub trait Bus {
     /// Remet à zéro le compteur d'accès de l'instruction en cours (ADR-004 §3).
     fn reset_access_cycles(&mut self) {}
 
+    /// **Échantillonnage d'un compteur `TMxCNT_L` au point de lecture**
+    /// (W11 / S5-04, ADR-010) : cycles déjà écoulés dans l'instruction
+    /// courante **au moment où le registre est lu** (`0x0400_0100 + 4n`,
+    /// GBATEK « Timers »).
+    ///
+    /// Ces cycles sont **distincts** des waitstates de l'accès I/O : `1N + 1I`
+    /// est facturé **une seule fois** par [`Bus::take_access_cycles`], qui
+    /// consomme le compteur d'accès. La valeur retournée ici ne doit **ni**
+    /// inclure ces `1N + 1I`, **ni** être versée dans le compteur d'accès :
+    /// le temps de l'accès n'avance qu'une fois, à la frontière de fin
+    /// d'accès (mGBA `io.c` L776-L788 : `GBAIORead` puis
+    /// `GBATimerUpdateRegister(gba, n, 2, …)`).
+    ///
+    /// Cette méthode est **pure** : `&self`, aucun appel au `Scheduler`, aucun
+    /// `advance_time`, aucune mutation de l'état matériel (registre, drapeau,
+    /// file ou compteur d'accès). Un appel ne prélève pas non plus les cycles
+    /// via [`Bus::take_access_cycles`] : c'est une lecture, pas une
+    /// facturation — aucun second `advance_time` n'est autorisé.
+    ///
+    /// Implémentation par défaut : `0` — les bus sans compteurs de timers
+    /// (`FlatBus`, `TraceBus`, bus de test) gardent leur comportement et
+    /// aucun appelant existant ne change. La surcharge de `gba-mem` sera
+    /// livrée en `feat/*` (ticket S5-04).
+    fn timer_read_elapsed_cycles(&self, addr: u32) -> u64 {
+        let _ = addr;
+        0
+    }
+
     /// Ouvre une **fenêtre d'exécution imbriquée** (ticket *fenêtre
     /// imbriquée*, ADR-004 §3) : sauvegarde l'état de la fenêtre d'exécution
     /// courante, puis remet la fenêtre de travail dans l'état d'une

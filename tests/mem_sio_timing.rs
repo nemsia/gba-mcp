@@ -806,6 +806,73 @@ fn sonde_suite_sio_timing_ventile_le_journal_sram() {
     eprintln!("=== sonde W9 — suite 11 « {SONDE_SUITE_NOM} » ===");
     eprintln!("=== journal SRAM (brut) ===\n{}", journal.trim_end());
 
+    // Enrichissement W11 (S9-03) — lignes BRUTES, aucune assertion, aucun
+    // score : pour chaque scénario Normal, le titre tel qu'il apparaît dans
+    // le journal et la ligne brute qui le clôt sont imprimés avec leur
+    // position. Les signaux matériels bruts des quatre phases sont relevés
+    // séparément, sans interprétation : l'attribution manuelle d'un
+    // `Got X vs Y: FAIL` à une phase s'appuie sur ces relevés, jamais sur un
+    // compteur recalculé ni sur une valeur d'oracle figée.
+    let lignes_journal: Vec<&str> = journal.lines().collect();
+    for scenario in SCENARIOS.iter().filter(|scenario| !scenario.timed_out) {
+        let titre = format!("SIO timing test: {}", scenario.nom);
+        match lignes_journal
+            .iter()
+            .position(|ligne| *ligne == titre.as_str())
+        {
+            Some(index) => {
+                let debut = index.saturating_sub(1);
+                let fin = index.saturating_add(2).min(lignes_journal.len());
+                eprintln!(
+                    "=== W11 {} : L{} — lignes brutes {}..{} ===",
+                    scenario.nom, scenario.ligne, debut, fin
+                );
+                for (decalage, ligne) in lignes_journal[debut..fin].iter().enumerate() {
+                    eprintln!("[{:03}] {}", debut + decalage, ligne);
+                }
+            }
+            None => eprintln!("=== W11 {} : titre absent du journal ===", scenario.nom),
+        }
+    }
+
+    // Phase « achèvement SIO » : bits 7 de `SIOCNT` (Start) et de `IF` (SIO).
+    let siocnt_brut = cpu.bus_mut().read16(SIOCNT);
+    let if_brut = cpu.bus_mut().read16(IF);
+    eprintln!(
+        "=== W11 phase achèvement SIO (brut, état final) === SIOCNT={siocnt_brut:#06X} \
+         Start={} IF={if_brut:#06X} IFbit7={}",
+        u8::from(siocnt_brut & START != 0),
+        u8::from(if_brut & SIO_BIT != 0)
+    );
+    // Phase « IRQ +7 » : file d'événements et prédicats de réveil/dispatch.
+    eprintln!(
+        "=== W11 phase IRQ +7 (brut, état final) === IE={:#06X} IME={:#010X} \
+         irq_pending={} irq_dispatchable={} wake_dispatchable={} next_cycle={:?}",
+        cpu.bus_mut().read16(IE),
+        cpu.bus_mut().read32(IME),
+        u8::from(cpu.bus_mut().irq_pending()),
+        u8::from(cpu.bus_mut().irq_dispatchable()),
+        u8::from(cpu.bus_mut().wake_dispatchable()),
+        cpu.bus_mut().scheduler().next_cycle()
+    );
+    // Phase « lecture du compteur » : TM0/TM1 tels qu'ils sont en fin de suite.
+    eprintln!(
+        "=== W11 phase lecture compteur (brut, état final) === \
+         TM0CNT_L={:#06X} TM0CNT_H={:#06X} TM1CNT_L={:#06X} TM1CNT_H={:#06X}",
+        cpu.bus_mut().read16(W10_TM0_L),
+        cpu.bus_mut().read16(W10_TM0_H),
+        cpu.bus_mut().read16(W10_TM1_L),
+        cpu.bus_mut().read16(W10_TM1_H)
+    );
+    // Phase « retour » : identifiants actifs et PC final.
+    eprintln!(
+        "=== W11 phase retour (brut, état final) === suiteId={:#04X} testId={:#04X} \
+         PC={:#010X} used={used}",
+        sonde_read8(cpu.bus_mut(), SONDE_SUITE_ID),
+        sonde_read8(cpu.bus_mut(), SONDE_TEST_ID),
+        cpu.registers().pc()
+    );
+
     // Ventilation : une ligne `SIO timing test: <nom>` ouvre un scénario, la
     // ligne suivante (`Timed out: FAIL` L108 ou `Got ...: FAIL` L111) le
     // clôt. `SKIPPED` (L103) et l'absence de FAIL sont conservés tels quels.
