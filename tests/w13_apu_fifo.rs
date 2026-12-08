@@ -153,7 +153,6 @@ fn dma_immediate_vers_fifo_a() -> MemoryMap {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sound1cnt_est_notifie_au_pont_audio_dans_l_ordre_gbatek() {
     let mut bus = MemoryMap::new();
     let cycle = bus.scheduler().now();
@@ -189,7 +188,6 @@ fn sound1cnt_est_notifie_au_pont_audio_dans_l_ordre_gbatek() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn fifo_a_et_b_emettent_des_miroirs_demi_mot_canoniques() {
     let mut bus = MemoryMap::new();
     bus.write16(FIFO_A, 0x5678);
@@ -208,7 +206,6 @@ fn fifo_a_et_b_emettent_des_miroirs_demi_mot_canoniques() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn ecritures_octet_dans_fifo_a_sont_coalescees_en_un_demi_mot() {
     let mut bus = MemoryMap::new();
     bus.write8(FIFO_A, 0x78);
@@ -224,7 +221,6 @@ fn ecritures_octet_dans_fifo_a_sont_coalescees_en_un_demi_mot() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn mot_32_bits_vers_fifo_pousse_deux_echantillons_bas_puis_haut() {
     let mut bus_notifications = MemoryMap::new();
     bus_notifications.write32(FIFO_A, 0x1234_5678);
@@ -267,7 +263,6 @@ fn mot_32_bits_vers_fifo_pousse_deux_echantillons_bas_puis_haut() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn miroirs_fifo_alimentent_write_fifo_sans_cycle_ajoute() {
     assert_eq!(
         PERIODE_TM0,
@@ -312,7 +307,6 @@ fn miroirs_fifo_alimentent_write_fifo_sans_cycle_ajoute() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn dma_immediate_vers_fifo_a_alimente_aussi_le_pont_audio() {
     let mut bus_notifications = dma_immediate_vers_fifo_a();
     let mut sink = Enregistreur::default();
@@ -348,7 +342,6 @@ fn dma_immediate_vers_fifo_a_alimente_aussi_le_pont_audio() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn sound1cnt_via_le_pont_pilote_la_phase_psg() {
     // GBATEK : f = 2^24 / (16 * (2048 − x)) ; x = 1024 donne 1024 Hz, donc
     // une demi-période de 8 * (2048 − x) = 8192 cycles CPU. Aucune mesure
@@ -394,7 +387,6 @@ fn sound1cnt_via_le_pont_pilote_la_phase_psg() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn write_fifo_a_un_appelant_de_production_dans_le_pont_audio() {
     let code = sans_commentaires(&lire("crates/gba-apu/src/lib.rs"));
     // La définition `pub fn write_fifo(` ne compte pas : on exige un appel
