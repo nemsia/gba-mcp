@@ -243,6 +243,9 @@ fn garde_fous_refusent_un_gros_diff_avec_motif_interdit() {
             .arg(racine.join("scripts").join(nom))
             .current_dir(&racine)
             .env("GBA_DIFF_BASE", &base)
+            // Le processus parent peut simuler `main` via GITHUB_HEAD_REF :
+            // les garde-fous doivent lire la vraie branche du dépôt jetable.
+            .env_remove("GITHUB_HEAD_REF")
             .output();
         let Ok(sortie) = execution else {
             return;
