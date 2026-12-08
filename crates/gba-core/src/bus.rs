@@ -42,6 +42,45 @@ pub trait Bus {
     /// Écrit un mot (32 bits) à `addr`.
     fn write32(&mut self, addr: u32, value: u32);
 
+    /// **Lecture pure d'observation** d'un demi-mot à l'adresse bus `addr`
+    /// (ADR-011) : valeur actuellement détenue par la mémoire ou le registre
+    /// partagé, telle qu'un périphérique (PPU, APU) peut la consulter sans
+    /// être le propriétaire du bus.
+    ///
+    /// Cette méthode est le pendant **immuable** de [`Bus::read16`] (`&mut
+    /// self`, waitstates, effets de bord I/O) : elle n'avance pas le
+    /// [`crate::Scheduler`], ne facture ni ne consomme de cycles d'accès, ne
+    /// lève ni n'acquitte d'IRQ, ne déclenche pas de DMA, ne modifie ni
+    /// l'open bus ni le prefetch et ne touche à aucun compteur de timer.
+    /// Ce n'est **pas** un accès CPU : fetch, exécution et DMA continuent
+    /// d'emprunter [`Bus::read16`] / [`Bus::write16`] (ADR-004).
+    ///
+    /// GBATEK « Internal Memory Map » : il n'existe qu'une RAM de palette
+    /// (`05000000h-050003FFh`), qu'une VRAM (`06000000h-06017FFFh`, 96 Ko
+    /// utiles dans une fenêtre de 128 Ko) et qu'une OAM
+    /// (`07000000h-070003FFh`) ; le CPU y écrit par `strh`/`str`, le PPU doit
+    /// y lire les mêmes données au moment de composer une scanline. Ces
+    /// régions étant des bus 16 bits (GBATEK « Bus-Width »), l'observation
+    /// canonique est un demi-mot aligné sur 2 — y compris pour les registres
+    /// I/O tels que `DISPCNT` (`04000000h`). Les lectures I/O à effet de bord
+    /// (acquittement, open bus) restent l'apanage de [`Bus::read16`].
+    ///
+    /// Le consommateur reçoit `&B` avec `B: Bus` (dispatch statique) : ni
+    /// `dyn`, ni `Arc<Mutex<...>>`, aucune allocation, aucune file et aucun
+    /// pointeur stocké dans `gba-core`. La valeur retournée dérive uniquement
+    /// de l'état sérialisable du bus (ADR-001, *Time-Travel*) : deux appels
+    /// sur un état identique donnent le même résultat.
+    ///
+    /// Implémentation par défaut : `0` — les bus sans régions partagées
+    /// (`FlatBus`, bus de test) conservent strictement leur comportement et
+    /// aucun appelant existant ne change. `gba-mem` surchargera en `feat/*`
+    /// par une lecture directe de ses régions, sans passer par
+    /// [`Bus::read16`], [`Bus::tick`] ni le `Scheduler`.
+    fn raw_read16(&self, addr: u32) -> u16 {
+        let _ = addr;
+        0
+    }
+
     /// Fait avancer le **temps matériel** lié à ces accès : le bus propriétaire
     /// fait avancer son `Scheduler` et émet HBlank/VBlank/Timers/DMA (ADR-004 §1).
     ///
