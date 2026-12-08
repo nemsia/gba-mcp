@@ -816,6 +816,137 @@ impl MemoryMap {
         low | (high << 8)
     }
 
+    /// Offset d'un `TMxCNT_L` (`0x0400_0100 + 4n`, octets pair et impair) —
+    /// GBATEK « Timers ». Test sans effet de bord, partagé par l'accesseur pur
+    /// ADR-010 et par le chemin de lecture.
+    fn est_offset_compteur_timer(offset: usize) -> bool {
+        matches!(
+            offset,
+            0x100 | 0x101 | 0x104 | 0x105 | 0x108 | 0x109 | 0x10C | 0x10D
+        )
+    }
+
+    /// L'adresse désigne-t-elle un `TMxCNT_L` ? (GBATEK « Timers ».)
+    fn est_compteur_timer(addr: u32) -> bool {
+        match Self::locate(addr) {
+            Some((Region::Io, offset)) => Self::est_offset_compteur_timer(offset),
+            _ => false,
+        }
+    }
+
+    /// Cycles **déjà écoulés** dans l'instruction courante au point où un
+    /// `TMxCNT_L` est lu (W11 / S5-04, ADR-010) : `S(fetch) + (N − S)`, ou
+    /// `S(fetch) − 1` quand le prefetch ROM est actif — exactement la
+    /// dérivation du contrat W10 (`tests/mem_sio_timing.rs`), sans les
+    /// `1N + 1I` facturés une seule fois par [`Bus::take_access_cycles`].
+    ///
+    /// **Fonction pure** : `&self`, aucun appel au `Scheduler`, aucun
+    /// `advance_time`, aucune mutation de `pre_ticked`, de registre, de
+    /// drapeau IRQ ou d'échéance. Hors fenêtre d'instruction (ou pendant un
+    /// pré-fetch spéculatif), aucun cycle intra-instruction n'est à attribuer.
+    fn cycles_lecture_compteur(&self, addr: u32) -> u64 {
+        if !self.in_instruction || self.speculative || !Self::est_compteur_timer(addr) {
+            return 0;
+        }
+        let (n16, s16, n32, s32) = self.region_waits(self.exec_pc);
+        let fetch = if self.exec_thumb { s16 } else { s32 };
+        if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
+            fetch.saturating_sub(1)
+        } else {
+            let penalty = if self.exec_thumb {
+                n16.saturating_sub(s16)
+            } else {
+                n32.saturating_sub(s32)
+            };
+            fetch.saturating_add(penalty)
+        }
+    }
+
+    /// Valeur **projetée** d'un `TMxCNT_L` après `ecoules` cycles, sans effet
+    /// de bord observable (W11 / S2-27). Miroir pur de
+    /// [`Self::update_timers`] : préscaleur **absolu** (phase `timer_fraction`
+    /// alignée sur les frontières), cascade (un enfant avance sur les
+    /// débordements du parent) et repli à `0x1_0000` avec recharge — la valeur
+    /// finale est identique à celle qu'aurait produite un `advance_time` du
+    /// même chunk, mais **sans** écrire dans `io`, `timer_fraction`,
+    /// `timer_recharge_pending`, `IF`, `IE` ni dans les échéances.
+    ///
+    /// Un front d'`enable` survenu pendant l'instruction arme
+    /// `timer_recharge_pending` : comme dans `update_timers`, ce timer est
+    /// exclu du chunk — le tick de fin d'instruction consomme l'armement.
+    fn counter_projected(&self, index: usize, cycles: u64) -> u16 {
+        let maintenant = self.scheduler.now();
+        let mut avances: [Option<AvanceTimer>; 4] = [None, None, None, None];
+        let mut compteurs = [0_u16; 4];
+        for i in 0..4 {
+            let control = self.io.get(TIMER_BASE + i * 4 + 2).copied().unwrap_or(0);
+            let counter = u64::from(self.timer_counter(i));
+            let reload = u64::from(self.timer_reload[i]);
+            if control & TIMER_ENABLE == 0
+                || self.timer_recharge_pending.get(i).copied().unwrap_or(true)
+            {
+                compteurs[i] = u16::try_from(counter & 0xFFFF).unwrap_or(0);
+                continue;
+            }
+
+            // Mêmes dérivations que `update_timers` (S2-16b) : en cascade,
+            // le premier incrément et la période viennent du parent ; sinon
+            // ils viennent du préscaleur absolu du timer.
+            let (increments, premier_increment, periode) = if control & TIMER_CASCADE != 0 {
+                if i == 0 {
+                    (0_u64, 0_u64, 1_u64)
+                } else {
+                    match avances.get(i - 1).copied().flatten() {
+                        Some(parent) if parent.overflows > 0 => {
+                            let premier = parent
+                                .premier
+                                .map(|at| at.saturating_sub(maintenant))
+                                .unwrap_or(0);
+                            (parent.overflows, premier, parent.periode.max(1))
+                        }
+                        _ => (0, 0, 1),
+                    }
+                }
+            } else {
+                let prescaler = Self::timer_prescaler(control);
+                let fraction = self.timer_fraction[i] % prescaler;
+                let premier = if fraction == 0 {
+                    prescaler
+                } else {
+                    prescaler - fraction
+                };
+                let increments = if cycles >= premier {
+                    1 + (cycles - premier) / prescaler
+                } else {
+                    0
+                };
+                (increments, premier, prescaler)
+            };
+
+            let until_overflow = 0x1_0000_u64 - counter;
+            let (final_counter, overflows, periode_overflow) = if increments < until_overflow {
+                (counter + increments, 0_u64, 0_u64)
+            } else {
+                let restants = increments.saturating_sub(until_overflow);
+                let periode_inc = 0x1_0000_u64 - reload; // >= 1
+                (
+                    reload.saturating_add(restants % periode_inc),
+                    1_u64.saturating_add(restants / periode_inc),
+                    periode_inc.saturating_mul(periode),
+                )
+            };
+            compteurs[i] = u16::try_from(final_counter & 0xFFFF).unwrap_or(0);
+            let premier_overflow = premier_increment
+                .saturating_add(until_overflow.saturating_sub(1).saturating_mul(periode));
+            avances[i] = Some(AvanceTimer {
+                overflows,
+                premier: (overflows > 0).then(|| maintenant.saturating_add(premier_overflow)),
+                periode: periode_overflow,
+            });
+        }
+        compteurs.get(index).copied().unwrap_or(0)
+    }
+
     /// Écrit le compteur courant du Timer `index`.
     fn set_timer_counter(&mut self, index: usize, value: u16) {
         let offset = TIMER_BASE + index * 4;
@@ -1513,10 +1644,12 @@ impl MemoryMap {
     /// échéance** (HBlank à `ligne × 1232 + 960`, VBlank à la ligne 160,
     /// fin de trame à `228 × 1232`) — ADR-004 §1.
     ///
-    /// Granularité intra-instruction (S2-16) : les cycles déjà avancés par
-    /// une lecture de compteur **pendant** l'instruction ([`MemoryMap::advance_timer_read`])
-    /// sont décomptés ici — le total `tick` par instruction reste donc
-    /// exactement le coût de l'instruction (frontière `départ + cycles`).
+    /// Granularité intra-instruction (S2-16) : seuls les cycles réellement
+    /// avancés au milieu de l'instruction (attente `Halt`/`IntrWait`,
+    /// `tick_during_instruction`) sont décomptés ici — une lecture de
+    /// compteur est désormais **pure** (W11 / ADR-010) et n'y contribue pas.
+    /// Le total `tick` par instruction reste exactement le coût de
+    /// l'instruction (frontière `départ + cycles`).
     pub fn tick(&mut self, cycles: u64) {
         let rest = cycles.saturating_sub(self.pre_ticked);
         self.pre_ticked = 0;
@@ -1530,9 +1663,10 @@ impl MemoryMap {
     /// avance le temps **au milieu** d'une instruction (boucle d'attente
     /// `Halt` / `IntrWait` / `VBlankIntrWait`) **sans clore la fenêtre**
     /// S2-16 — contrairement à [`MemoryMap::tick`], `in_instruction` et
-    /// `pre_ticked` restent en place : les cycles d'attente s'y accumulent
-    /// (avec ceux des lectures de compteur `TMxCNT_L`) et le `tick` de fin
-    /// d'instruction ne recompte que `total − pre_ticked`. La frontière
+    /// `pre_ticked` restent en place : les cycles d'attente s'y accumulent et
+    /// le `tick` de fin d'instruction ne recompte que `total − pre_ticked`.
+    /// La lecture d'un compteur `TMxCNT_L` est pure (W11) et n'ajoute rien à
+    /// `pre_ticked` ; sa valeur est projetée depuis l'état courant. La frontière
     /// `départ + total` reste donc exacte — le total renvoyé par
     /// `step_instruction` inclut l'attente comptée **une seule fois**.
     fn tick_during_instruction(&mut self, cycles: u64) {
@@ -1541,8 +1675,9 @@ impl MemoryMap {
     }
 
     /// Cœur du passage du temps (S2-16) : séparé de [`MemoryMap::tick`] pour
-    /// être aussi appelable **au milieu** d'une instruction (lecture d'un
-    /// compteur `TMxCNT_L`).
+    /// être aussi appelable **au milieu** d'une instruction (attente
+    /// `Halt`/`IntrWait`). Les lectures de compteur ne l'appellent plus
+    /// (W11 / ADR-010).
     ///
     /// # Granularité exacte des levées (S2-16b, ADR-004 §3)
     ///
@@ -1719,43 +1854,6 @@ impl MemoryMap {
         // « due en permanence » (sinon toute `swi Halt` ultérieure rendrait la
         // main immédiatement).
         self.consume_irq_deadline(now);
-    }
-
-    /// **Granularité intra-instruction** (S2-16, ADR-004 §3) : la lecture
-    /// d'un compteur `TMxCNT_L` **pendant** une instruction doit voir les
-    /// cycles déjà écoulés de CETTE instruction. Le bus avance donc le temps
-    /// de `ecoules` (`S(fetch) + (N - S)`, ou `S(fetch) - 1` avec prefetch)
-    /// avant de servir la valeur, et mémorise ces cycles dans `pre_ticked`
-    /// pour que le tick de fin d'instruction ne les recompte pas.
-    fn advance_timer_read(&mut self, addr: u32) {
-        if !self.in_instruction || self.speculative {
-            return;
-        }
-        let compteur = match Self::locate(addr) {
-            Some((Region::Io, offset)) => {
-                // TMxCNT_L des 4 Timers (0100h/0104h/0108h/010Ch, octets pair
-                // et impair) — GBATEK « Timers ».
-                matches!(
-                    offset,
-                    0x100 | 0x101 | 0x104 | 0x105 | 0x108 | 0x109 | 0x10C | 0x10D
-                )
-            }
-            _ => false,
-        };
-        if !compteur {
-            return;
-        }
-        let fetch = self.fetch_cycles(self.exec_pc, self.exec_thumb);
-        let ecoules = if self.prefetch_enabled() && self.exec_pc >> 24 >= ROM_REGION {
-            fetch.saturating_sub(1)
-        } else {
-            fetch + self.access_penalty_cycles(self.exec_pc, self.exec_thumb)
-        };
-        if ecoules == 0 {
-            return;
-        }
-        self.pre_ticked = self.pre_ticked.saturating_add(ecoules);
-        self.advance_time(ecoules);
     }
 
     /// Pose le bit `bit` dans `IF` puis arme l'événement IRQ différé au cycle
@@ -2408,6 +2506,24 @@ impl MemoryMap {
         if offset >= IO_SIZE {
             return self.open_bus_byte(offset);
         }
+        // W11 / S2-27 — lecture **pure** d'un compteur pendant une
+        // instruction (ADR-010) : la valeur est projetée depuis l'état courant
+        // du timer avec les cycles déjà écoulés, sans avancer le Scheduler,
+        // sans écrire dans `io`/`IF`/échéances et sans toucher `pre_ticked`.
+        // Les `1N + 1I` de l'accès restent facturés une seule fois, à la
+        // frontière, par `take_access_cycles`. `read8`/`read16`/`read32` passent
+        // tous par ici, la projection est donc idempotente sur l'assemblage.
+        if Self::est_offset_compteur_timer(offset) && self.in_instruction && !self.speculative {
+            let addr = 0x0400_0000_u32 | u32::try_from(offset).unwrap_or(0);
+            let ecoules = self.cycles_lecture_compteur(addr);
+            let index = offset.saturating_sub(TIMER_BASE) / 4;
+            let compteur = self.counter_projected(index, ecoules);
+            return if offset & 1 == 0 {
+                u8::try_from(compteur & 0xFF).unwrap_or(0)
+            } else {
+                u8::try_from(compteur >> 8).unwrap_or(0)
+            };
+        }
         let slot = u16::try_from(offset & !1).unwrap_or(0);
         if matches!(offset & !1, SIOCNT_OFFSET | RCNT_OFFSET) {
             let half = self.sio_read_half(offset & !1);
@@ -2591,7 +2707,6 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 1, false);
-            self.advance_timer_read(addr);
         }
         let value = self.read8_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
@@ -2605,7 +2720,6 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 2, false);
-            self.advance_timer_read(addr);
         }
         let value = self.read16_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
@@ -2619,11 +2733,20 @@ impl Bus for MemoryMap {
         self.access_depth = self.access_depth.saturating_add(1);
         if self.access_depth == 1 && !self.speculative {
             self.note_access(addr, 4, false);
-            self.advance_timer_read(addr);
         }
         let value = self.read32_body(addr);
         self.access_depth = self.access_depth.saturating_sub(1);
         value
+    }
+
+    /// **Échantillonnage pur** d'un `TMxCNT_L` (W11 / S5-04, ADR-010) :
+    /// cycles déjà écoulés dans l'instruction courante au point de lecture.
+    /// Surcharge de l'accesseur fourni par `gba-core` (défaut `0` pour les bus
+    /// sans timers) : même dérivation que la valeur projetée par le chemin de
+    /// lecture, mais **sans mutation** — aucun `advance_time`, aucun
+    /// `take_access_cycles`, aucune écriture de registre ou d'échéance.
+    fn timer_read_elapsed_cycles(&self, addr: u32) -> u64 {
+        self.cycles_lecture_compteur(addr)
     }
 
     fn write8(&mut self, addr: u32, value: u8) {
@@ -2996,9 +3119,10 @@ impl Bus for MemoryMap {
     /// (branche, `BX`, `LDR pc`, entrée d'exception).
     ///
     /// S2-16 : ouvre aussi la fenêtre « instruction en cours » — les
-    /// lectures de compteur `TMxCNT_L` qui suivent voient l'avancement
-    /// intra-instruction ([`MemoryMap::advance_timer_read`]) et les écritures
-    /// d'`enable` arment la recharge différée ([`MemoryMap::timer_recharge_pending`]).
+    /// lectures de compteur `TMxCNT_L` qui suivent projettent l'avancement
+    /// intra-instruction ([`MemoryMap::cycles_lecture_compteur`], sans
+    /// mutation) et les écritures d'`enable` arment la recharge différée
+    /// ([`MemoryMap::timer_recharge_pending`]).
     fn set_exec_context(&mut self, pc: u32, thumb: bool) {
         self.in_instruction = true;
         let sequential = self.last_exec.is_some_and(|(prev, prev_thumb)| {
@@ -3356,5 +3480,72 @@ mod tests {
                 AudioRegisterWrite::new(0x0400_0100, 0xABCD),
             ]
         );
+    }
+
+    /// W11 / S2-27 — la projection pure d'un compteur doit être **égale**
+    /// au résultat d'un `advance_time` du même chunk (GBATEK « Timers » :
+    /// préscaleur absolu, repli `0x1_0000` + recharge), pour tout préscaleur
+    /// et toute longueur de chunk. Aucune valeur d'oracle : la référence est
+    /// le moteur de timers existant, exécuté sur une copie de l'état.
+    #[test]
+    fn projection_compteur_egale_le_tick_reel_sans_muter_le_bus() {
+        for controle in [0x80_u16, 0x81, 0x82, 0x83] {
+            let mut base = MemoryMap::new();
+            base.write16(0x0400_0100, 0xFF00);
+            base.write16(0x0400_0102, controle | 0x0040);
+            base.tick(5); // phase de préscaleur non nulle
+
+            for cycles in [0_u64, 1, 5, 58, 64, 100, 1_000, 70_000] {
+                let projetee = base.counter_projected(0, cycles);
+                let maintenant = base.scheduler().now();
+                let compteur_avant = base.timer_counter(0);
+                let fraction_avant = base.timer_fraction[0];
+
+                let mut reelle = base.clone();
+                reelle.tick(cycles);
+
+                assert_eq!(
+                    projetee,
+                    reelle.read16(0x0400_0100),
+                    "préscaleur {controle:#04X}, chunk {cycles} : projection O(1)"
+                );
+                assert_eq!(base.scheduler().now(), maintenant, "aucun temps avancé");
+                assert_eq!(base.timer_counter(0), compteur_avant, "compteur intact");
+                assert_eq!(base.timer_fraction[0], fraction_avant, "phase intacte");
+            }
+        }
+    }
+
+    /// W11 / S2-27 — cascade `TM1` : la projection suit les débordements du
+    /// parent et reste sans effet observable sur le bus appelant.
+    #[test]
+    fn projection_cascade_suit_le_parent_sans_effet_de_bord() {
+        let mut base = MemoryMap::new();
+        base.write16(0x0400_0100, 0xFF00);
+        base.write16(0x0400_0102, 0x80 | 0x40); // TM0 /1 + IRQ
+        base.write16(0x0400_0104, 0x0010);
+        base.write16(0x0400_0106, 0x80 | 0x04); // TM1 cascade
+
+        for cycles in [0_u64, 1, 255, 256, 257, 1_000, 70_000] {
+            let projetees = [
+                base.counter_projected(0, cycles),
+                base.counter_projected(1, cycles),
+            ];
+            let if_avant = base.read16(0x0400_0202);
+            let maintenant = base.scheduler().now();
+            let prochaine = base.scheduler().next_cycle();
+
+            let mut reelle = base.clone();
+            reelle.tick(cycles);
+
+            assert_eq!(
+                projetees,
+                [reelle.read16(0x0400_0100), reelle.read16(0x0400_0104)],
+                "cascade, chunk {cycles} : projection des 2 compteurs"
+            );
+            assert_eq!(base.read16(0x0400_0202), if_avant, "IF intact");
+            assert_eq!(base.scheduler().now(), maintenant, "temps intact");
+            assert_eq!(base.scheduler().next_cycle(), prochaine, "échéance intacte");
+        }
     }
 }
