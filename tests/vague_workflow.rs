@@ -122,7 +122,6 @@ fn diff_avec_motif_interdit(motif: &str) -> String {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn garde_fous_refusent_un_gros_diff_avec_motif_interdit() {
     let racine = std::env::temp_dir().join(format!("gba-w12-garde-fous-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&racine);
@@ -244,6 +243,9 @@ fn garde_fous_refusent_un_gros_diff_avec_motif_interdit() {
             .arg(racine.join("scripts").join(nom))
             .current_dir(&racine)
             .env("GBA_DIFF_BASE", &base)
+            // Le processus parent peut simuler `main` via GITHUB_HEAD_REF :
+            // les garde-fous doivent lire la vraie branche du dépôt jetable.
+            .env_remove("GITHUB_HEAD_REF")
             .output();
         let Ok(sortie) = execution else {
             return;
