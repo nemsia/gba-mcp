@@ -1,7 +1,7 @@
 # ADR-009 : Contrat de fenêtre d'IRQ matérielle pour `Halt` (W10)
 
 - **Date :** 2026-12-07
-- **Statut :** Accepté
+- **Statut :** Accepté — amendé le 2026-12-08 (chemin IRQ sans handler, voir §« Amendement du 2026-12-08 »)
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-core` (contrat, cette PR), `gba-cpu` et `gba-mem` (implémentation future, hors de cette PR), `tests/` (contrat de cycles TDD de `@qa-reviewer`)
 
@@ -130,3 +130,32 @@ aucune horloge système, aucune génération aléatoire, aucune panique
 - **Inertie :** cette PR n'exécute aucune instruction, n'arme aucune échéance,
   ne modifie aucun test et ne change aucun comportement observable ; `gate.sh`
   et `check-doc-drift.sh` doivent rester verts à verdict inchangé.
+
+## Amendement du 2026-12-08 — clarification du chemin IRQ sans handler
+
+Cet amendement est purement documentaire : il ne modifie ni le contrat
+`gba-core`, ni le code de `gba-cpu`/`gba-mem`, ni aucune assertion dans
+`tests/`. La description matérielle du §3 reste valable : la fenêtre IRQ
+réelle exécute bien `IntrMain` et le stub BIOS restaure les registres
+empilés. La précision porte sur **deux épilogues distincts**.
+
+Dans la ROM épinglée (`suite.gba`), la branche `no_handler` de
+`InterruptDispatcher.s` L66-L71 acquitte `IF` puis se termine par
+`mov pc,lr` vers `irqBase+8` : le chemin **sans handler** retourne donc
+directement au stub BIOS sans traverser `IntrRet` (L96-L110). Celui-ci
+n'est joignable que depuis `got_handler`, qui pose `adr lr,IntrRet` avant
+`bx r2`. Le journal `/tmp/opencode/w12-trace-sio.log` confirme les deux
+topologies : la fenêtre SIO (`IF=0x0080`) passe par `IntrMain` puis revient à
+`irqBase+8/+9`, tandis que la fenêtre Timer1 (`IF=0x0010`) traverse
+`IntrRet` avant ce même retour.
+
+Corollaire normatif : **aucun cycle n'est à facturer artificiellement sur le
+chemin sans handler** au titre de `IntrRet`. Le contrat vert
+`ecart_des_deux_chemins_egale_lecart_de_la_table`
+(`tests/cpu_halt_irq.rs`) exige que l'écart entre les deux chemins reste
+l'écart dérivé de la table `1S+nI`, qui est immuable ; ajouter l'épilogue au
+chemin `no_handler` casserait ce contrat. L'hypothèse W12 d'un déficit uniforme
+causé par `IntrRet` non exécuté est ainsi **infirmée** (voir
+`docs/roadmap/backlog-vague-w12.md`) : le déficit Normal reste ouvert et doit
+être re-dérivé instruction par instruction par `@qa-reviewer` (S9-06) avant
+toute nouvelle branche `gba-cpu`.
