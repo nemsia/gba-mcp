@@ -201,6 +201,18 @@ const SRAM_BASE: u32 = 0x0E00_0000;
 /// échéance.
 const PAS_MAX_BLOCAGE_CPU: usize = 0x1_0000 + 16;
 
+/// **Capacité de la file de miroirs audio** (ADR-007 §2, GBATEK « Timers » /
+/// « Sound » / « DMA ») : un inventaire complet des registres notifiés par
+/// `MemoryMap::note_audio_io_write` tient dans la file — 4 timers × 2
+/// registres (`TMnCNT_L`/`TMnCNT_H`), 3 registres `SOUND1CNT_L/H/X` et
+/// 2 FIFO × 2 demi-mots. La borne est **structurelle** : aucune mesure de
+/// performance, aucune valeur de verdict. Au-delà de cet inventaire, le
+/// miroir le plus ancien est écarté au profit du plus récent, comme un
+/// registre matérialise la dernière écriture reçue ; aucun miroir n'est
+/// fabriqué, l'ordre d'émission est préservé. Le stockage est réservé une
+/// fois à la construction et conservé par le drain (pas de cycle propre).
+const CAPACITE_MIROIRS_AUDIO: usize = 4 * 2 + 3 + 2 * 2;
+
 /// Régions physiques mappées.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Region {
@@ -339,7 +351,9 @@ pub struct MemoryMap {
     /// connaît aucun consommateur : la file est un champ de l'état matériel
     /// **sérialisé** (ADR-001 Time-Travel — aucun `serde(skip)`), sans `dyn`
     /// ni pointeur. Aucune échéance du `Scheduler` n'est touchée : le miroir
-    /// n'est qu'une copie d'une écriture déjà comptabilisée.
+    /// n'est qu'une copie d'une écriture déjà comptabilisée. Pré-allouée à
+    /// [`CAPACITE_MIROIRS_AUDIO`], bornée à l'émission, vidée en place par le
+    /// drain (S4-08/W14).
     #[serde(default)]
     audio_writes: VecDeque<AudioRegisterWrite>,
     /// Adresse canonique du dernier miroir issu d'un accès **octet** en
@@ -601,7 +615,7 @@ impl MemoryMap {
             dma: std::array::from_fn(|_| DmaState::default()),
             dma_service: None,
             open_bus: 0,
-            audio_writes: VecDeque::new(),
+            audio_writes: VecDeque::with_capacity(CAPACITE_MIROIRS_AUDIO),
             audio_byte_addr: None,
             // Aucun transfert SIO en cours au démarrage (S2-24).
             sio_token: None,
@@ -3317,6 +3331,13 @@ impl Bus for MemoryMap {
     /// le défaut no-op du trait : aucun bus de test n'est affecté, seul
     /// `MemoryMap` possède cette file.
     fn note_audio_write(&mut self, write: AudioRegisterWrite) {
+        // Borne structurelle (ADR-007 §2) : la file est pré-allouée à la
+        // construction ; avant chaque ajout on retire le miroir le plus
+        // ancien si l'inventaire est complet. Aucune allocation, aucun cycle,
+        // aucune adresse fabriquée — la borne ne trie pas les écritures.
+        if self.audio_writes.len() >= CAPACITE_MIROIRS_AUDIO {
+            let _ = self.audio_writes.pop_front();
+        }
         self.audio_writes.push_back(write);
     }
 
@@ -3325,9 +3346,11 @@ impl Bus for MemoryMap {
     /// ne touche ni au `Scheduler`, ni aux compteurs de timers, ni aux
     /// waitstates — c'est une simple consommation d'état.
     fn drain_audio_writes<S: AudioWriteSink>(&mut self, sink: &mut S) {
-        let ecritures = std::mem::take(&mut self.audio_writes);
+        // Le drain vide la file **en place** : le stockage pré-alloué survit
+        // à chaque consommation (aucun `std::mem::take`, aucune réallocation)
+        // et chaque miroir n'est livré qu'une fois, dans l'ordre d'émission.
         self.audio_byte_addr = None;
-        for ecriture in ecritures {
+        while let Some(ecriture) = self.audio_writes.pop_front() {
             sink.accept_audio_write(ecriture);
         }
     }
