@@ -2018,6 +2018,19 @@ impl MemoryMap {
         std::mem::take(&mut self.pending)
     }
 
+    /// Consomme les événements en attente dans l'ordre d'émission (FIFO),
+    /// sans allocation : la capacité du tampon interne est conservée.
+    ///
+    /// Complément de [`Self::drain_events`] pour un appelant qui possède le
+    /// bus et observe les levées à la frontière d'une instruction. Les
+    /// événements sont ceux déjà émis par l'ordonnanceur : aucun cycle n'est
+    /// avancé et [`Scheduler`], IRQ, DMA, timers et waitstates sont intacts.
+    pub fn pour_chaque_evenement<F: FnMut(Event)>(&mut self, mut consommer: F) {
+        for evenement in self.pending.drain(..) {
+            consommer(evenement);
+        }
+    }
+
     /// Registre 16 bits DMA (`CNT_L`, `CNT_H`).
     fn dma_control16(&self, offset: usize) -> u16 {
         let low = u16::from(self.io.get(offset).copied().unwrap_or(0));
