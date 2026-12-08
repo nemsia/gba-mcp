@@ -112,16 +112,23 @@ trois fois de suite, le dispatch s'arrête et l'on escalade vers `@architect`
 ## Livraison W11 — gain structurel, score inchangé
 
 La lecture de `TMxCNT_L` est désormais une projection pure : le contrat
-`Bus::timer_read_elapsed_cycles` fournit les cycles déjà écoulés sans mutation,
-le chemin de lecture n'appelle plus `advance_time` ni n'ajoute à `pre_ticked`,
-et `take_access_cycles` reste l'unique facturation de l'accès I/O. Les quatre
+`Bus::timer_read_elapsed_cycles` garde son défaut neutre dans `gba-core` et sa
+surcharge est définie dans `gba-mem`, où elle délègue au helper partagé
+`cycles_lecture_compteur`. C'est ce helper que `io_read8` appelle directement
+pour échantillonner la valeur à la frontière de fin d'accès : même dérivation
+des cycles déjà écoulés dans les deux chemins, sans double facturation. Le
+chemin de lecture n'appelle plus `advance_time` ni n'ajoute à `pre_ticked`, et
+`take_access_cycles` reste l'unique facturation de l'accès I/O. Les quatre
 contrats `WIP` sont réarmés et verts ; la projection est vérifiée contre un tick
 réel par des tests unitaires du bus.
 
-Le verdict 14 suites est strictement identique à celui d'avant la vague :
-aucune suite en régression, aucun point gagné. La table générée depuis les deux
-journaux réels consigne cette égalité ; aucun gain n'est reconstitué, aucune
-valeur n'est recopiée ici.
+Le verdict 14 suites est inchangé en points : aucune suite en régression, aucun
+point gagné. La référence d'avant la PR A #125 utilisait le dénominateur de W10,
+où les quatre scénarios Multi étaient encore évalués ; après la PR A, ces
+scénarios sont `SKIPPED` pour timeout matériel (`doResult` de `sio-timing.c`),
+ce qui fait basculer le dénominateur. C'est un effet du harnais, ni un gain ni
+une perte de points ; la table générée depuis les deux journaux réels le
+consigne, sans valeur recopiée ici ni gain reconstitué.
 
 ## Dette W12 — chemin SIO Normal
 
