@@ -1,9 +1,9 @@
 # ADR-009 : Contrat de fenêtre d'IRQ matérielle pour `Halt` (W10)
 
 - **Date :** 2026-12-07
-- **Statut :** Accepté — amendé le 2026-12-08 (chemin IRQ sans handler, voir §« Amendement du 2026-12-08 »)
+- **Statut :** Accepté — amendé le 2026-12-08 (chemin IRQ sans handler, voir §« Amendement du 2026-12-08 ») — livré
 - **Auteur :** `@architect`
-- **Crates impactés :** `gba-core` (contrat, cette PR), `gba-cpu` et `gba-mem` (implémentation future, hors de cette PR), `tests/` (contrat de cycles TDD de `@qa-reviewer`)
+- **Crates impactés :** `gba-core` (contrat S5-03 de cette PR), `gba-cpu` et `gba-mem` (exécution livrée en W10 par S2-26 ; amendement documentaire livré en W12, S2-28 arrêté sans code), `tests/` (contrat de cycles TDD de `@qa-reviewer`)
 
 ## Contexte
 
@@ -27,10 +27,13 @@ special-casing de la suite de référence.
 
 Le trait `Bus` définit déjà la *portée* d'une fenêtre imbriquée
 (`enter_nested_execution` / `exit_nested_execution`, ADR-004 §3), et le
-`Scheduler` fournit l'unique horloge partagée. Il manque la **description
-matérielle des points de passage** que le CPU doit suivre pour exécuter cette
-fenêtre, afin que QA puisse écrire le contrat de cycles avant l'implémentation
-et que `@dev-core` n'ait pas à deviner ni à modifier le contrat.
+`Scheduler` fournit l'unique horloge partagée. À cette date, il manquait la
+**description matérielle des points de passage** que le CPU devait suivre pour
+exécuter cette fenêtre, afin que QA puisse écrire le contrat de cycles avant
+l'implémentation et que `@dev-core` n'ait pas à deviner ni à modifier le
+contrat. Ce contrat a été livré (S5-03, PR #120) ; l'exécution a suivi en W10
+(S2-26) et la topologie des épilogues a été amendée en W12, sans altérer le
+contrat.
 
 ## Décision
 
@@ -67,11 +70,14 @@ pub trait Bus {
 ```
 
 Les items sont ré-exportés à la racine (`gba_core::{IrqWindow, IrqRegister,
-IRQ_VECTOR_ADDR, …}`). Le défaut est purement descriptif et n'est appelé par
-aucun code existant : `MemoryMap`, `StubBus`, `TestBus` et `BusReveil` restent
-inchangés, `cargo check`, `cargo test`, `gate.sh` et le verdict 14 suites ne
-bougent pas. Un bus qui charge une image BIOS différente pourra surcharger
-l'accesseur sans toucher au CPU ; la généricité statique `<B: Bus>` reste
+IRQ_VECTOR_ADDR, …}`). Le défaut est purement descriptif : à la livraison du
+contrat, il n'était appelé par aucun code existant ; depuis la livraison W10
+(S2-26), `crates/gba-cpu/src/exec.rs` consulte l'accesseur. `MemoryMap`,
+`StubBus`, `TestBus` et `BusReveil` restent inchangés ; `cargo check`,
+`cargo test`, `gate.sh` et le verdict 14 suites n'ont pas bougé à la livraison
+du contrat, sans gain annoncé. Un bus qui charge une image BIOS différente
+pourra surcharger l'accesseur sans toucher au CPU ; la généricité statique
+`<B: Bus>` reste
 respectée, aucun `dyn Bus`, aucun `Arc<Mutex<…>>`.
 
 ### 3. Sémantique GBATEK et frontières de responsabilité
@@ -89,13 +95,13 @@ sont des instructions ordinaires de la fenêtre et ne font pas partie de
   dérivée de sa source (`hle-bios.s::irqBase`, `InterruptDispatcher.s::IntrMain`,
   tables waitstates GBATEK) et verrouillée dans `tests/`. Le contrat
   `gba-core` ne fournit que les points de passage et les registres à observer.
-- **`@dev-core`** possède l'exécution : dans `gba-cpu`, faire tourner la
-  fenêtre réelle au lieu de `simule_dispatch_irq` sur le chemin `Halt`, avec la
+- **`@dev-core`** possède l'exécution, livrée en W10 par S2-26 : dans `gba-cpu`,
+  la fenêtre réelle remplace `simule_dispatch_irq` sur le chemin `Halt`, avec la
   paire `enter`/`exit_nested_execution` existante, la garde de profondeur et la
   comptabilité `t1 − t0 == cycles`. Dans `gba-mem`, le stub BIOS déjà présent
-  (`BIOS_IRQ_DISPATCH`) reste la source des instructions exécutées ; une
-  surcharge de `irq_window` n'est nécessaire que si une image BIOS réelle est
-  chargée.
+  (`BIOS_IRQ_DISPATCH`) reste la source des instructions exécutées ; aucune
+  surcharge de `irq_window` n'a été nécessaire, aucune image BIOS réelle n'ayant
+  été chargée.
 
 ### 4. Compatibilité Time-Travel et absence de dépendance circulaire
 
@@ -111,25 +117,26 @@ aucune horloge système, aucune génération aléatoire, aucune panique
 
 ## Conséquences
 
-- **Avantages :** contrat d'abord — QA peut écrire le décompte dérivé avant
-  l'implémentation ; `@dev-core` dispose d'une cible stable (adresses et
+- **Avantages :** contrat d'abord — QA a écrit le décompte dérivé avant
+  l'implémentation ; `@dev-core` a disposé d'une cible stable (adresses et
   registres) sans toucher à `gba-core` ; l'asymétrie `Halt` / `IntrWait` est
   rendue explicite au niveau du contrat ; compatibilité Time-Travel préservée.
-- **Contraintes pour `@dev-core` (hors de cette PR) :** dans
-  `crates/gba-cpu/src/exec.rs`, remplacer le chemin `simule_dispatch_irq`
-  utilisé par `attente_reveil`/`exec_swi` pour le SWI `0x02` par l'exécution
-  de la fenêtre matérielle (réutiliser `execution_imbriquee` ou une variante
-  dédiée), lire les points de passage via `self.bus.irq_window()`, conserver
-  la garde `PROFONDEUR_MAX_IMBRIQUEE` et l'invariant de cycles ; revoir
-  `crates/gba-mem/src/map.rs` (`BIOS_IRQ_DISPATCH`) uniquement si l'image BIOS
-  change. Aucun offset plat, aucune constante d'oracle.
-- **Contraintes pour `@qa-reviewer` :** écrire le contrat TDD de la vague W10
-  en dérivant les cycles instruction par instruction, sans modifier
-  d'assertion existante ni ajouter d'`#[ignore]` ; rejouer la sonde SRAM et le
-  verdict 14 suites avant/après implémentation.
-- **Inertie :** cette PR n'exécute aucune instruction, n'arme aucune échéance,
-  ne modifie aucun test et ne change aucun comportement observable ; `gate.sh`
-  et `check-doc-drift.sh` doivent rester verts à verdict inchangé.
+- **Livraison `@dev-core` (W10 / S2-26, hors de cette PR de contrat) :** dans
+  `crates/gba-cpu/src/exec.rs`, le chemin `simule_dispatch_irq` utilisé par
+  `attente_reveil`/`exec_swi` pour le SWI `0x02` a été remplacé par l'exécution
+  de la fenêtre matérielle via `execution_imbriquee`, les points de passage
+  sont lus par `self.bus.irq_window()`, et la garde
+  `PROFONDEUR_MAX_IMBRIQUEE` ainsi que l'invariant de cycles sont conservés ;
+  `crates/gba-mem/src/map.rs` (`BIOS_IRQ_DISPATCH`) n'a pas été revu, aucune
+  image BIOS n'ayant changé. Aucun offset plat, aucune constante d'oracle.
+- **Livraison `@qa-reviewer` :** le contrat TDD de la vague W10 a été écrit en
+  dérivant les cycles instruction par instruction, sans modifier d'assertion
+  existante ni ajouter d'`#[ignore]` ; la sonde SRAM et le verdict 14 suites
+  ont été rejoués avant/après implémentation, sans gain annoncé.
+- **Inertie de la PR de contrat :** cette PR n'exécutait aucune instruction,
+  n'armait aucune échéance, ne modifiait aucun test et ne changeait aucun
+  comportement observable ; `gate.sh` et `check-doc-drift.sh` sont restés
+  verts à verdict inchangé. Les livraisons W10 et W12 n'ont pas annoncé de gain.
 
 ## Amendement du 2026-12-08 — clarification du chemin IRQ sans handler
 
@@ -138,6 +145,12 @@ Cet amendement est purement documentaire : il ne modifie ni le contrat
 `tests/`. La description matérielle du §3 reste valable : la fenêtre IRQ
 réelle exécute bien `IntrMain` et le stub BIOS restaure les registres
 empilés. La précision porte sur **deux épilogues distincts**.
+
+**État livré :** la fenêtre IRQ est en place depuis W10 (exécution S2-26) ;
+W12 a livré sa caractérisation contractuelle et documentaire (S9-04, S9-06,
+S5-05), sans reprendre le modèle de cycles : S2-28 (« facturation de l'étape
+manquante ») est arrêté / escaladé, aucune branche `gba-cpu` n'a été fusionnée
+et aucun gain n'est annoncé. Le déficit Normal reste ouvert.
 
 Dans la ROM épinglée (`suite.gba`), la branche `no_handler` de
 `InterruptDispatcher.s` L66-L71 acquitte `IF` puis se termine par
