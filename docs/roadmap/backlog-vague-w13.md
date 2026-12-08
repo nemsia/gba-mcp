@@ -46,7 +46,7 @@ merge-commit**.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-02** | W13 | **Contrats RED pont ADR-007 vers FIFO Direct Sound** : écritures `SOUND1CNT_*` et données `0x040000A0`/`0x040000A4`, y compris via DMA, jusqu'à `Apu::write_fifo` | `@qa-reviewer` | `test/w13-apu-contracts` · `test-w13-apu` | `tests/w13_apu_fifo.rs` | GBATEK, ADR-007 ; implémentation : pont étendu cadré après la porte A | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
-| **W13-03** | W13 | **Contrats RED dette Timer count-up** : dériver instruction par instruction le comportement manquant depuis GBATEK/mGBA et `tests/mem_timer_granularity.rs` | `@qa-reviewer` | `test/w13-countup-contracts` · `test-w13-countup` | `tests/w13_timer_countup.rs` | GBATEK, sources mGBA, harnais de timings ; aucun code avant la porte A | Contrats WIP déposés, preuve RED journalisée ; seul ticket de cycles de la vague |
+| **W13-03** | W13 | **Contrats RED dette Timer count-up** : dériver instruction par instruction le comportement manquant depuis GBATEK/mGBA et `tests/mem_timer_granularity.rs` | `@qa-reviewer` | `test/w13-countup-contracts` · `test-w13-countup` | `tests/w13_timer_countup.rs` | GBATEK, sources mGBA, harnais de timings ; aucun code avant la porte A | ✅ LIVRÉ — dérive mGBA horodatage début d'instruction, premier correctif rejeté (−12), contrats re-dérivés, verdict restauré sans gain ni régression |
 | **W13-04** | W13 | **Contrats RED cas limites Misc edge case** : verrouiller les cas de la suite Misc, dérivés de GBATEK et du harnais `roms/mgba-suite/src/misc.c` si présent | `@qa-reviewer` | `test/w13-misc-contracts` · `test-w13-misc` | `tests/w13_misc_edge.rs` | GBATEK, harnais local ; reste hors cycles | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-05** | W13 | **Contrats RED robustesse CLI** : refuser `--rom --trace` comme nom de ROM et signaler une erreur d'écriture par un code de retour non nul | `@qa-reviewer` | `test/w13-cli-contracts` · `test-w13-cli` | `tests/w13_cli_args.rs` | ADR-002, `crates/gba-cli/src/lib.rs` ; implémentation ultérieure `@dev-core` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
 | **W13-06** | W13 | **Contrats RED cas MCP supplémentaires** : débordement du RingBuffer, désassemblage d'opcodes inconnus, aller-retour de sérialisation d'une session riche | `@qa-reviewer` | `test/w13-mcp-extra-contracts` · `test-w13-mcp-extra` | `tests/w13_mcp_extra.rs` | ADR-001, gardes de `tests/mcp_server.rs` et `tests/mcp_disassembler.rs` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
@@ -145,6 +145,21 @@ ils ne valent ni livraison ni fusion.
   matérielles.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague ; aucune branche arrêtée n'est fusionnée.
+
+## Count-up W13-03
+
+Le premier correctif comptait tout le chunk avec l'ancien contrôle
+`timer_disable_pending` : le verdict a régressé sur count-up et Timer IRQ, et
+ce correctif a été rejeté sans ajustement empirique. La dérive mGBA a établi
+que `GBATimerWriteTMCNT_HI` met le compteur à jour avant de modifier les flags,
+et que l'écriture est horodatée au début de l'instruction : le timer est
+désarmé avant facturation. Les contrats D1/D2/D3 ont alors été re-dérivés —
+compteur figé, aucun `IF`, aucune cascade — et l'implémentation corrigée en
+conséquence.
+
+L'orchestrateur a rejoué le verdict : état restauré, sans gain ni régression,
+PC stable. W13-03 reste le seul ticket de cycles de la vague ; aucun score
+n'est annoncé ici, ni dans un libellé de gate.
 
 **Phrase de cadrage pour la suite :** poser d'abord le contrat neutre de
 W13-08, puis arbitrer W13-01/W13-02/W13-10 sur ce contrat avant toute
