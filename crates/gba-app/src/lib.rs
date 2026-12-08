@@ -41,6 +41,39 @@ use gba_ppu::Ppu;
 #[cfg(not(test))]
 mod gui;
 
+/// Source des données vidéo observées par le PPU (ADR-011).
+///
+/// Deux sources seulement, toutes deux sans copie des régions ni cycle ajouté :
+/// le bus partagé possédé par l'hôte (implémentation blanket pour tout
+/// [`Bus`], lecture par `raw_read16`) et le bus vidéo interne du PPU pour le
+/// chemin headless déterministe ([`VideoLocale`]). Le rendu reste ainsi une
+/// seule opération [`Ppu::render_scanline_from`] — ou son équivalent local
+/// zéro-allocation — quel que soit le propriétaire du bus.
+pub trait SourceVideo {
+    /// Compose la ligne `y` dans le framebuffer pré-alloué du PPU.
+    fn composer(&self, ppu: &mut Ppu, y: u16);
+}
+
+impl<B: Bus> SourceVideo for B {
+    fn composer(&self, ppu: &mut Ppu, y: u16) {
+        let _ = ppu.render_scanline_from(y, self);
+    }
+}
+
+/// Source vidéo du chemin headless : le bus vidéo déjà possédé par le PPU.
+///
+/// Marqueur sans état, sans allocation : l'hôte possède le bus partagé dans
+/// la boucle de production (ADR-011), tandis que `advance_cycles` reste un
+/// shim déterministe pour les contrats et le pilotage MCP sans ROM.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VideoLocale;
+
+impl SourceVideo for VideoLocale {
+    fn composer(&self, ppu: &mut Ppu, y: u16) {
+        let _ = ppu.render_scanline_local(y);
+    }
+}
+
 /// Noyau applicatif déterministe.
 ///
 /// État complet sérialisable pour le mode Time-Travel : unité de rendu, reste
@@ -121,10 +154,13 @@ impl App {
     /// une scanline est conservé tel quel pour être repris à l'appel suivant
     /// — ni perte, ni double comptage, aucun amorçage.
     ///
-    /// Chaque scanline acquise rend sa ligne via `Ppu::render_scanline`
-    /// lorsqu'elle est visible (`y < VISIBLE_SCANLINES`). Les lignes
-    /// `y >= VISIBLE_SCANLINES` sont des lignes de HBlank/VBlank : elles font
-    /// progresser la frame mais ne touchent pas au framebuffer (GBATEK).
+    /// Chaque scanline acquise rend sa ligne via [`App::on_hblank`] sur la
+    /// [`VideoLocale`] lorsqu'elle est visible (`y < VISIBLE_SCANLINES`) : le
+    /// PPU compose depuis son bus vidéo par `raw_read16`, sur la pile, sans
+    /// allocation ni cycle. Les lignes `y >= VISIBLE_SCANLINES` sont des lignes
+    /// de HBlank/VBlank : elles font progresser la frame mais ne touchent pas
+    /// au framebuffer (GBATEK). Le chemin de production, lui, est piloté par
+    /// les événements du bus partagé (ADR-011).
     pub fn advance_cycles(&mut self, cycles: u64) {
         let disponible = self.cycle_remainder.saturating_add(cycles);
         let scanlines = disponible / CYCLES_PER_SCANLINE;
@@ -147,7 +183,7 @@ impl App {
             self.scanline = SCANLINES_PER_FRAME - 1;
         }
         if self.scanline < VISIBLE_SCANLINES {
-            let _ = self.ppu.render_scanline(self.scanline);
+            self.on_hblank(&VideoLocale);
         }
         self.scanline = self.scanline.saturating_add(1);
         if self.scanline >= SCANLINES_PER_FRAME {
@@ -160,25 +196,45 @@ impl App {
     /// consomme un événement du `Scheduler`, il le transmet ici avec le bus.
     ///
     /// Seul `Event::HBlankStart` (fin des 960 cycles de dessin, GBATEK)
-    /// déclenche le rendu : les autres événements sont ignorés, sans cycle
-    /// ajouté ni accès au bus. Le bus est transmis par référence immuable :
-    /// le PPU ne peut y lire que par `raw_read16`, jamais par `read16`.
+    /// déclenche le rendu ; `Event::FrameComplete` ne fait que comptabiliser
+    /// la frame et réinitialiser l'indice de ligne. Aucun autre événement
+    /// n'est traité, sans cycle ajouté ni accès au bus. Le bus est transmis
+    /// par référence immuable : le PPU ne peut y lire que par `raw_read16`,
+    /// jamais par `read16`.
     #[allow(dead_code)] // hook d'hôte : inutilisé quand le noyau est inclus comme module de test
     pub fn on_event<B: Bus>(&mut self, event: Event, bus: &B) {
-        if event == Event::HBlankStart {
-            self.on_hblank(bus);
+        match event {
+            Event::HBlankStart => {
+                // GBATEK : fin des 960 cycles de HDraw de la ligne courante.
+                // On rend avant de l'incrémenter, puis on boucle à 228 sans
+                // débordement. Aucun cycle n'est avancé ici : l'hôte ne fait
+                // qu'observer une levée déjà émise par l'ordonnanceur.
+                self.on_hblank(bus);
+                let suivante = self.scanline.saturating_add(1);
+                self.scanline = if suivante >= SCANLINES_PER_FRAME {
+                    0
+                } else {
+                    suivante
+                };
+            }
+            Event::FrameComplete => {
+                // Fin de trame : aucun rendu, un seul comptage de frame.
+                self.scanline = 0;
+                self.frame_count = self.frame_count.saturating_add(1);
+            }
+            _ => {}
         }
     }
 
-    /// Rend la scanline courante depuis le bus partagé (ADR-011).
+    /// Rend la scanline courante depuis la source vidéo transmise (ADR-011).
     ///
     /// Les lignes de VBlank/HBlank (`y >= VISIBLE_SCANLINES`) ne touchent pas
     /// au framebuffer (GBATEK). Aucune allocation : le PPU compose dans un
-    /// tableau sur la pile et écrit dans son framebuffer pré-alloué.
-    #[allow(dead_code)] // hook d'hôte : inutilisé quand le noyau est inclus comme module de test
-    pub fn on_hblank<B: Bus>(&mut self, bus: &B) {
+    /// tableau sur la pile et écrit dans son framebuffer pré-alloué. Le bus
+    /// est toujours observé par référence immuable : aucun tick, aucune IRQ.
+    pub fn on_hblank<S: SourceVideo>(&mut self, source: &S) {
         if self.scanline < VISIBLE_SCANLINES {
-            let _ = self.ppu.render_scanline_from(self.scanline, bus);
+            source.composer(&mut self.ppu, self.scanline);
         }
     }
 
@@ -212,9 +268,10 @@ impl App {
     /// Ouvre la fenêtre desktop et boucle sur ses événements (S3-06, W6).
     ///
     /// L'horloge réelle n'entre que dans l'adaptateur `gui` : le delta de
-    /// temps d'une frame y est converti en cycles puis injecté dans
-    /// [`App::advance_cycles`], seule avancée du noyau déterministe. L'API
-    /// headless reste inchangée : aucun contrat n'appelle cette méthode.
+    /// temps d'une frame y est converti en cycles injectés dans la machine
+    /// (CPU + bus partagé) quand une ROM est fournie, ou dans
+    /// [`App::advance_cycles`] pour le mode headless. L'API headless reste
+    /// inchangée : aucun contrat n'appelle cette méthode.
     ///
     /// En compilation normale, le noyau est transféré à l'adaptateur via
     /// `std::mem::take` : `self` est remplacé par un état par défaut, même si
@@ -229,11 +286,32 @@ impl App {
             // Transfert du noyau dans l'adaptateur : la fenêtre le possède
             // pendant la boucle d'événements, sans emprunt à durée de vie.
             let noyau = std::mem::take(self);
-            gui::lancer(noyau);
+            gui::lancer(noyau, None);
         }
         #[cfg(test)]
         {
             let _ = self;
+        }
+    }
+
+    /// Ouvre la fenêtre avec une image ROM : l'adaptateur possède alors le
+    /// CPU et le `MemoryMap`, draine ses événements et sert [`App::on_event`]
+    /// sur chaque `Event::HBlankStart` (ADR-011).
+    ///
+    /// Aucun fichier n'est lu ici : l'appelant fournit les octets. Le noyau
+    /// est transféré par `std::mem::take` exactement comme dans [`Self::run`].
+    /// En compilation de test le corps reste inerte (pas de fenêtre, pas
+    /// d'`eframe` requis par le binaire de test).
+    #[allow(dead_code)]
+    pub fn run_avec_rom(&mut self, image: &[u8]) {
+        #[cfg(not(test))]
+        {
+            let noyau = std::mem::take(self);
+            gui::lancer(noyau, Some(image));
+        }
+        #[cfg(test)]
+        {
+            let _ = (self, image);
         }
     }
 }
