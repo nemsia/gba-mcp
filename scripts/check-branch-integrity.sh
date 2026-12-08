@@ -32,32 +32,40 @@ DIFF_TESTS=$(git diff "$DIFF_BASE...HEAD" -- tests/ || true)
 AJOUTS_CRATES=$(printf '%s\n' "$DIFF_CRATES" | grep -E '^\+[^+]' || true)
 AJOUTS_CODE=$(printf '%s\n' "$AJOUTS_CRATES" | grep -vE '^\+[[:space:]]*(//|/\*|\*)' || true)
 
+# Consommation intégrale de l'entrée : `grep -q` (et `grep -m1`) ferme le tube
+# dès la première correspondance. Sous `set -euo pipefail`, un producteur assez
+# gros meurt alors de SIGPIPE (141) et le `if` prend la branche « pas d'erreur » :
+# le garde-fou devient fail-open. Chaque recherche ci-dessous lit donc toute
+# l'entrée via une here-string et un `grep` sans `-q`, avec sortie vers
+# /dev/null ; la décision ne dépend plus de la taille du diff.
+
 # 1. Définition d'un helper de calibration empirique.
-if printf '%s\n' "$AJOUTS_CRATES" | grep -qiE '(fn|const|static|let|struct|enum|mod|type)[[:space:]]+[A-Za-z0-9_]*(calibr|empirique|empirical)'; then
+if grep -iE '(fn|const|static|let|struct|enum|mod|type)[[:space:]]+[A-Za-z0-9_]*(calibr|empirique|empirical)' >/dev/null <<< "$AJOUTS_CRATES"; then
   echo "ERREUR : définition de calibration empirique ajoutée dans crates/ (décision CP S2-17)."
   exit 1
 fi
 
 # 2. Ancres de score connues, en code uniquement (jamais dans un commentaire).
-if printf '%s\n' "$AJOUTS_CODE" | grep -qE '(^|[^0-9])(528|5951|5907)([^0-9]|$)'; then
+if grep -E '(^|[^0-9])(528|5951|5907)([^0-9]|$)' >/dev/null <<< "$AJOUTS_CODE"; then
   echo "ERREUR : ancre de score de la suite de référence (528/5951/5907) ajoutée en code dans crates/."
   exit 1
 fi
 
 # 3. Aucune assertion QA affaiblie dans tests/.
-if printf '%s\n' "$DIFF_TESTS" | grep -qE '^\+[[:space:]]*#\[ignore'; then
+if grep -E '^\+[[:space:]]*#\[ignore' >/dev/null <<< "$DIFF_TESTS"; then
   echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas ajouter #[ignore] dans tests/."
   exit 1
 fi
-if printf '%s\n' "$DIFF_TESTS" | grep -qE '^-[^-].*assert(_eq|_ne|_matches|_ok|_err)?!'; then
+if grep -E '^-[^-].*assert(_eq|_ne|_matches|_ok|_err)?!' >/dev/null <<< "$DIFF_TESTS"; then
   echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas supprimer ni reformuler une assertion dans tests/."
   exit 1
 fi
 
 # 4. Aucune sonde de debug dans le diff (benches hors de crates/, gba-cli exclu).
 NOUVEAUX_FICHIERS=$(git diff --name-only --diff-filter=A "$DIFF_BASE...HEAD" || true)
-if printf '%s\n' "$NOUVEAUX_FICHIERS" | grep -qE '(^|/)zz_probe'; then
-  fichier_sonde=$(printf '%s\n' "$NOUVEAUX_FICHIERS" | grep -m1 -E '(^|/)zz_probe')
+if grep -E '(^|/)zz_probe' >/dev/null <<< "$NOUVEAUX_FICHIERS"; then
+  # `sed -n 1p` lit la sortie intégrale de grep : `head -1` refermerait le tube.
+  fichier_sonde=$(grep -E '(^|/)zz_probe' <<< "$NOUVEAUX_FICHIERS" | sed -n '1p')
   echo "Intégrité des branches — sonde de debug : ERREUR : fichier '$fichier_sonde' ajouté."
   exit 1
 fi

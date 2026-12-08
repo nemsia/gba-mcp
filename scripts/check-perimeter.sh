@@ -27,6 +27,13 @@ set -euo pipefail
 DIFF_BASE="${GBA_DIFF_BASE:-origin/main}"
 BRANCH_NAME="${GITHUB_HEAD_REF:-$(git rev-parse --abbrev-ref HEAD)}"
 CHANGED_FILES=$(git diff --name-only "$DIFF_BASE...HEAD")
+DIFF_TESTS=$(git diff "$DIFF_BASE...HEAD" -- tests/)
+
+# Consommation intégrale de l'entrée : `grep -q` ferme le tube dès la première
+# correspondance. Sous `set -euo pipefail`, un producteur assez gros (diff de
+# tests > 64 Ko) meurt alors de SIGPIPE (141) et le `if` prend la branche
+# « pas d'erreur ». Les recherches ci-dessous lisent donc toute l'entrée via
+# une here-string et un `grep` sans `-q`, avec sortie vers /dev/null.
 
 if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* && "$BRANCH_NAME" != integ/* ]]; then
   echo "Périmètres : branche '$BRANCH_NAME', aucun contrôle spécifique."
@@ -34,12 +41,12 @@ if [[ "$BRANCH_NAME" != feat/* && "$BRANCH_NAME" != fix/* && "$BRANCH_NAME" != i
 fi
 
 # Contraintes supplémentaires historiques.
-if echo "$CHANGED_FILES" | grep -qE "^crates/gba-core/"; then
+if grep -E "^crates/gba-core/" >/dev/null <<< "$CHANGED_FILES"; then
   echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas modifier crates/gba-core/."
   exit 1
 fi
 
-if git diff "$DIFF_BASE...HEAD" -- tests/ | grep -qE "^\+[[:space:]]*#\[ignore"; then
+if grep -E "^\+[[:space:]]*#\[ignore" >/dev/null <<< "$DIFF_TESTS"; then
   echo "ERREUR : une branche feat/, fix/ ou integ/ ne peut pas ajouter #[ignore] dans tests/."
   exit 1
 fi
