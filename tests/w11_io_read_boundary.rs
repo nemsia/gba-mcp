@@ -123,7 +123,6 @@ fn preparer_timer(map: &mut MemoryMap, adresse: u32, recharge: u16) -> u16 {
 /// ne mute ni l'horloge, ni les événements, ni les registres. C'est le défaut
 /// `&self` de `Bus` qui est vérifié ici, avant tout câblage S2-27.
 #[test]
-#[ignore = "WIP"]
 fn c1_defaut_neutre_sans_timer_ou_hors_fenetre() {
     let mut map = MemoryMap::new();
     for adresse in [TM0_L, TM1_L, TM2_L, TM3_L, IE, BG0CNT] {
@@ -191,7 +190,6 @@ fn c1_defaut_neutre_sans_timer_ou_hors_fenetre() {
 /// pendant la lecture, donc la première assertion échoue sur le temps avancé
 /// trop tôt — pas sur une valeur d'oracle ni sur une fixture.
 #[test]
-#[ignore = "WIP"]
 fn c2_lecture_du_compteur_ne_pretente_pas_le_temps_ni_l_irq() {
     for (adresse, controle) in [(TM0_L, TM0_H), (TM1_L, TM1_H)] {
         let mut map = MemoryMap::new();
@@ -290,7 +288,6 @@ fn c2_lecture_du_compteur_ne_pretente_pas_le_temps_ni_l_irq() {
 /// sans les intégrer une seule fois au total, cette assertion échoue : ni
 /// rattrapage, ni double comptage.
 #[test]
-#[ignore = "WIP"]
 fn c3_frontiere_suivante_cumule_une_seule_fois_les_cycles() {
     let code = [0xE1D0_40B0_u32]; // ldrh r4, [r0] -> TMnCNT_L
     for (adresse, _controle) in [(TM0_L, TM0_H), (TM1_L, TM1_H)] {
@@ -343,7 +340,6 @@ fn c3_frontiere_suivante_cumule_une_seule_fois_les_cycles() {
 /// dépendre du nom de ROM, du PC ou d'une touche : vérification structurelle
 /// sur le code du bus, sans ancre de score ni valeur d'oracle.
 #[test]
-#[ignore = "WIP"]
 fn c4_point_de_lecture_sans_special_casing_de_rom_pc_ou_touche() {
     let code = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
     const CIBLES: [&str; 5] = [

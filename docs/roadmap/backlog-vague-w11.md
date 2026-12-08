@@ -32,9 +32,9 @@ deux portes humaines ne sont jamais franchies par un sous-agent.
 
 | ID | Vague | Ticket | Agent | Branche | Tests TDD associés | Dépend de | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S9-03** | W11 | **Diagnostic et contrats du point de lecture** : ventiler les scénarios SIO Normal par phase dans le journal SRAM, contrats RED sur la frontière d'échantillonnage des compteurs et sur l'absence de mutation d'état due à la lecture | `@qa-reviewer` | `test/w11-contracts` | `tests/w11_io_read_boundary.rs` (nouveau), sonde SRAM existante enrichie en diagnostic brut | audit W10 | ⬜ **Contrats TDD à écrire** |
-| **S5-04** | W11 | **Contrat de séparation facturation / échantillonnage** : méthode neutre sur `Bus` pour le point de lecture d'un compteur, ADR-010 | `@architect` | `arch/io-read-attribution` → `test/w11-contracts` | aucun nouveau test (contrat neutre) | `gba_core::Bus`, ADR-004/009, dette W10 | ⬜ **Contrat TDD à écrire** |
-| **S2-27** | W11 | **Échantillonnage sans double facturation** : appliquer le contrat dans `gba-mem` pour lire `TMxCNT_L` à la frontière de fin d'accès sans avancer le Scheduler deux fois ni muter timers/IRQ | `@dev-core` | `feat/mem-sio-read-path` depuis `integ/w11` | `tests/w11_io_read_boundary.rs`, `tests/mem_sio_timing.rs` (sonde diagnostique) | S9-03, S5-04 | ⬜ **En attente des contrats** |
+| **S9-03** | W11 | **Diagnostic et contrats du point de lecture** : ventiler les scénarios SIO Normal par phase dans le journal SRAM, contrats RED sur la frontière d'échantillonnage des compteurs et sur l'absence de mutation d'état due à la lecture | `@qa-reviewer` | `test/w11-contracts` | `tests/w11_io_read_boundary.rs` (nouveau), sonde SRAM existante enrichie en diagnostic brut | audit W10 | ✅ **Livré** (PR A #125 ; RED prouvé sur la mutation du Scheduler, aucune assertion existante touchée) |
+| **S5-04** | W11 | **Contrat de séparation facturation / échantillonnage** : méthode neutre sur `Bus` pour le point de lecture d'un compteur, ADR-010 | `@architect` | `arch/io-read-attribution` → `test/w11-contracts` | aucun nouveau test (contrat neutre) | `gba_core::Bus`, ADR-004/009, dette W10 | ✅ **Livré** (PR A #125 ; défaut neutre, aucun cycle encodé) |
+| **S2-27** | W11 | **Échantillonnage sans double facturation** : appliquer le contrat dans `gba-mem` pour lire `TMxCNT_L` à la frontière de fin d'accès sans avancer le Scheduler deux fois ni muter timers/IRQ | `@dev-core` | `feat/mem-sio-read-path` depuis `integ/w11` | `tests/w11_io_read_boundary.rs`, `tests/mem_sio_timing.rs` (sonde diagnostique) | S9-03, S5-04 | ✅ **Livré** (lecture pure et projetée, 4 contrats réarmés, aucune suite en régression ; **aucun gain de score**, dette W12) |
 
 ## Surfaces d'API
 
@@ -108,3 +108,26 @@ trois fois de suite, le dispatch s'arrête et l'on escalade vers `@architect`
   réels ; `release_check.sh` sans `FAIL` sur `main`.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague.
+
+## Livraison W11 — gain structurel, score inchangé
+
+La lecture de `TMxCNT_L` est désormais une projection pure : le contrat
+`Bus::timer_read_elapsed_cycles` fournit les cycles déjà écoulés sans mutation,
+le chemin de lecture n'appelle plus `advance_time` ni n'ajoute à `pre_ticked`,
+et `take_access_cycles` reste l'unique facturation de l'accès I/O. Les quatre
+contrats `WIP` sont réarmés et verts ; la projection est vérifiée contre un tick
+réel par des tests unitaires du bus.
+
+Le verdict 14 suites est strictement identique à celui d'avant la vague :
+aucune suite en régression, aucun point gagné. La table générée depuis les deux
+journaux réels consigne cette égalité ; aucun gain n'est reconstitué, aucune
+valeur n'est recopiée ici.
+
+## Dette W12 — chemin SIO Normal
+
+Les scénarios Normal de SIO timing restent en échec : la pureté de la lecture
+des compteurs n'était pas la cause restante. La sonde SRAM enrichie ventile
+désormais chaque échec par phase (achèvement, IRQ `+7`, lecture du compteur,
+retour) ; elle reste `#[ignore = "diagnostic SIO permanent"]` et n'est pas un
+contrat de livraison. À reprendre en W12 à partir de cette ventilation, sans
+valeur d'oracle ni calage, table `1S+nI` immuable.
