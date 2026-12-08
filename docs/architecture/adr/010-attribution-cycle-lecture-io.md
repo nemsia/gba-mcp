@@ -1,9 +1,9 @@
 # ADR-010 : Attribution du cycle de lecture des compteurs `TMxCNT_L` (W11 / S5-04)
 
 - **Date :** 2026-12-07
-- **Statut :** Accepté
+- **Statut :** Accepté — livré
 - **Auteur :** `@architect`
-- **Crates impactés :** `gba-core` (contrat, cette PR), `gba-mem` (câblage futur S2-27, hors de cette PR), `tests/` (contrat TDD de `@qa-reviewer`)
+- **Crates impactés :** `gba-core` (contrat S5-04 de cette PR, livré), `gba-mem` (surcharge et lecture pure livrées en W11 par S2-27, hors de cette PR), `tests/` (contrat TDD de `@qa-reviewer`)
 
 ## Contexte
 
@@ -14,7 +14,8 @@ itérations ont échoué : un ajout de cycles au `Scheduler` double-compte avec
 seule valeur lue régresse les suites `Timing` et `Timer IRQ`. Le retrait a été
 accepté et le contrat révisé par porte humaine (PR #123) ; le cadrage est
 désormais consigné dans `docs/roadmap/backlog-vague-w11.md` §S5-04, qui n'est
-pas modifié ici.
+pas modifié ici. Le contrat S5-04 a été livré par la PR A #125 ; la lecture
+pure a été livrée en W11 par S2-27, sans gain de score annoncé.
 
 Le problème n'est pas un manque de cycles, mais une **confusion de fronts** :
 la facturation de l'accès et l'échantillonnage de la valeur ont été traités
@@ -65,26 +66,32 @@ facturés une seule fois par `Bus::take_access_cycles`. Le défaut `0` est neutr
 type d'état matériel nouveau n'est introduit, donc aucune contrainte
 `Serialize + Deserialize` supplémentaire n'est à satisfaire (ADR-001). Le
 contrat S5-04 est livré ici ; la surcharge de `gba-mem` et l'appel de lecture
-seront livrés en `feat/*` par le ticket S2-27 ; la généricité statique
-`<B: Bus>` reste respectée — aucun `dyn Bus`, aucun `Arc<Mutex<…>>`.
+ont été livrés en W11 par le ticket S2-27 : `io_read8` emploie le helper
+partagé `cycles_lecture_compteur`, sans second `advance_time` ni mutation des
+timers/IRQ. La généricité statique `<B: Bus>` reste respectée — aucun `dyn Bus`,
+aucun `Arc<Mutex<…>>`.
 
 ### 3. Frontières de responsabilité
 
-- **`@dev-core` (`gba-mem`, ticket S2-27)** possède le câblage futur : la
-  surcharge lit l'état du timer tel qu'il est à la frontière de fin d'accès,
+- **`@dev-core` (`gba-mem`, ticket S2-27, livré en W11)** possède le câblage :
+  la surcharge lit l'état du timer tel qu'il est à la frontière de fin d'accès,
   sans toucher au `Scheduler`, aux compteurs d'accès ni aux échéances. Aucun
-  autre crate n'est modifié par la vague W11.
-- **`@qa-reviewer`** possède le contrat TDD : vérifier que la valeur lue n'est
-  pas décalée d'un cycle supplémentaire et que le total de cycles de
-  l'instruction reste identique.
+  autre crate n'a été modifié par la vague W11.
+- **`@qa-reviewer`** possède le contrat TDD, livré : la valeur lue n'est pas
+  décalée d'un cycle supplémentaire et le total de cycles de l'instruction
+  reste identique.
 - Le contrat `gba-core` ne contient aucun décompte d'oracle : les assertions
   restent dans `tests/`, sans `#[ignore]` ajouté ni assertion modifiée.
 
 ### 4. Inertie et invariants
 
-Cette PR de contrat n'exécute aucune lecture de timer, n'arme aucune échéance
-et ne modifie aucun bus existant : `gate.sh`, `check-doc-drift.sh` et le
-verdict de référence restent inchangés. Aucun `.unwrap()`, `.expect()`,
+Cette PR de contrat n'exécutait aucune lecture de timer, n'armait aucune
+échéance et ne modifiait aucun bus existant : `gate.sh`,
+`check-doc-drift.sh` et le verdict de référence sont restés inchangés. La
+livraison W11 (S2-27) a câblé la lecture pure sans annoncer de gain de verdict.
+Le ticket S2-28 (W12) ne concerne pas cette lecture I/O : il visait l'épilogue
+de la fenêtre IRQ et est arrêté / escaladé, sans modification de ce contrat.
+Aucun `.unwrap()`, `.expect()`,
 `panic!()` ou `unsafe`, aucun accès à l'horloge système ni aléatoire : tout
 est cadencé par les cycles du `Scheduler`.
 
@@ -95,9 +102,10 @@ est cadencé par les cycles du `Scheduler`.
   centralisée dans `take_access_cycles` ; les implémentations existantes
   n'ont aucune surcharge à écrire ; le découplage inter-crates et le
   Time-Travel sont préservés.
-- **Contraintes :** `@dev-core` doit surcharger la méthode dans `gba-mem` et
-  câbler l'appel au point de lecture sans jamais faire avancer le temps à cet
-  endroit ; `@qa-reviewer` doit verrouiller par TDD que l'accès I/O est
+- **Livraison :** `@dev-core` a surchargé la méthode dans `gba-mem` (S2-27,
+  W11) et câblé l'appel au point de lecture sans jamais faire avancer le temps
+  à cet endroit ; `@qa-reviewer` a verrouillé par TDD que l'accès I/O est
   facturé une seule fois et que l'échantillon est pris à la frontière de fin
-  d'accès. Toute nouvelle tentative d'offset de cycles ou de décalage de
-  valeur est hors contrat et doit être escaladée avant implémentation.
+  d'accès. Le verdict est inchangé, sans gain annoncé. Toute nouvelle
+  tentative d'offset de cycles ou de décalage de valeur est hors contrat et
+  doit être escaladée avant implémentation.
