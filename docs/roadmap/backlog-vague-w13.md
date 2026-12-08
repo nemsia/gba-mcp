@@ -44,16 +44,16 @@ merge-commit**.
 
 | ID | Vague | Ticket | Agent | Branche / worktree | Périmètre d'écriture exclusif | Dépend de | Statut au cadrage |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
-| **W13-02** | W13 | **Contrats RED pont ADR-007 vers FIFO Direct Sound** : écritures `SOUND1CNT_*` et données `0x040000A0`/`0x040000A4`, y compris via DMA, jusqu'à `Apu::write_fifo` | `@qa-reviewer` | `test/w13-apu-contracts` · `test-w13-apu` | `tests/w13_apu_fifo.rs` | GBATEK, ADR-007 ; implémentation : pont étendu cadré après la porte A | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
+| **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | ✅ chemin bus-backed fourni et testé (3 contrats armés, `raw_read16`, `B: Bus`) ; câblage de l'hôte `gba-app` **différé**, hook `on_hblank` non appelé — dette W14 |
+| **W13-02** | W13 | **Contrats RED pont ADR-007 vers FIFO Direct Sound** : écritures `SOUND1CNT_*` et données `0x040000A0`/`0x040000A4`, y compris via DMA, jusqu'à `Apu::write_fifo` | `@qa-reviewer` | `test/w13-apu-contracts` · `test-w13-apu` | `tests/w13_apu_fifo.rs` | GBATEK, ADR-007 ; implémentation : pont étendu cadré après la porte A | ✅ LIVRÉ — 8 contrats armés ; pont ADR-007 étendu et routage `write_fifo` Direct Sound, neutre en cycles |
 | **W13-03** | W13 | **Contrats RED dette Timer count-up** : dériver instruction par instruction le comportement manquant depuis GBATEK/mGBA et `tests/mem_timer_granularity.rs` | `@qa-reviewer` | `test/w13-countup-contracts` · `test-w13-countup` | `tests/w13_timer_countup.rs` | GBATEK, sources mGBA, harnais de timings ; aucun code avant la porte A | ✅ LIVRÉ — dérive mGBA horodatage début d'instruction, premier correctif rejeté (−12), contrats re-dérivés, verdict restauré sans gain ni régression |
 | **W13-04** | W13 | **Contrats RED cas limites Misc edge case** : verrouiller les cas de la suite Misc, dérivés de GBATEK et du harnais `roms/mgba-suite/src/misc.c` si présent | `@qa-reviewer` | `test/w13-misc-contracts` · `test-w13-misc` | ex-`tests/w13_misc_edge.rs` (supprimé par la révision QA `test/w13-misc-retract`) | GBATEK, sources mGBA épinglées ; reste hors cycles | ⛔ INFIRMÉ / RETIRÉ — aucun code intégré, 4 contrats retirés par révision QA, dette classée sans calage |
-| **W13-05** | W13 | **Contrats RED robustesse CLI** : refuser `--rom --trace` comme nom de ROM et signaler une erreur d'écriture par un code de retour non nul | `@qa-reviewer` | `test/w13-cli-contracts` · `test-w13-cli` | `tests/w13_cli_args.rs` | ADR-002, `crates/gba-cli/src/lib.rs` ; implémentation ultérieure `@dev-core` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
-| **W13-06** | W13 | **Contrats RED cas MCP supplémentaires** : débordement du RingBuffer, désassemblage d'opcodes inconnus, aller-retour de sérialisation d'une session riche | `@qa-reviewer` | `test/w13-mcp-extra-contracts` · `test-w13-mcp-extra` | `tests/w13_mcp_extra.rs` | ADR-001, gardes de `tests/mcp_server.rs` et `tests/mcp_disassembler.rs` | Contrats WIP déposés, preuve RED journalisée ; en attente de la porte A |
-| **W13-07** | W13 | **Cadrage de la vague** : tableau des dix tickets, périmètres disjoints, dépendances, portes et mode de fusion | `@architect` | `arch/w13-cadrage` · `arch-w13-cadrage` | `docs/roadmap/backlog-vague-w13.md` | ADR-006 amendée, audit W12, brief commun | Ce document ; livré avant la porte A |
-| **W13-08** | W13 | **Contrat inter-crates Bus mémoire partagé PPU/APU** : méthode neutre à implémentation par défaut dans `gba-core`, sans cycle encodé, et ADR dédiée | `@architect` | `arch/w13-memory-contract` · `arch-w13-memory` | `crates/gba-core/src/bus.rs`, `docs/architecture/adr/011-acces-memoire-ppu-apu.md` | GBATEK, ADR-001, ADR-007 ; go/no-go pour W13-01, W13-02, W13-10 | Contrat en cours ; à livrer avant la porte A |
-| **W13-09** | W13 | **Étude de faisabilité cpal** : blocage `pkg-config`/headers ALSA, options (dépendances système, backend alternatif, sortie silencieuse), impact `gba-app`, recommandation sans code | `@architect` | `arch/w13-cpal-faisabilite` · `arch-w13-cpal` | `docs/roadmap/w13-cpal-faisabilite.md` (lecture seule du reste du dépôt) | état du workspace et de la toolchain ; aucune installation, aucun `Cargo.toml` | Étude en cours ; document seul, aucun effet sur les cycles |
-| **W13-10** | W13 | **Plan d'implémentation PPU VRAM/palette/OAM** : fichiers concernés, dépendance au contrat `gba-core`, étapes TDD, risques de régression et critères de non-calage | `@dev-media` | `fix/w13-ppu-plan` · `devmedia-w13-ppu-plan` | `/tmp/opencode/w13-ppu-plan.md` (**hors dépôt**, worktree laissé propre) | W13-08 (go/no-go), ADR-001, ADR-004, ADR-007, audit W12 | Plan livré hors dépôt ; aucun fichier du dépôt modifié |
+| **W13-05** | W13 | **Contrats RED robustesse CLI** : refuser `--rom --trace` comme nom de ROM et signaler une erreur d'écriture par un code de retour non nul | `@qa-reviewer` | `test/w13-cli-contracts` · `test-w13-cli` | `tests/w13_cli_args.rs` | ADR-002, `crates/gba-cli/src/lib.rs` ; implémentation ultérieure `@dev-core` | ✅ LIVRÉ — 2 contrats armés ; code de retour 2 pour `--rom --trace` et erreurs d'écriture remontées, sans cycles |
+| **W13-06** | W13 | **Contrats RED cas MCP supplémentaires** : débordement du RingBuffer, désassemblage d'opcodes inconnus, aller-retour de sérialisation d'une session riche | `@qa-reviewer` | `test/w13-mcp-extra-contracts` · `test-w13-mcp-extra` | `tests/w13_mcp_extra.rs` | ADR-001, gardes de `tests/mcp_server.rs` et `tests/mcp_disassembler.rs` | ✅ LIVRÉ — 3 contrats armés, déjà verts grâce au correctif W12 ; aucun code supplémentaire |
+| **W13-07** | W13 | **Cadrage de la vague** : tableau des dix tickets, périmètres disjoints, dépendances, portes et mode de fusion | `@architect` | `arch/w13-cadrage` · `arch-w13-cadrage` | `docs/roadmap/backlog-vague-w13.md` | ADR-006 amendée, audit W12, brief commun | ✅ LIVRÉ — ce document, livré avant la porte A |
+| **W13-08** | W13 | **Contrat inter-crates Bus mémoire partagé PPU/APU** : méthode neutre à implémentation par défaut dans `gba-core`, sans cycle encodé, et ADR dédiée | `@architect` | `arch/w13-memory-contract` · `arch-w13-memory` | `crates/gba-core/src/bus.rs`, `docs/architecture/adr/011-acces-memoire-ppu-apu.md` | GBATEK, ADR-001, ADR-007 ; go/no-go pour W13-01, W13-02, W13-10 | ✅ LIVRÉ — `raw_read16` et ADR-011 ; surcharge dans `gba-mem` sans cycle encodé |
+| **W13-09** | W13 | **Étude de faisabilité cpal** : blocage `pkg-config`/headers ALSA, options (dépendances système, backend alternatif, sortie silencieuse), impact `gba-app`, recommandation sans code | `@architect` | `arch/w13-cpal-faisabilite` · `arch-w13-cpal` | `docs/roadmap/w13-cpal-faisabilite.md` (lecture seule du reste du dépôt) | état du workspace et de la toolchain ; aucune installation, aucun `Cargo.toml` | ✅ LIVRÉ — étude livrée, sortie silencieuse recommandée ; aucun manifeste touché, aucun effet sur les cycles |
+| **W13-10** | W13 | **Plan d'implémentation PPU VRAM/palette/OAM** : fichiers concernés, dépendance au contrat `gba-core`, étapes TDD, risques de régression et critères de non-calage | `@dev-media` | `fix/w13-ppu-plan` · `devmedia-w13-ppu-plan` | `/tmp/opencode/w13-ppu-plan.md` (**hors dépôt**, worktree laissé propre) | W13-08 (go/no-go), ADR-001, ADR-004, ADR-007, audit W12 | ✅ LIVRÉ — plan livré hors dépôt ; aucun fichier du dépôt modifié |
 
 Les statuts saisis au cadrage sont consolidés par l'orchestrateur aux portes ;
 ils ne valent ni livraison ni fusion.
@@ -162,6 +162,44 @@ matérielle et la porte humaine, sans réintroduire le miroir `0x10000000`.
   matérielles.
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague ; aucune branche arrêtée n'est fusionnée.
+
+## Livraison W13
+
+Le verdict 14 suites a été rejoué avant/après sur `integ/w13` : strictement
+identique, aucun gain, aucune régression, PC final stable. Aucune valeur de
+score n'est recopiée ici ni dans un libellé de gate : la table avant/après et
+le marqueur `VERDICT:SHA256` sont générés une seule fois depuis les deux
+journaux réels, dans la section LEDGER de `tests/README.md` (source unique).
+Aucun calage, aucune ancre de score, aucun offset plat, aucun special-casing
+et aucun ajustement empirique ; les contrats armés ne modifient aucune
+assertion existante.
+
+Dettes ouvertes, reproduites telles quelles : déficit de la suite SIO Normal
+(timing), timer count-up non gagné (verdict restauré, sans amélioration),
+cpal non disponible (sortie silencieuse recommandée, aucun manifeste touché).
+Le mode de fusion reste **Pull request / merge-commit** : les livraisons
+passent par `integ/w13` et les portes humaines, sans `push`, PR ni merge
+depuis un sous-agent.
+
+## Commentaires de l'audit final W13
+
+L'audit final W13 est approuvé avec commentaires, non bloquant. Les deux
+constats ci-dessous sont enregistrés comme dettes : aucun patch ni changement
+de code n'est livré ici, aucun gain n'est annoncé et le mode de fusion reste
+**Pull request / merge-commit**.
+
+- **F1 (moyen) — câblage de l'hôte différé pour le rendu bus-backed.**
+  `App::on_event` / `App::on_hblank` (`crates/gba-app/src/lib.rs:167-183`)
+  portent `#[allow(dead_code)]` et n'ont aucun appelant : le hook `on_hblank`
+  n'est pas appelé. Le chemin exécuté reste
+  `advance_cycles → rendre_ligne → Ppu::render_scanline` sur le bus privé
+  `BusVideoLocal`, avec allocation par scanline. Le chemin bus-backed
+  `render_scanline_from` est fourni et couvert par les 3 contrats armés
+  (`raw_read16`, `B: Bus`) ; il n'est pas le chemin de rendu de production.
+  Câblage hôte différé en dette W14.
+- **F2 (faible) — `audio_writes` non pré-allouée.** `VecDeque::new()` sur le
+  chemin d'écriture I/O entraîne une allocation amortie. Dette classée pour
+  W14, sans patch ni mesure de gain ici.
 
 ## Count-up W13-03
 

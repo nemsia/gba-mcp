@@ -257,11 +257,16 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
-| `vague_workflow.rs` | GREEN (4 passed, 1 ignored) |
+| `vague_workflow.rs` | GREEN (5 passed, 0 ignored) |
 | `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
 | `w11_io_read_boundary.rs` | GREEN (4 passed, 0 ignored) |
-| `w12_sio_normal.rs` | GREEN (1 passed, 2 ignored) |
+| `w12_sio_normal.rs` | GREEN (1 passed, 0 ignored) |
 | `w12_sio_rederive.rs` | GREEN (2 passed, 0 ignored) |
+| `w13_apu_fifo.rs` | GREEN (8 passed, 0 ignored) |
+| `w13_cli_args.rs` | GREEN (2 passed, 0 ignored) |
+| `w13_mcp_extra.rs` | GREEN (3 passed, 0 ignored) |
+| `w13_ppu_vram.rs` | GREEN (3 passed, 0 ignored) |
+| `w13_timer_countup.rs` | GREEN (3 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -284,6 +289,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 d1fe1ec47cc956d5977a9d68abdbcee7779da314462e9463ddc595794cecc65c -->
+<!-- VERDICT:SHA256 254e0a0de0bc8fb32fbbc3a3a0fbc69a6ce59688aef3b47e2634d7655e34044f -->
 
 <!-- LEDGER:END -->
