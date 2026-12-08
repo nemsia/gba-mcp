@@ -122,7 +122,6 @@ fn machine_desarmement() -> Cpu<FlatBus> {
 /// RED visé sur l'état actuel : le front descendant est mémorisé et le chunk
 /// entier est recompté avec l'ancien contrôle, donc `apres > avant`.
 #[test]
-#[ignore = "WIP — RED attendu : chunk recompté avec l'ancien contrôle (2 cycles)"]
 fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(T0_L, 0x0100); // recharge loin du rebord 16 bits
@@ -179,7 +178,6 @@ fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
 ///
 /// RED visé sur l'état actuel : le chunk recompté déborde et pose `IF`3.
 #[test]
-#[ignore = "WIP — RED attendu : IF3 levé par le chunk recompté (2 cycles)"]
 fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(IE, IF_TIMER0);
@@ -239,7 +237,6 @@ fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
 /// RED visé sur l'état actuel : les débordements du chunk recompté
 /// incrémentent l'enfant.
 #[test]
-#[ignore = "WIP — RED attendu : cascade incrémentée par le chunk recompté (2 cycles)"]
 fn le_desarmement_du_parent_ne_propage_pas_d_increment_en_cascade() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(T0_L, 0xFFFF); // recharge du parent au rebord
