@@ -258,6 +258,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
 | `vague_workflow.rs` | GREEN (4 passed, 0 ignored) |
 | `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
+| `w11_io_read_boundary.rs` | GREEN (4 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -274,12 +275,12 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | BIOS math tests | 615/615 | 615/615 |
 | DMA tests | 1244/1244 | 1244/1244 |
 | SIO register R/W tests | 90/90 | 90/90 |
-| SIO timing tests | 0/8 | 0/4 |
+| SIO timing tests | 0/4 | 0/4 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 6028/7002 | 6028/6998 |
+| **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 2cd0ffdc3aa83ee93db63dac0f0093f3cb0ea451d5aaa8cbf5b3900281395ecd -->
+<!-- VERDICT:SHA256 99e3be3b6315023b7119d96820661d0a83c2335783d55d4b58998595567362de -->
 
 <!-- LEDGER:END -->
