@@ -88,9 +88,9 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
 | **S9-04** | W12 | **Dérivation initiale du déficit SIO Normal** : tracer la fenêtre IRQ du chemin `Halt`/SIO, contrats RED sur l'étape supposée manquante et son coût dérivé de la table committée | `@qa-reviewer` | `test/w12-contracts` | `tests/w12_sio_normal.rs` | audit W11, sonde SRAM | ✅ **Livré** (PR A #127 ; hypothèse ensuite infirmée, aucun contrat d'ajustement) |
 | **S5-05** | W12 | **Commentaires d'audit W11** : tracer la bascule de référence de dénominateur entre W10 et la PR A, aligner la prose sur le helper partagé `cycles_lecture_compteur` | `@architect` | `arch/w11-audit-comments` → `test/w12-contracts` | aucun nouveau test (contrat neutre) | audit W11 (F6, F7) | ✅ **Livré** (PR A #127) |
 | **S2-28** | W12 | **Facturation de l'étape manquante** : faire exécuter et facturer l'étape dérivée dans le chemin de retour de la fenêtre IRQ, sans offset plat ni valeur d'oracle | `@dev-core` | `feat/cpu-irq-epilogue` depuis `integ/w12` (branch abandonnée, non fusionnée) | `tests/w12_sio_normal.rs` | S9-04, S5-05 | ⛔ **ARRÊTÉ / ESCALADE** — aucun code ; hypothèse infirmée |
-| **S9-06** | W12 | **Re-dérivation du déficit SIO Normal** : repartir des sources matérielles épinglées pour identifier la cause du déficit uniforme, sans présumer `IntrRet` ni imputer un coût au chemin `no_handler` | `@qa-reviewer` (sous-agent neuf) | `test/w12-extra-contracts` depuis `origin/main` | `tests/w12_sio_rederive.rs` (nouveau, distinct de `tests/w12_sio_normal.rs`) | infirmation S2-28, trace SIO, sonde SRAM, table immuable | ⬜ **À lancer** ; bloque toute branche `gba-cpu` W12 |
-| **S5-06** | W12 | **Garde-fous fail-open, ancres et documentation** : corriger la détection des motifs interdits dans les scripts de contrôle et documenter la limite des ancres sans recopier de libellé de gate | `@architect` | `fix/w12-guard-failopen` depuis `integ/w12` | nouveau test WIP de `tests/vague_workflow.rs` (PR A2) | contrats A2 fusionnés par l'humain | ⬜ **En attente de la porte de contrats A2** ; aucun cycle |
-| **S4-01** | W12 | **Rewind MCP complet** : restaurer l'état complet de la session et garantir la désérialisation des snapshots antérieurs | `@dev-mcp` | `feat/mcp-rewind-complet` depuis `integ/w12` | `tests/mcp_rewind_state.rs` (PR A2) | contrats A2 fusionnés par l'humain | ⬜ **En attente de la porte de contrats A2** ; aucun cycle |
+| **S9-06** | W12 | **Re-dérivation du déficit SIO Normal** : repartir des sources matérielles épinglées pour identifier la cause du déficit uniforme, sans présumer `IntrRet` ni imputer un coût au chemin `no_handler` | `@qa-reviewer` (sous-agent neuf) | `test/w12-extra-contracts` depuis `origin/main` | `tests/w12_sio_rederive.rs` (nouveau, distinct de `tests/w12_sio_normal.rs`) | infirmation S2-28, trace SIO, sonde SRAM, table immuable | ✅ **Livré** — infirmation verrouillée par 2 contrats verts ; aucun `+22`, déficit toujours ouvert |
+| **S5-06** | W12 | **Garde-fous fail-open, ancres et documentation** : corriger la détection des motifs interdits dans les scripts de contrôle et documenter la limite des ancres sans recopier de libellé de gate | `@architect` | `arch/w12-guard-fix` depuis `integ/w12` | `tests/vague_workflow.rs` (contrat RED de l'A2, devenu vert) | contrats A2 fusionnés par l'humain | ✅ **Livré** — plus de SIGPIPE, contrat RED→vert, aucun cycle |
+| **S4-01** | W12 | **Rewind MCP complet** : restaurer l'état complet de la session et garantir la désérialisation des snapshots antérieurs | `@dev-mcp` | `feat/mcp-rewind` depuis `integ/w12` | `tests/mcp_rewind_state.rs` (PR A2) | contrats A2 fusionnés par l'humain | ✅ **Livré** — snapshots complets et compatibles, aucun cycle |
 
 ## Surfaces d'API
 
@@ -192,9 +192,10 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
 ## Critères d'acceptation de la vague W12
 
 - PR A (`test/w12-contracts`) déjà fusionnée par l'humain ; PR A2
-  (`test/w12-support-contracts`) fusionnée par l'humain avant toute
-  implémentation des tickets de support ; PR d'intégration `integ/w12`
-  fusionnée en **Pull request / merge-commit** par l'humain.
+  (`test/w12-amendment`, regroupant `arch/w12-cadrage-extra`,
+  `test/w12-support-contracts` et `test/w12-extra-contracts`) fusionnée par
+  l'humain avant toute implémentation des tickets de support ; PR d'intégration
+  `integ/w12` fusionnée en **Pull request / merge-commit** par l'humain.
 - `gate.sh` = 0 rejoué par l'orchestrateur sur chaque branche de ticket avec
   `GBA_DIFF_BASE=integ/w12`, puis `check-perimeter.sh` = 0, puis verdict 14
   suites rejoué par ticket ; pour les tickets hors cycles, l'orchestrateur
@@ -210,3 +211,22 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
   fusion conservé : **Pull request / merge-commit** (`check-doc-drift.sh`).
 - Worktrees et branches de ticket supprimés juste après leur fusion dans la
   vague ; la branche abandonnée de S2-28 n'est pas fusionnée.
+
+## Livraison W12 — outillage et rewind, déficit SIO toujours ouvert
+
+Les deux tickets de support sont livrés : les garde-fous ne sont plus
+fail-open sous SIGPIPE (le contrat RED de l'A2 est devenu vert), et le rewind
+MCP restaure désormais l'état complet de la session avec compatibilité des
+snapshots antérieurs. Leurs quatre et un contrats respectivement ne sont pas
+des gains de verdict : ils verrouillent des garanties d'outillage et de
+Time-Travel.
+
+Le verdict 14 suites est identique à la référence de la vague : aucune suite
+en régression, aucun point gagné, PC final stable. La table générée depuis les
+deux journaux réels consigne cette égalité ; aucun gain n'est reconstitué.
+
+S2-28 reste arrêté et sa branche n'est pas fusionnée. Le déficit uniforme des
+scénarios Normal reste une dette ouverte : l'hypothèse `IntrRet` est infirmée
+par la ROM épinglée et par la table immuable, et la re-dérivation S9-06 n'a
+trouvé aucune étape dérivable sans calage. Toute reprise exigera un ticket de
+cycles neuf, un sous-agent neuf et une porte humaine de contrats.
