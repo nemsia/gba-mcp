@@ -3,7 +3,7 @@
 - **Date :** 2026-12-08
 - **Statut :** Accepté — livré
 - **Auteur :** `@architect`
-- **Crates impactés :** `gba-core` (contrat W13-08, cette PR), `gba-mem` (surcharge `raw_read16` livrée), `gba-ppu` (rendu bus-backed générique livré), `gba-apu` (modèle d'entrée conservé), `gba-app` (câblage hôte différé en dette W14, hors de cette PR), `tests/` (contrats TDD de `@qa-reviewer`)
+- **Crates impactés :** `gba-core` (contrat W13-08, cette PR), `gba-mem` (surcharge `raw_read16` livrée), `gba-ppu` (rendu bus-backed générique livré), `gba-apu` (modèle d'entrée conservé), `gba-app` (câblage hôte différé en PR A, puis livré en W14, hors de cette PR), `tests/` (contrats TDD de `@qa-reviewer`)
 
 ## Contexte
 
@@ -116,7 +116,10 @@ aucun recopiage depuis/vers le PPU ou l'APU, aucune allocation par scanline.
   verrouillé l'absence de copies privées sur ce chemin et l'identité du
   verdict 14 suites avant/après, sans gain annoncé. Le CPU et le DMA ne
   doivent **jamais** emprunter `raw_read16`.
-- **Périmètre et dette :** la PR de contrat ne livrait que `raw_read16` et cet
-  ADR ; le câblage de l'hôte `gba-app` sur `on_hblank` a été différé en dette
-  W14 (`tests/w14_host_render.rs`). Le chemin de rendu de production reste
-  inchangé.
+- **Périmètre et historique :** la PR de contrat ne livrait que `raw_read16` et
+  cet ADR ; le câblage de l'hôte `gba-app` sur `on_hblank` a été différé en PR A,
+  puis livré en W14 via `MemoryMap::pour_chaque_evenement` → `App::on_event` →
+  `on_hblank` → `render_scanline_from`, couvert par `tests/w14_host_render.rs`
+  (3 contrats armés). Le helper `render_scanline_local` conserve un chemin
+  headless sans cycle ni copie de régions. La décision normative reste
+  inchangée : lecture pure `raw_read16`, aucun cycle encodé, aucun `dyn`.
