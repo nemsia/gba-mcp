@@ -79,8 +79,11 @@ périmètre et du verdict 14 suites — le verdict reste mesuré par ticket.
 `scripts/check-perimeter.sh` et `scripts/check-branch-integrity.sh` acceptent
 `integ/*` et prennent leur base dans `GBA_DIFF_BASE` (défaut `origin/main`) ;
 sur une branche de ticket, l'orchestrateur positionne cette variable à
-`integ/<vague>`. Le sous-agent propre par ticket, le brief prescriptif et les
-portes humaines restent inchangés.
+`integ/<vague>`. Les tickets de périmètres disjoints peuvent avancer en
+parallèle, avec un seul agent écrivain par fichier/crate et au plus un ticket
+de cycles `gba-cpu`/`gba-mem` par vague sauf décision explicite du Chef de
+Projet (ADR-006 amendée). Le sous-agent propre par ticket, le brief
+prescriptif et les portes humaines restent inchangés.
 
 ### Critère de livraison
 

@@ -71,11 +71,16 @@ Tous les commits doivent respecter le format `<type>(<scope>): <description imp�
 
 ## 4. Vagues de tickets (ADR-006)
 
-Le mode par vagues regroupe deux ou trois tickets indépendants dans une
-branche d'intégration `integ/<vague>`, afin de limiter le nombre de PR et de
-portes humaines. Il ne remplace pas le pipeline de l'étape 3 : chaque ticket
-garde son worktree, son sous-agent neuf et son brief prescriptif, et les mêmes
-interdictions s'appliquent.
+Le mode par vagues regroupe plusieurs tickets indépendants (usuellement deux
+ou trois) dans une branche d'intégration `integ/<vague>`, afin de limiter le
+nombre de PR et de portes humaines. Il ne remplace pas le pipeline de
+l'étape 3 : chaque ticket garde son worktree, son sous-agent neuf et son
+brief prescriptif, et les mêmes interdictions s'appliquent. Les tickets de
+périmètres disjoints peuvent être exécutés **en parallèle** (ADR-006
+§« Amendement du 2026-12-08 ») ; un seul agent écrit un fichier ou un crate
+donné, et les fusions restent attribuées ticket par ticket. Une escalade
+peut ajouter une PR de contrats complémentaire (`test/<vague>-support-contracts`),
+fusionnée par l'humain avant toute implémentation des tickets concernés.
 
 **Admissibilité :** les dépendances du backlog sont déjà livrées ou appartiennent
 à la même vague, et **au plus un ticket par vague modifie le modèle de cycles**
