@@ -73,9 +73,9 @@ pub trait Bus {
     ///
     /// Implémentation par défaut : `0` — les bus sans régions partagées
     /// (`FlatBus`, bus de test) conservent strictement leur comportement et
-    /// aucun appelant existant ne change. `gba-mem` surchargera en `feat/*`
-    /// par une lecture directe de ses régions, sans passer par
-    /// [`Bus::read16`], [`Bus::tick`] ni le `Scheduler`.
+    /// aucun appelant existant ne change. La surcharge de `gba-mem` est
+    /// livrée (ticket W13-08) par une lecture directe de ses régions, sans
+    /// passer par [`Bus::read16`], [`Bus::tick`] ni le `Scheduler`.
     fn raw_read16(&self, addr: u32) -> u16 {
         let _ = addr;
         0
@@ -164,8 +164,8 @@ pub trait Bus {
     ///
     /// Implémentation par défaut : `0` — les bus sans compteurs de timers
     /// (`FlatBus`, `TraceBus`, bus de test) gardent leur comportement et
-    /// aucun appelant existant ne change. La surcharge de `gba-mem` sera
-    /// livrée en `feat/*` (ticket S5-04).
+    /// aucun appelant existant ne change. La surcharge de `gba-mem` est
+    /// livrée (ticket S2-27 ; le contrat initial relevait de S5-04).
     fn timer_read_elapsed_cycles(&self, addr: u32) -> u64 {
         let _ = addr;
         0
@@ -267,10 +267,11 @@ pub trait Bus {
     ///
     /// Implémentation par défaut : [`IrqWindow::GBATEK`]. Tous les bus
     /// existants (`MemoryMap`, `StubBus`, `TestBus`, `BusReveil`) gardent donc
-    /// leur comportement : la valeur est descriptive, aucune implémentation
-    /// existante n'est modifiée et aucun appelant ne la consomme dans cette PR.
-    /// Un bus chargeant une image BIOS différente peut surcharger la méthode
-    /// sans toucher au CPU (généricité statique, pas de `dyn`).
+    /// leur comportement : la valeur est descriptive et aucune implémentation
+    /// existante n'est modifiée. Le CPU la consomme désormais sur le chemin
+    /// `Halt` (ticket S2-26). Un bus chargeant une image BIOS différente peut
+    /// surcharger la méthode sans toucher au CPU (généricité statique, pas de
+    /// `dyn`).
     fn irq_window(&self) -> IrqWindow {
         IrqWindow::GBATEK
     }
