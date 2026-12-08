@@ -267,6 +267,10 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w13_mcp_extra.rs` | GREEN (3 passed, 0 ignored) |
 | `w13_ppu_vram.rs` | GREEN (3 passed, 0 ignored) |
 | `w13_timer_countup.rs` | GREEN (3 passed, 0 ignored) |
+| `w14_audio_queue.rs` | GREEN (5 passed, 0 ignored) |
+| `w14_doc_consistency.rs` | GREEN (4 passed, 0 ignored) |
+| `w14_host_render.rs` | GREEN (3 passed, 0 ignored) |
+| `w14_mcp_time_travel.rs` | GREEN (3 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -289,6 +293,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 254e0a0de0bc8fb32fbbc3a3a0fbc69a6ce59688aef3b47e2634d7655e34044f -->
+<!-- VERDICT:SHA256 8490ecf70def3baaefa14cb599183f78003954eceb2dc701cf4bc02c149c0a1d -->
 
 <!-- LEDGER:END -->
