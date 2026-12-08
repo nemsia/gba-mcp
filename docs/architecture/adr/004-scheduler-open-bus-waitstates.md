@@ -603,6 +603,7 @@ le nombre d'instructions par trame diminue, le temps total reste identique.
   (S2-03) avant que les suites *Timing* (1560 tests, `mgba-emu/suite`) soient
   envisageables ; l'*open bus* hors région I/O reste un écart connu
   documenté (révision §2 livrée en S2-10 pour la région I/O).
+- **Croisement :** [ADR-012 : observation matérielle consignable](./012-observation-materielle-consignable.md) — toute observation consignable est produite par le chemin d'exécution déjà cadencé : le `Scheduler` du bus reste l'unique avancement du temps, sans cycle propre ajouté.
 
 ## Suites (plan d'exécution, 2026-12-02)
 
