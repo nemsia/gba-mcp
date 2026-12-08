@@ -44,7 +44,7 @@ merge-commit**.
 
 | ID | Vague | Ticket | Agent | Branche / worktree | Périmètre d'écriture exclusif | Dépend de | Statut au cadrage |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | ✅ LIVRÉ — 3 contrats armés ; rendu PPU générique sur `B: Bus` via `raw_read16` dans `gba-ppu`/`gba-app`, sans cycle ajouté |
+| **W13-01** | W13 | **Contrats RED bus vidéo partagé PPU** : prouver que le rendu doit lire VRAM/palette/OAM depuis le bus au lieu des copies privées de `Ppu` | `@qa-reviewer` | `test/w13-ppu-contracts` · `test-w13-ppu` | `tests/w13_ppu_vram.rs` | audit W12, GBATEK, `tests/ppu_sprites.rs` ; implémentation : W13-08 + W13-10 | ✅ chemin bus-backed fourni et testé (3 contrats armés, `raw_read16`, `B: Bus`) ; câblage de l'hôte `gba-app` **différé**, hook `on_hblank` non appelé — dette W14 |
 | **W13-02** | W13 | **Contrats RED pont ADR-007 vers FIFO Direct Sound** : écritures `SOUND1CNT_*` et données `0x040000A0`/`0x040000A4`, y compris via DMA, jusqu'à `Apu::write_fifo` | `@qa-reviewer` | `test/w13-apu-contracts` · `test-w13-apu` | `tests/w13_apu_fifo.rs` | GBATEK, ADR-007 ; implémentation : pont étendu cadré après la porte A | ✅ LIVRÉ — 8 contrats armés ; pont ADR-007 étendu et routage `write_fifo` Direct Sound, neutre en cycles |
 | **W13-03** | W13 | **Contrats RED dette Timer count-up** : dériver instruction par instruction le comportement manquant depuis GBATEK/mGBA et `tests/mem_timer_granularity.rs` | `@qa-reviewer` | `test/w13-countup-contracts` · `test-w13-countup` | `tests/w13_timer_countup.rs` | GBATEK, sources mGBA, harnais de timings ; aucun code avant la porte A | ✅ LIVRÉ — dérive mGBA horodatage début d'instruction, premier correctif rejeté (−12), contrats re-dérivés, verdict restauré sans gain ni régression |
 | **W13-04** | W13 | **Contrats RED cas limites Misc edge case** : verrouiller les cas de la suite Misc, dérivés de GBATEK et du harnais `roms/mgba-suite/src/misc.c` si présent | `@qa-reviewer` | `test/w13-misc-contracts` · `test-w13-misc` | ex-`tests/w13_misc_edge.rs` (supprimé par la révision QA `test/w13-misc-retract`) | GBATEK, sources mGBA épinglées ; reste hors cycles | ⛔ INFIRMÉ / RETIRÉ — aucun code intégré, 4 contrats retirés par révision QA, dette classée sans calage |
@@ -180,6 +180,26 @@ cpal non disponible (sortie silencieuse recommandée, aucun manifeste touché).
 Le mode de fusion reste **Pull request / merge-commit** : les livraisons
 passent par `integ/w13` et les portes humaines, sans `push`, PR ni merge
 depuis un sous-agent.
+
+## Commentaires de l'audit final W13
+
+L'audit final W13 est approuvé avec commentaires, non bloquant. Les deux
+constats ci-dessous sont enregistrés comme dettes : aucun patch ni changement
+de code n'est livré ici, aucun gain n'est annoncé et le mode de fusion reste
+**Pull request / merge-commit**.
+
+- **F1 (moyen) — câblage de l'hôte différé pour le rendu bus-backed.**
+  `App::on_event` / `App::on_hblank` (`crates/gba-app/src/lib.rs:167-183`)
+  portent `#[allow(dead_code)]` et n'ont aucun appelant : le hook `on_hblank`
+  n'est pas appelé. Le chemin exécuté reste
+  `advance_cycles → rendre_ligne → Ppu::render_scanline` sur le bus privé
+  `BusVideoLocal`, avec allocation par scanline. Le chemin bus-backed
+  `render_scanline_from` est fourni et couvert par les 3 contrats armés
+  (`raw_read16`, `B: Bus`) ; il n'est pas le chemin de rendu de production.
+  Câblage hôte différé en dette W14.
+- **F2 (faible) — `audio_writes` non pré-allouée.** `VecDeque::new()` sur le
+  chemin d'écriture I/O entraîne une allocation amortie. Dette classée pour
+  W14, sans patch ni mesure de gain ici.
 
 ## Count-up W13-03
 
