@@ -237,7 +237,6 @@ fn compare_etat_capture(apres: &Value, avant: &Value, octets_avant: &[u8], conte
 /// les états les plus anciens sont écartés, mais l'état capturé juste avant la
 /// divergence est encore dans la fenêtre conservée et doit être restauré.
 #[test]
-#[ignore = "WIP"]
 fn rewind_apres_debordement_restaure_l_etat_consigne() {
     let mut session = Session::new();
     session.set_pc(PC_DEPART);
@@ -322,7 +321,6 @@ fn rewind_apres_debordement_restaure_l_etat_consigne() {
 /// décodeur pur sur des encodages **indéfinis**, y compris après un rembobinage
 /// qui doit retrouver l'octet anciennement consigné en mémoire.
 #[test]
-#[ignore = "WIP"]
 fn rewind_retrouve_les_opcodes_indefinis_via_mcp() {
     assert!(
         matches!(decode_arm(MOT_INDEFINI), Instruction::Undecoded(_))
@@ -413,7 +411,6 @@ fn rewind_retrouve_les_opcodes_indefinis_via_mcp() {
 /// rembobinable sur la session restaurée. L'aller-retour seul n'est pas une
 /// preuve : c'est le comportement après restauration qui est contracté.
 #[test]
-#[ignore = "WIP"]
 fn aller_retour_serde_session_riche_preserve_le_rewind_complet() {
     let mut session = Session::new();
     session.set_pc(PC_DEPART);
