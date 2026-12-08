@@ -104,6 +104,54 @@ impl<T> Default for RingBuffer<T> {
     }
 }
 
+/// État matériel complet consigné dans le tampon de rembobinage.
+///
+/// Un snapshot est le miroir exact des champs de [`Session`] qui définissent
+/// la machine (ADR-001), à l'exclusion des historiques : restaurer une frame
+/// ne doit pas effacer le passé conservé dans le tampon circulaire. Il suit
+/// la même règle que `save_snapshot`/`load_snapshot` — copie intégrale à la
+/// consignation, réaffectation intégrale à la restauration — mais il ne porte
+/// ni nom ni historique imbriqué, ce qui évite une structure récursive.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    /// Compteur de programme au point d'arrêt consigné.
+    pc: u32,
+    /// Mémoire adressable par octet (64 Ko).
+    memory: Vec<u8>,
+    /// Masque KEYINPUT au moment de la consignation.
+    keypad: u16,
+    /// Frames restantes de maintien du masque clavier.
+    keypad_frames: u32,
+    /// Compteur de frames au moment de la consignation.
+    frames: u64,
+    /// Compteur d'instructions au moment de la consignation.
+    instructions: u64,
+}
+
+impl Snapshot {
+    /// Copie intégrale de l'état machine courant (aucun historique inclus).
+    fn capturer(session: &Session) -> Self {
+        Self {
+            pc: session.pc,
+            memory: session.memory.clone(),
+            keypad: session.keypad,
+            keypad_frames: session.keypad_frames,
+            frames: session.frames,
+            instructions: session.instructions,
+        }
+    }
+
+    /// Restaure l'état machine, sans toucher aux historiques de la session.
+    fn appliquer(&self, session: &mut Session) {
+        session.pc = self.pc;
+        session.memory.clone_from(&self.memory);
+        session.keypad = self.keypad;
+        session.keypad_frames = self.keypad_frames;
+        session.frames = self.frames;
+        session.instructions = self.instructions;
+    }
+}
+
 // ============================================================================
 // Désassembleur live — formatage pur de l'`Instruction` décodée par gba-cpu
 // ============================================================================
@@ -716,12 +764,24 @@ pub struct Session {
     pc: u32,
     /// Mémoire adressable par octet (64 Ko).
     memory: Vec<u8>,
-    /// Historique borné des états de frame fournis par l'appelant.
+    /// Historique borné des états de frame fournis par l'appelant (valeurs
+    /// scalaires conservées telles quelles pour les sessions antérieures).
     snapshots: RingBuffer<u64>,
     /// PC capturé à chaque consignation, pour un rembobinage déterministe.
     /// Défaut pour les sessions antérieures à W4 (champ alors absent).
     #[serde(default)]
     pc_history: RingBuffer<u32>,
+    /// Historique borné des états matériels complets, un par frame. C'est la
+    /// source du rembobinage : contrairement aux deux historiques de PC, il
+    /// restaure mémoire, clavier et compteurs avec le PC. Champ ajouté après
+    /// W4 : `#[serde(default)]` garde les anciennes sessions désérialisables.
+    #[serde(default)]
+    states: RingBuffer<Snapshot>,
+    /// État du dernier pas d'instruction, conservé pour que le snapshot d'une
+    /// frame soit pris à une frontière d'instruction déterministe (les
+    /// mutations intervenues entre deux pas ne sont pas rétroactives).
+    #[serde(default)]
+    derniere_instruction: Option<Snapshot>,
     /// Clavier virtuel : bits du registre KEYINPUT (1 = touche pressée).
     keypad: u16,
     /// Nombre de frames écoulées depuis la création de la session.
@@ -748,6 +808,8 @@ impl Session {
             memory: vec![0; TAILLE_MEMOIRE],
             snapshots: RingBuffer::new(CAPACITE_SNAPSHOTS),
             pc_history: RingBuffer::new(CAPACITE_SNAPSHOTS),
+            states: RingBuffer::new(CAPACITE_SNAPSHOTS),
+            derniere_instruction: None,
             keypad: 0,
             frames: 0,
             instructions: 0,
@@ -780,10 +842,14 @@ impl Session {
     }
 
     /// Consigne une frame : l'état fourni et le PC courant sont mémorisés
-    /// ensemble dans deux historiques parallèles de même capacité.
+    /// dans les historiques de compatibilité, tandis que l'état matériel
+    /// complet est consigné dans `states` (source du rembobinage).
     pub fn note_frame(&mut self, state: u64) {
+        let capture = Snapshot::capturer(self);
         self.snapshots.push(state);
         self.pc_history.push(self.pc);
+        self.states.push(capture.clone());
+        self.derniere_instruction = Some(capture);
     }
 
     /// Lit un mot little-endiant de `largeur` octets au plus (GBATEK).
@@ -815,15 +881,33 @@ impl Session {
     }
 
     /// Avance d'une instruction : largeur ARM fixe de 4 octets (GBATEK).
+    ///
+    /// L'état complet est mémorisé à chaque frontière d'instruction : c'est
+    /// le quantum déterministe auquel une restauration peut fidèlement
+    /// s'arrêter, exactement comme `save_snapshot` le ferait à la demande.
     fn step_instruction(&mut self) {
         let largeur = u32::try_from(LARGEUR_ARM).unwrap_or_default();
         self.pc = self.pc.wrapping_add(largeur);
         self.instructions = self.instructions.wrapping_add(1);
+        self.derniere_instruction = Some(Snapshot::capturer(self));
     }
 
-    /// Avance d'une frame : deux instructions ARM, snapshot du PC sortant.
+    /// Avance d'une frame : deux instructions ARM, snapshot de l'état complet
+    /// tel qu'il était à la dernière frontière d'instruction.
+    ///
+    /// Les écritures et changements de clavier survenus entre deux pas ne
+    /// peuvent pas être inclus rétroactivement dans un snapshot déjà pris :
+    /// consigner l'état vivant ici ferait remonter une divergence postérieure
+    /// au point d'arrêt restauré. Les historiques de PC conservent leur
+    /// sémantique historique (PC courant en entrée de frame).
     fn step_frame(&mut self) {
-        self.note_frame(u64::from(self.pc));
+        let capture = match self.derniere_instruction.as_ref() {
+            Some(etat) => etat.clone(),
+            None => Snapshot::capturer(self),
+        };
+        self.snapshots.push(u64::from(self.pc));
+        self.pc_history.push(self.pc);
+        self.states.push(capture);
         let largeur = u32::try_from(LARGEUR_ARM).unwrap_or_default();
         self.pc = self.pc.wrapping_add(largeur.wrapping_mul(2));
         self.frames = self.frames.wrapping_add(1);
@@ -835,10 +919,32 @@ impl Session {
         }
     }
 
-    /// Restaure le PC capturé `frames` frames plus tôt, sans consommer
-    /// l'historique (le rembobinage est non destructif).
-    fn rewind(&mut self, frames: usize) -> Option<u32> {
-        self.pc_history.rewind(frames).copied()
+    /// Restaure l'état matériel complet capturé `frames` frames plus tôt,
+    /// sans consommer l'historique (le rembobinage est non destructif).
+    ///
+    /// Retombe sur les historiques de PC des sessions antérieures à l'ajout
+    /// de `states` : un snapshot ancien sans historique complet reste
+    /// rembobinable, exactement comme avant W4.
+    fn rewind(&mut self, frames: usize) -> bool {
+        let complet = self.states.rewind(frames).cloned();
+        if let Some(snapshot) = complet {
+            snapshot.appliquer(self);
+            // Le prochain snapshot de frame doit partir de l'état restauré,
+            // pas d'une frontière d'instruction postérieure au rembobinage.
+            self.derniere_instruction = Some(snapshot);
+            return true;
+        }
+        let pc_historique = self.pc_history.rewind(frames).copied();
+        if let Some(pc) = pc_historique {
+            self.pc = pc;
+            return true;
+        }
+        let pc_ancien = self.snapshots.rewind(frames).copied();
+        if let Some(state) = pc_ancien {
+            self.pc = u32::try_from(state).unwrap_or_default();
+            return true;
+        }
+        false
     }
 
     /// Applique un masque KEYINPUT maintenu sur `frames` frames.
@@ -1003,12 +1109,9 @@ impl McpServer {
                 let frames = entier(parametres, "frames").unwrap_or(1);
                 let demande = usize::try_from(frames).unwrap_or(usize::MAX);
                 let restitue = self.session.rewind(demande);
-                if let Some(pc) = restitue {
-                    self.session.pc = pc;
-                }
                 Ok(json!({
                     "frames": frames,
-                    "rewound": restitue.is_some(),
+                    "rewound": restitue,
                     "pc": u64::from(self.session.pc),
                 }))
             }
