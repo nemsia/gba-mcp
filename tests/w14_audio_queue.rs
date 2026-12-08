@@ -17,9 +17,9 @@
 //! stockage**. Aucune valeur d'oracle n'est recopiée, aucune mesure de
 //! performance n'est calée : la capacité attendue est un identifiant déclaré
 //! dans `gba-mem`, et la rafale de stress est dérivée de la largeur du
-//! compteur DMA GBATEK. Les tests restent `#[ignore = "WIP"]` jusqu'à la
-//! branche `feat/*` qui livrera le correctif ; seul le retrait de l'attribut
-//! sera alors autorisé.
+//! compteur DMA GBATEK. La branche `feat/mem-audio-queue` a livré le correctif :
+//! le dernier attribut d'ignoration a été retiré, tous les contrats sont actifs.
+//! Seul ce retrait était autorisé ici ; aucune assertion n'a été modifiée.
 
 use gba_apu::Apu;
 use gba_core::Bus;
@@ -154,7 +154,6 @@ impl AudioWriteSink for Compteur {
 /// F2 W13 : la file doit être pré-allouée à la construction, avec une
 /// capacité nommée déclarée dans `gba-mem` — pas `VecDeque::new()`.
 #[test]
-#[ignore = "WIP"]
 fn file_preallouee_a_la_construction_avec_une_capacite_nommee() {
     let source = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
     let constructeur = corps_apres(&source, "pub fn new() -> Self");
@@ -189,7 +188,6 @@ fn file_preallouee_a_la_construction_avec_une_capacite_nommee() {
 /// Aucune allocation sur le chemin de la première écriture I/O, et bornage
 /// explicite de la file avant l'ajout d'un miroir.
 #[test]
-#[ignore = "WIP"]
 fn emission_bornee_sans_allocation_sur_la_premiere_ecriture_io() {
     let source = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
     let emission = corps_apres(
@@ -225,7 +223,6 @@ fn emission_bornee_sans_allocation_sur_la_premiere_ecriture_io() {
 /// Le drain doit consommer la file sans rendre sa capacité pré-allouée,
 /// et ne livrer chaque miroir qu'une seule fois (ADR-007 §2).
 #[test]
-#[ignore = "WIP"]
 fn drain_preserve_la_capacite_et_livre_une_seule_fois() {
     let source = sans_commentaires(&lire("crates/gba-mem/src/map.rs"));
     let drain = corps_apres(
@@ -264,7 +261,6 @@ fn drain_preserve_la_capacite_et_livre_une_seule_fois() {
 /// remplir la file : celle-ci reste bornée, sans miroir fabriqué ni perte
 /// de l'ordre d'émission.
 #[test]
-#[ignore = "WIP"]
 fn rafale_dma_maximale_reste_bornee_sans_miroir_fabrique() {
     let mut bus = MemoryMap::new();
     for index in 0..DEMI_MOTS_DMA_MAX {
@@ -298,7 +294,6 @@ fn rafale_dma_maximale_reste_bornee_sans_miroir_fabrique() {
 /// échantillon déterministe, sans cycle propre, et l'absence de drain avant
 /// l'échéance ne le donne pas.
 #[test]
-#[ignore = "WIP"]
 fn drain_avant_step_est_deterministe_et_sans_cycle_propre() {
     fn montage() -> (MemoryMap, Apu) {
         let mut bus = MemoryMap::new();

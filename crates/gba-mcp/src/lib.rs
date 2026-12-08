@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use gba_core::{AudioRegisterWrite, IrqWindow};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
     AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Shift,
@@ -104,6 +105,37 @@ impl<T> Default for RingBuffer<T> {
     }
 }
 
+/// État d'exécution d'une fenêtre d'IRQ imbriquée (ADR-009).
+///
+/// Le descripteur matériel vient directement de `gba-core` ; la profondeur et
+/// le miroir IF complètent le contrat de sérialisation consigné dans la
+/// [`Session`]. Aucun de ces champs n'est exclu de la sérialisation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct IrqWindowState {
+    #[serde(flatten)]
+    descriptor: IrqWindow,
+    depth: u64,
+    if_mirror: u16,
+}
+
+impl Default for IrqWindowState {
+    fn default() -> Self {
+        Self {
+            descriptor: IrqWindow::GBATEK,
+            depth: 0,
+            if_mirror: 0,
+        }
+    }
+}
+
+/// Dernière observation d'une lecture brute vidéo (ADR-011) : adresse alignée
+/// et demi-mot effectivement renvoyé par `Bus::raw_read16`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct VideoRawRead {
+    address: u32,
+    value: u16,
+}
+
 /// État matériel complet consigné dans le tampon de rembobinage.
 ///
 /// Un snapshot est le miroir exact des champs de [`Session`] qui définissent
@@ -126,6 +158,15 @@ struct Snapshot {
     frames: u64,
     /// Compteur d'instructions au moment de la consignation.
     instructions: u64,
+    /// Fenêtre d'IRQ imbriquée au moment de la consignation (ADR-009).
+    #[serde(default)]
+    irq_window: IrqWindowState,
+    /// Observation vidéo `raw_read16` au moment de la consignation (ADR-011).
+    #[serde(default)]
+    video_raw_read: VideoRawRead,
+    /// Écritures audio en attente de drain au moment de la consignation (ADR-007).
+    #[serde(default)]
+    pending_audio_writes: Vec<AudioRegisterWrite>,
 }
 
 impl Snapshot {
@@ -138,6 +179,9 @@ impl Snapshot {
             keypad_frames: session.keypad_frames,
             frames: session.frames,
             instructions: session.instructions,
+            irq_window: session.irq_window.clone(),
+            video_raw_read: session.video_raw_read,
+            pending_audio_writes: session.pending_audio_writes.clone(),
         }
     }
 
@@ -149,6 +193,11 @@ impl Snapshot {
         session.keypad_frames = self.keypad_frames;
         session.frames = self.frames;
         session.instructions = self.instructions;
+        session.irq_window = self.irq_window.clone();
+        session.video_raw_read = self.video_raw_read;
+        session
+            .pending_audio_writes
+            .clone_from(&self.pending_audio_writes);
     }
 }
 
@@ -757,7 +806,8 @@ const ENTREES_OAM_MAX: usize = 16;
 ///
 /// Toutes les données sont sérialisables : la session entière peut être
 /// consignée puis restaurée sans perte (Time-Travel). Aucune information n'est
-/// exclue de la sérialisation.
+/// exclue de la sérialisation, y compris les états introduits par les ADR 009,
+/// 011 et 007 (fenêtre d'IRQ, observation vidéo, écritures audio en attente).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     /// Compteur de programme (visible par `get_cpu_state`).
@@ -797,6 +847,18 @@ pub struct Session {
     /// Défaut pour les sessions antérieures à W4 (champ alors absent).
     #[serde(default)]
     keypad_frames: u32,
+    /// Fenêtre d'IRQ imbriquée courante (ADR-009) : descripteur de `gba-core`,
+    /// profondeur et miroir IF. Défaut pour les sessions antérieures à W14.
+    #[serde(default)]
+    irq_window: IrqWindowState,
+    /// Dernière observation d'une lecture vidéo brute (ADR-011).
+    /// Défaut pour les sessions antérieures à W14.
+    #[serde(default)]
+    video_raw_read: VideoRawRead,
+    /// File des écritures de registres audio en attente de drain (ADR-007).
+    /// Défaut pour les sessions antérieures à W14.
+    #[serde(default)]
+    pending_audio_writes: Vec<AudioRegisterWrite>,
 }
 
 impl Session {
@@ -814,6 +876,9 @@ impl Session {
             frames: 0,
             instructions: 0,
             keypad_frames: 0,
+            irq_window: IrqWindowState::default(),
+            video_raw_read: VideoRawRead::default(),
+            pending_audio_writes: Vec::new(),
         }
     }
 
