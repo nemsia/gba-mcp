@@ -122,7 +122,6 @@ fn diff_avec_motif_interdit(motif: &str) -> String {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn garde_fous_refusent_un_gros_diff_avec_motif_interdit() {
     let racine = std::env::temp_dir().join(format!("gba-w12-garde-fous-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&racine);
