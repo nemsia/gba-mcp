@@ -884,6 +884,11 @@ impl MemoryMap {
     /// Un front d'`enable` survenu pendant l'instruction arme
     /// `timer_recharge_pending` : comme dans `update_timers`, ce timer est
     /// exclu du chunk — le tick de fin d'instruction consomme l'armement.
+    /// Un front **descendant** est appliqué dès l'écriture de `TMxCNT_H`
+    /// (mGBA `GBATimerWriteTMCNT_HI` : `GBATimerUpdateRegister` est appelé
+    /// AVANT les flags, à l'horodatage de l'écriture) : la projection lit
+    /// donc `enable = 0` et gèle compteur, IRQ et cascade, exactement comme
+    /// `update_timers` sur le chunk de fin d'instruction.
     fn counter_projected(&self, index: usize, cycles: u64) -> u16 {
         let maintenant = self.scheduler.now();
         let mut avances: [Option<AvanceTimer>; 4] = [None, None, None, None];
@@ -1005,6 +1010,14 @@ impl MemoryMap {
                 self.timer_reload[index] = updated;
             }
             2 => {
+                // L'écriture de `TMxCNT_H` est horodatée au DÉBUT de
+                // l'instruction (mGBA `DEFINE_INSTRUCTION_ARM` / Thumb : le
+                // BODY écrit avant `cpu->cycles += currentCycles`). Le
+                // compteur est déjà à jour jusqu'à cet horodatage, donc
+                // `GBATimerUpdateRegister` n'a rien à rattraper : le nouveau
+                // contrôle s'applique immédiatement. Un front descendant
+                // gèle ainsi compteur, `IF` et cascade pour tout le chunk de
+                // l'instruction en cours (W13 D1/D2/D3).
                 let control_offset = TIMER_BASE + index * 4 + 2;
                 let previous = self.io.get(control_offset).copied().unwrap_or(0);
                 if let Some(slot) = self.io.get_mut(control_offset) {
@@ -1493,6 +1506,11 @@ impl MemoryMap {
                 *slot = true;
             }
         }
+
+        // Le contrôle vient directement de `io` : une désactivation a déjà
+        // été appliquée par `write_timer` à l'horodatage de l'écriture (début
+        // de l'instruction, mGBA `GBATimerWriteTMCNT_HI`). Le compteur, `IF`
+        // et la cascade sont donc figés pour ce chunk (W13 D1/D2/D3).
         let mut flux = [(0_u64, 0_u8); 4];
         let mut flux_len = 0_usize;
         if cycles == 0 {
@@ -3596,6 +3614,40 @@ mod tests {
             assert_eq!(base.scheduler().now(), maintenant, "temps intact");
             assert_eq!(base.scheduler().next_cycle(), prochaine, "échéance intacte");
         }
+    }
+
+    /// W13 — un désarmement écrit pendant l'instruction s'applique à
+    /// l'horodatage de l'écriture (début de l'instruction, mGBA
+    /// `GBATimerWriteTMCNT_HI`) : aucun cycle du chunk n'est compté avec
+    /// l'ancien contrôle — compteur figé, ni IRQ ni cascade. La projection
+    /// pure et `update_timers` lisent le même contrôle dans `io`.
+    #[test]
+    fn desarmement_pendant_instruction_fige_le_chunk_et_la_projection() {
+        let mut map = MemoryMap::new();
+        map.write16(0x0400_0100, 0x0100);
+        map.write16(0x0400_0102, 0x80); // armé hors instruction, préscaleur /1
+        map.set_exec_context(0x0800_0000, false);
+
+        let avant = map.timer_counter(0);
+        map.write16(0x0400_0102, 0); // TM0CNT_H = 0 au premier temps
+        assert_eq!(
+            map.counter_projected(0, 4),
+            avant,
+            "projection : le contrôle écrit gèle le compteur"
+        );
+
+        let if_avant = map.read16(0x0400_0202);
+        map.tick(4);
+        assert_eq!(map.read16(0x0400_0202), if_avant, "aucune IRQ levée");
+        assert_eq!(
+            map.timer_counter(0),
+            avant,
+            "aucun cycle du chunk n'est compté avec l'ancien contrôle"
+        );
+
+        let fige = map.timer_counter(0);
+        map.tick(4);
+        assert_eq!(map.timer_counter(0), fige, "timer éteint ensuite");
     }
 
     /// ADR-011 : l'observation des régions partagées est un demi-mot aligné,
