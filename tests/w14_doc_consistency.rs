@@ -66,7 +66,6 @@ fn assert_sans_drive(source: &str, nom: &str, motifs: &[&str]) {
 /// re-dérivation S9-06 est close. Aucune de ces étapes ne doit être écrite au
 /// futur dans le document normatif.
 #[test]
-#[ignore = "WIP"]
 fn adr009_sans_prose_de_livraison_ni_ticket_en_attente() {
     assert_sans_drive(
         ADR_009,
@@ -83,7 +82,6 @@ fn adr009_sans_prose_de_livraison_ni_ticket_en_attente() {
 /// « câblage futur » et « seront livrés en `feat/*` par le ticket … » est une
 /// dérive d'état, pas une décision GBATEK.
 #[test]
-#[ignore = "WIP"]
 fn adr010_sans_prose_de_livraison_ni_ticket_en_attente() {
     assert_sans_drive(
         ADR_010,
@@ -99,7 +97,6 @@ fn adr010_sans_prose_de_livraison_ni_ticket_en_attente() {
 /// ADR-011 : `raw_read16` est intégré et le rendu bus-backed est couvert ;
 /// aucune phrase ne doit encore annoncer une surcharge ou un câblage à venir.
 #[test]
-#[ignore = "WIP"]
 fn adr011_sans_prose_de_livraison_future() {
     assert_sans_drive(
         ADR_011,
@@ -118,7 +115,6 @@ fn adr011_sans_prose_de_livraison_future() {
 /// `(ticket S5-04)` est en outre une attribution erronée : `S5-04` est le
 /// contrat, `S2-27` le câblage `gba-mem`.
 #[test]
-#[ignore = "WIP"]
 fn commentaires_bus_sans_surcharge_future_sur_les_trois_accesseurs() {
     assert_sans_drive(
         BUS,

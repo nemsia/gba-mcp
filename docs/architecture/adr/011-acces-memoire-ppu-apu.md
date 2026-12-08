@@ -1,9 +1,9 @@
 # ADR-011 : Accès mémoire partagé PPU/APU au bus (W13)
 
 - **Date :** 2026-12-08
-- **Statut :** Accepté
+- **Statut :** Accepté — livré
 - **Auteur :** `@architect`
-- **Crates impactés :** `gba-core` (contrat, cette PR), `gba-mem`, `gba-ppu`, `gba-apu`, `gba-app` (câblage ultérieur, hors de cette PR), `tests/` (contrats TDD de `@qa-reviewer`)
+- **Crates impactés :** `gba-core` (contrat W13-08, cette PR), `gba-mem` (surcharge `raw_read16` livrée), `gba-ppu` (rendu bus-backed générique livré), `gba-apu` (modèle d'entrée conservé), `gba-app` (câblage hôte différé en PR A, puis livré en W14, hors de cette PR), `tests/` (contrats TDD de `@qa-reviewer`)
 
 ## Contexte
 
@@ -60,10 +60,11 @@ ni au DMA, ni à l'open bus, ni au prefetch, ni aux timers. La valeur retournée
 est purement dérivée de l'état sérialisable du bus (ADR-001) : l'observation
 est reproductible et rejouable.
 
-Le défaut `0` garantit l'absence de régression : `FlatBus`, `StubBus`,
-`TestBus`, `BusReveil` et `MemoryMap` gardent exactement leur comportement
-tant que la surcharge n'est pas livrée en `feat/*`. Aucune implémentation
-existante n'est modifiée par cette PR de contrat.
+Le défaut `0` a garanti l'absence de régression à la livraison du contrat :
+`FlatBus`, `StubBus`, `TestBus` et `BusReveil` n'ont pas été modifiés.
+`MemoryMap` a depuis reçu dans `gba-mem` la surcharge livrée de `raw_read16`,
+sans cycle encodé ; la PR de contrat n'a modifié aucune implémentation
+existante.
 
 ### 2. Séquence d'appels attendue (contrat pour les agents)
 
@@ -108,12 +109,17 @@ aucun recopiage depuis/vers le PPU ou l'APU, aucune allocation par scanline.
   donc aucun risque de régression des suites Timing/IRQ ; Time-Travel intact ;
   `gba-ppu` et `gba-apu` restent génériques sur `gba-core` sans dépendance
   croisée vers `gba-mem`.
-- **Contraintes :** `@dev-core` surchargera `raw_read16` dans `gba-mem` par
-  un accès direct aux régions (sans `Bus::read16`) ; `@dev-media` rendra le
-  PPU générique sur `B: Bus` et branchera le rendu sur `HBlankStart` ;
-  `@qa-reviewer` vérifiera l'absence de copies privées et l'identité du
-  verdict 14 suites avant/après. Le CPU et le DMA ne doivent **jamais**
-  emprunter `raw_read16`.
-- **Périmètre de cette PR :** le contrat et cet ADR uniquement ; aucune gate
-  ne mesure de comportement nouveau tant que le câblage `feat/*` n'est pas
-  livré.
+- **Livraisons :** `@dev-core` a surchargé `raw_read16` dans `gba-mem` par un
+  accès direct aux régions (sans `Bus::read16`, sans cycle encodé) ;
+  `@dev-media` a rendu le PPU générique sur `B: Bus` et fourni
+  `render_scanline_from`, couvert par les contrats armés ; `@qa-reviewer` a
+  verrouillé l'absence de copies privées sur ce chemin et l'identité du
+  verdict 14 suites avant/après, sans gain annoncé. Le CPU et le DMA ne
+  doivent **jamais** emprunter `raw_read16`.
+- **Périmètre et historique :** la PR de contrat ne livrait que `raw_read16` et
+  cet ADR ; le câblage de l'hôte `gba-app` sur `on_hblank` a été différé en PR A,
+  puis livré en W14 via `MemoryMap::pour_chaque_evenement` → `App::on_event` →
+  `on_hblank` → `render_scanline_from`, couvert par `tests/w14_host_render.rs`
+  (3 contrats armés). Le helper `render_scanline_local` conserve un chemin
+  headless sans cycle ni copie de régions. La décision normative reste
+  inchangée : lecture pure `raw_read16`, aucun cycle encodé, aucun `dyn`.
