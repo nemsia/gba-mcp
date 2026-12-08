@@ -104,7 +104,6 @@ fn machine_desarmement() -> Cpu<FlatBus> {
 /// de fin d'instruction découvre `enable = 0` et `update_timers` ne traite
 /// aucun cycle du chunk.
 #[test]
-#[ignore = "WIP"]
 fn le_desarmement_par_strh_ne_gèle_pas_les_cycles_de_l_instruction() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(T0_L, 0x0100);
@@ -156,7 +155,6 @@ fn le_desarmement_par_strh_ne_gèle_pas_les_cycles_de_l_instruction() {
 /// débordement de l'instruction de désarmement est perdu, alors que la suite
 /// compte précisément ces levées pour bornir sa boucle.
 #[test]
-#[ignore = "WIP"]
 fn le_desarmement_ne_supprime_pas_la_levée_if_du_dernier_temps() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(IE, IF_TIMER0);
@@ -204,7 +202,6 @@ fn le_desarmement_ne_supprime_pas_la_levée_if_du_dernier_temps() {
 /// RED sur `main` : le compteur de l'enfant reste gelé — le parent sauté
 /// n'alimente pas son `AvanceTimer`, donc aucun incrément n'est propagé.
 #[test]
-#[ignore = "WIP"]
 fn le_desarmement_du_parent_ne_supprime_pas_les_increments_en_cascade() {
     let mut cpu = machine_desarmement();
     cpu.bus_mut().write16(T0_L, 0xFFFF);
