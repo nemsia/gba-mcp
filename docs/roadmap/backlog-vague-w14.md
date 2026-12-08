@@ -29,10 +29,11 @@ pousse, n'ouvre de PR et ne fusionne.
   valeur d'oracle, ancre de score, offset plat ni gain n'en est déduit ici.
 - **Invariant de cycles :** **W14-03 est le seul ticket habilité à toucher au
   modèle de cycles** de `gba-cpu`/`gba-mem`, et uniquement en préparation pendant
-  cette phase (contrats WIP et dérivation matérielle). Les neuf autres tickets
-  restent hors cycles : contrats de support, documentation, commentaires,
-  étude et plan, sans code dans les crates d'émulation. Si la dérivation de
-  W14-03 est infirmée, le ticket est arrêté et aucun autre ticket de cycles
+  cette phase (dérivation matérielle, puis contrats WIP si la dérive aboutit).
+  Les neuf autres tickets restent hors cycles : contrats de support,
+  documentation, commentaires, étude et plan, sans code dans les crates
+  d'émulation. La dérivation de W14-03 est **infirmée** (§« Infirmation W14-03 ») :
+  le ticket est NO-GO / ESCALADE au Chef de Projet ; aucun autre ticket de cycles
   n'est ouvert avant une dérivation neuve et une porte humaine.
 - **Concurrence :** les worktrees sont distincts et les périmètres d'écriture
   disjoints ; plusieurs tickets peuvent avancer en parallèle avec un sous-agent
@@ -46,7 +47,7 @@ pousse, n'ouvre de PR et ne fusionne.
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **W14-01** | W14 | **Contrats RED de la file d'écritures audio** : verrouiller l'ordre FIFO des écritures, le drain déterministe avant l'avancement APU et la sérialisabilité de l'état, d'après la dette F2 de l'audit W13 | `@qa-reviewer` | `test/w14-audio-queue-contracts` · `.worktree/test-w14-audio-queue` | `tests/w14_audio_queue.rs` (nouveau) | ADR-007, ADR-001, dette F2 de `docs/roadmap/backlog-vague-w13.md`, `tests/w13_apu_fifo.rs` en lecture seule ; implémentation ultérieure `@dev-media`, hors cycles | Contrats `#[ignore = "WIP"]` ; journal `--ignored --nocapture` prouvant le RED ; aucune assertion existante touchée |
 | **W14-02** | W14 | **Contrats RED de cohérence documentaire** : faire respecter les règles normatives de dérive doc ↔ code (mode de fusion, compteurs de gate, références ADR/backlog) sans modifier les scripts | `@qa-reviewer` | `test/w14-doc-consistency-contracts` · `.worktree/test-w14-doc-consistency` | `tests/w14_doc_consistency.rs` (nouveau) | ADR-006 amendée, `scripts/check-doc-drift.sh`, `docs/AGENTS.md`, `docs/roadmap/backlog-vague-w13.md` ; lecture seule des scripts | Contrats WIP sur les règles existantes ; preuve RED journalisée ; aucun contrôle de gate dupliqué ni compteur recopié |
-| **W14-03** | W14 | **Contrats RED de re-dérivation du déficit SIO Normal** — **seul ticket de cycles de la vague** : repartir de GBATEK et des sources mGBA épinglées pour borner la fenêtre d'achèvement/IRQ, sans présumer de correctif ni de coût | `@qa-reviewer` | `test/w14-sio-rederive-contracts` · `.worktree/test-w14-sio-rederive` | `tests/w14_sio_rederive.rs` (nouveau) ; **aucun** fichier de `crates/gba-cpu/` ni `crates/gba-mem/` dans cette phase | ADR-008, ADR-009, ADR-010, `tests/w12_sio_normal.rs`, `tests/w12_sio_rederive.rs`, `tests/mem_sio_timing.rs` en lecture seule, infirmation `IntrRet` de W12 | Contrats WIP et dérivation datée ; journal RED `--ignored --nocapture` ; aucun correctif, aucune ancre de score et aucun special-casing ; go/no-go pour une implémentation ultérieure unique |
+| **W14-03** | W14 | **Contrats RED de re-dérivation du déficit SIO Normal** — **seul ticket de cycles de la vague, arrêté** : repartir de GBATEK et des sources mGBA épinglées pour borner la fenêtre d'achèvement/IRQ, sans présumer de correctif ni de coût | `@qa-reviewer` | `test/w14-sio-rederive-contracts` · `.worktree/test-w14-sio-rederive` | `tests/w14_sio_rederive.rs` **non créé** ; **aucun** fichier de `crates/gba-cpu/` ni `crates/gba-mem/` | ADR-008, ADR-009, ADR-010, `tests/w12_sio_normal.rs`, `tests/w12_sio_rederive.rs`, `tests/mem_sio_timing.rs` en lecture seule, infirmation `IntrRet` de W12 | ⛔ **NO-GO / ESCALADE — aucune dérive, aucun contrat ni code, dette ouverte ; toute reprise exigera une dérive neuve et une porte humaine**. Rapport hors dépôt `/tmp/opencode/w14-sio-infirmation.md` ; voir §« Infirmation W14-03 » |
 | **W14-04** | W14 | **Contrats RED du câblage hôte du rendu bus-backed** : exiger que le hook `on_hblank` soit effectivement servi et que la ligne affichée provienne du bus partagé, et non des copies privées | `@qa-reviewer` | `test/w14-host-render-contracts` · `.worktree/test-w14-host-render` | `tests/w14_host_render.rs` (nouveau) | ADR-011 et `tests/w13_ppu_vram.rs` en lecture seule, dette F1 de l'audit W13, plan W14-10 pour l'implémentation ultérieure ; aucun code `gba-app` ici | Contrats WIP sur la frontière hôte ↔ noyau ; preuve RED journalisée ; aucun changement d'assertion existante |
 | **W14-05** | W14 | **Contrats RED Time-Travel MCP** : aller-retour de savestate riche, déterminisme du rejeu et garde-fous du RingBuffer côté serveur | `@qa-reviewer` | `test/w14-mcp-time-travel-contracts` · `.worktree/test-w14-mcp-time-travel` | `tests/w14_mcp_time_travel.rs` (nouveau) | ADR-001, `tests/mcp_rewind_state.rs`, `tests/mcp_ring_buffer.rs`, `tests/w13_mcp_extra.rs` en lecture seule | Contrats WIP ; preuve RED journalisée ; aucun fichier MCP ni test W12/W13 réécrit |
 | **W14-06** | W14 | **Cadrage de la vague** : tableau des dix tickets, agents, branches, worktrees, périmètres disjoints, dépendances, portes et mode de fusion | `@architect` | `arch/w14-cadrage` · `.worktree/arch-w14-cadrage` | `docs/roadmap/backlog-vague-w14.md` (ce document) | Brief commun W14, ADR-006 amendée, base `origin/main = 1e6e8ca`, audit final W13 | Livré avant la porte A ; aucun autre fichier du dépôt modifié |
@@ -57,14 +58,46 @@ pousse, n'ouvre de PR et ne fusionne.
 
 Les livrables sont saisis comme attendus au cadrage ; leur état réel est consolidé
 par l'orchestrateur aux portes. Aucun statut de livraison n'est implicite dans ce
-tableau.
+tableau, hormis l'arrêt explicite de W14-03 ci-dessous.
+
+## Infirmation W14-03
+
+Rapport hors dépôt : `/tmp/opencode/w14-sio-infirmation.md` (`@qa-reviewer`,
+base `origin/main = 1e6e8ca`). La fenêtre tracée du chemin SIO Normal sans handler
+(`IF=0x0080`) a été alignée mot pour mot sur la table `1S+nI` immuable de
+`tests/cpu_halt_irq.rs` : **34 étapes concordantes instruction par instruction**,
+pour un total de **87 cycles identique dans la trace et dans la table**. Ces deux
+nombres décrivent l'alignement observé du chemin tracé : ils ne fixent aucun
+attendu matériel et ne sont ni une valeur d'oracle ni une cible de score. Le
+détail par phases (`ENTREE`, `IRQBASE`, `INTR_MAIN_PROLOGUE`, `FIND_MISS`,
+`FIND_FINAL`, `NO_HANDLER`, retour `IRQBASE`) concorde ; le désassemblage du BIOS
+épinglé confirme les PC de la trace et le retour par `0x138`/`0x13C` sans
+`IntrRet`. La fenêtre avec handler (`IF=0x0010`) est conforme sur la même table.
+
+L'écart uniforme du journal SRAM reste, par construction, la différence entre la
+colonne « Got » du harnais et la colonne « expected » de `sio-timing.c` : c'est un
+diagnostic, non une somme d'étapes matérielles. Les trois hypothèses déjà
+infirmées — `IntrRet` sur `no_handler`, miroir IWRAM `0x10000000`, offset plat —
+le restent. Le seul résidu non tracé est l'approximation de modélisation
+documentée du SWI `Halt` (ADR-004 §3) : lui attribuer un coût reconstitué serait
+un calage interdit ; l'ouvrir relève d'un nouveau modèle matériel et d'une porte
+humaine.
+
+**⛔ NO-GO / ESCALADE — aucune dérive, aucun contrat ni code, dette ouverte ;
+toute reprise exigera une dérive neuve et une porte humaine.** Aucun contrat
+d'ajustement n'est écrit : `tests/w14_sio_rederive.rs` n'existe pas, aucun
+`#[ignore]` n'est ajouté, aucune assertion existante n'est touchée et le diff du
+dépôt est vide pour ce ticket. Escalade au Chef de Projet avant toute porte ; le
+déficit SIO Normal reste une dette ouverte et le seul ticket de cycles de W14 est
+arrêté.
 
 ## Propriété des écritures
 
-- **Contrats QA :** cinq fichiers disjoints `tests/w14_audio_queue.rs`,
-  `tests/w14_doc_consistency.rs`, `tests/w14_sio_rederive.rs`,
-  `tests/w14_host_render.rs` et `tests/w14_mcp_time_travel.rs`, un seul écrivain
-  par fichier. Aucun de ces agents ne touche aux suites W12/W13 ni à
+- **Contrats QA :** quatre fichiers disjoints effectivement créés —
+  `tests/w14_audio_queue.rs`, `tests/w14_doc_consistency.rs`,
+  `tests/w14_host_render.rs` et `tests/w14_mcp_time_travel.rs` —, un seul
+  écrivain par fichier. `tests/w14_sio_rederive.rs` reste réservé mais n'a pas
+  été créé (W14-03 NO-GO). Aucun de ces agents ne touche aux suites W12/W13 ni à
   `tests/README.md`.
 - **Documentation :** `docs/roadmap/backlog-vague-w14.md` appartient à W14-06 ;
   les ADR de `docs/architecture/adr/` appartiennent à W14-07 ;
@@ -78,9 +111,10 @@ tableau.
   pendant la phase TDD/cadrage.
 - **Réservations pour l'intégration (après la porte A, tickets neufs) :**
   `crates/gba-app/src/lib.rs` et `crates/gba-ppu/src/lib.rs` à `@dev-media` ;
-  `crates/gba-mem/src/map.rs` à `@dev-core` pour toute suite de W14-03 ;
-  `crates/gba-cli/` à `@dev-core` ; `crates/gba-mcp/` à `@dev-mcp`. Ces attributions
-  sont distinctes et ne sont pas activées par le présent backlog.
+  `crates/gba-mem/src/map.rs` à `@dev-core` pour toute suite éventuelle de
+  W14-03, suspendue tant que la dérive n'est pas refaite et la porte humaine
+  franchie ; `crates/gba-cli/` à `@dev-core` ; `crates/gba-mcp/` à `@dev-mcp`.
+  Ces attributions sont distinctes et ne sont pas activées par le présent backlog.
 - **Garde-fous :** retrait des `#[ignore]` ciblés uniquement après livraison et
   décision humaine ; `tests/README.md` régénéré une seule fois par la vague depuis
   les deux journaux de verdict réels ; `GBA_DIFF_BASE=integ/w14` sur chaque branche
@@ -88,13 +122,14 @@ tableau.
 
 ## Dépendances et points de go/no-go
 
-- **W14-03 → porte A, puis dérivation matérielle.** Les contrats peuvent être
-  écrits contre l'état observé et les sources épinglées. Aucune modification de
-  `gba-cpu`/`gba-mem` ne démarre sur la foi du seul écart de suite ; une
-  implémentation ne peut être cadrée qu'après validation de la dérivation et
-  porte humaine, avec verdict rejoué avant/après et attribution par ticket. C'est
-  le seul ticket de cycles de W14 : l'invariant ADR-006 n'est pas levé par la
-  concurrence des autres tickets.
+- **W14-03 → NO-GO / ESCALADE au Chef de Projet.** La dérivation est infirmée :
+  la fenêtre tracée consomme exactement la table immuable, sans écart instruction
+  par instruction. Aucun contrat n'est écrit, aucune modification de
+  `gba-cpu`/`gba-mem` n'est engagée et aucune implémentation n'est cadrée. Une
+  reprise exigera une dérivation matérielle neuve, la porte humaine de contrats,
+  puis un verdict rejoué avant/après avec attribution par ticket. C'est le seul
+  ticket de cycles de W14 : l'invariant ADR-006 n'est pas levé par la concurrence
+  des autres tickets.
 - **W14-01 / W14-04 → porte A et plan.** Les contrats sont indépendants et
   écrits avant tout code. Le drain audio et le câblage hôte ne sont implémentés
   qu'après la porte A ; pour le rendu, le plan W14-10 est l'entrée de la séquence
@@ -116,8 +151,9 @@ tableau.
 
 ## Portes humaines et séquence
 
-1. **PR A de contrats — `test/w14-contracts`.** Elle regroupe les cinq suites WIP
-   de W14-01 à W14-05, le cadrage W14-06, les ADR nettoyées W14-07, les
+1. **PR A de contrats — `test/w14-contracts`.** Elle regroupe les suites WIP de
+   W14-01, W14-02, W14-04 et W14-05 (W14-03 NO-GO, aucune suite), le cadrage
+   W14-06, les ADR nettoyées W14-07, les
    commentaires W14-08 et l'étude W14-09. Chaque contrat QA porte son journal RED
    `--ignored --nocapture` ; le plan hors dépôt W14-10 est fourni comme preuve
    sans être commité. Portes exigées avant la PR : `cargo fmt --all -- --check`,
@@ -144,8 +180,8 @@ tableau.
 - Deux portes humaines franchies uniquement par le Chef de Projet ; mode de fusion
   conservé : **Pull request / merge-commit**.
 - Un seul écrivain par fichier ou par crate ; dix worktrees distincts sous
-  `.worktree/` ; **W14-03 unique ticket de cycles** et préparation seulement dans
-  cette phase.
+  `.worktree/` ; **W14-03 unique ticket de cycles, désormais NO-GO / ESCALADE**,
+  aucun code de cycles écrit dans cette phase.
 - `cargo fmt --all -- --check`, `./scripts/gate.sh`, `./scripts/check-doc-drift.sh`
   et `git diff --check` verts ; re-run orchestrateur sur chaque branche, contrôle
   de périmètre avec `GBA_DIFF_BASE=integ/w14`, verdict matériel mesuré par ticket.
@@ -157,7 +193,7 @@ tableau.
   ajouté dans `crates/*` ; dispatch statique et ordonnanceur central conservés ;
   GBATEK reste la source de vérité matérielle.
 
-**Phrase de cadrage :** écrire d'abord les cinq contrats et les livrables de
-cadrage sur des périmètres disjoints, maintenir W14-03 comme unique ticket de
-cycles en préparation, et laisser les deux portes humaines décider de toute
+**Phrase de cadrage :** écrire d'abord les contrats et les livrables de cadrage
+sur des périmètres disjoints, W14-03 restant NO-GO / ESCALADE jusqu'à une dérive
+neuve et une porte humaine, et laisser les portes humaines décider de toute
 implémentation.
