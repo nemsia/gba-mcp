@@ -72,3 +72,4 @@ Décisions associées :
     évolution passe par un nouvel ADR.
   - Les tests d'acceptation du Sprint 1 restent `#[ignore = "WIP"]` tant que
     `Cpu<B: Bus>` n'est pas livré (ticket S1-02 du backlog).
+- **Croisement :** [ADR-012 : observation matérielle consignable](./012-observation-materielle-consignable.md) — le supertrait `Savestate` est la base de l'état consignable dans `Session`/`Snapshot` ; le contrat `Machine` n'ajoute aucun cycle d'observation.

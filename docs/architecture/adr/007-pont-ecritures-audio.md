@@ -117,3 +117,4 @@ le `Scheduler`, ni les compteurs du bus, ni le verdict matériel.
   le point d'appel côté hôte ; `@qa-reviewer` écrit les contrats TDD contre
   les signatures ci-dessus. Aucune assertion de `tests/` n'est modifiée par
   cette PR de contrat.
+- **Croisement :** [ADR-012 : observation matérielle consignable](./012-observation-materielle-consignable.md) — la file d'écritures audio sérialisable est consignable avec la carte mémoire ; ADR-012 distingue cette propriété de l'alimentation automatique de la file, sans modifier le drain ni les cycles.
