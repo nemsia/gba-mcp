@@ -13,6 +13,9 @@
 //!    l'écran via un accumulateur de cycles, tout en exposant des hooks pour le
 //!    pilotage externe par `gba-mcp`.
 //! 2. Seul crate autorisé à dépendre de `gba-mcp`.
+//! 3. ADR-011 : sur `Event::HBlankStart`, l'hôte transmet le bus qu'il possède
+//!    en même temps que le PPU à [`App::on_event`] ; le PPU n'observe la vidéo
+//!    que par `Bus::raw_read16`, sans cycle ni effet de bord.
 //!
 //! # État d'avancement
 //!
@@ -29,6 +32,7 @@
 //! 160 lignes visibles.
 
 use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};
+use gba_core::{Bus, Event};
 use gba_ppu::Ppu;
 
 // Adaptateur graphique isolé du noyau déterministe : les contrats incluent
@@ -149,6 +153,32 @@ impl App {
         if self.scanline >= SCANLINES_PER_FRAME {
             self.scanline = 0;
             self.frame_count = self.frame_count.saturating_add(1);
+        }
+    }
+
+    /// Hook ADR-011 : l'hôte possède simultanément le bus et le PPU ; quand il
+    /// consomme un événement du `Scheduler`, il le transmet ici avec le bus.
+    ///
+    /// Seul `Event::HBlankStart` (fin des 960 cycles de dessin, GBATEK)
+    /// déclenche le rendu : les autres événements sont ignorés, sans cycle
+    /// ajouté ni accès au bus. Le bus est transmis par référence immuable :
+    /// le PPU ne peut y lire que par `raw_read16`, jamais par `read16`.
+    #[allow(dead_code)] // hook d'hôte : inutilisé quand le noyau est inclus comme module de test
+    pub fn on_event<B: Bus>(&mut self, event: Event, bus: &B) {
+        if event == Event::HBlankStart {
+            self.on_hblank(bus);
+        }
+    }
+
+    /// Rend la scanline courante depuis le bus partagé (ADR-011).
+    ///
+    /// Les lignes de VBlank/HBlank (`y >= VISIBLE_SCANLINES`) ne touchent pas
+    /// au framebuffer (GBATEK). Aucune allocation : le PPU compose dans un
+    /// tableau sur la pile et écrit dans son framebuffer pré-alloué.
+    #[allow(dead_code)] // hook d'hôte : inutilisé quand le noyau est inclus comme module de test
+    pub fn on_hblank<B: Bus>(&mut self, bus: &B) {
+        if self.scanline < VISIBLE_SCANLINES {
+            let _ = self.ppu.render_scanline_from(self.scanline, bus);
         }
     }
 
