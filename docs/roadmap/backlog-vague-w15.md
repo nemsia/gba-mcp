@@ -240,3 +240,13 @@ partir de ces deux journaux, dans la section LEDGER de `tests/README.md`
 Le mode de fusion reste **Pull request / merge-commit** : les livraisons passent
 par `integ/w15` et les deux portes humaines, sans `push`, PR ni merge depuis un
 sous-agent. Aucun compteur de gate n'est modifié et aucun gain n'est annoncé.
+
+## Note de suite W16
+
+W16 reprend les dettes ouvertes — SIO Normal, `cpal` et producteur machine
+embarqué — avec la méthode de mesure différentielle instruction par instruction
+de l'ADR-013, et **zéro ticket de cycles** : aucun modèle de cycles n'est modifié
+et aucune divergence observée n'autorise d'ajustement sans dérive neuve et porte
+humaine dédiée. Cette note ne modifie ni un statut de ticket W15, ni une valeur
+de verdict ; aucun gain n'est annoncé et le LEDGER généré reste la source unique
+des mesures.
