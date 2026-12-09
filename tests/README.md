@@ -295,6 +295,10 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w18_sio_leak.rs` | GREEN (3 passed, 0 ignored) |
 | `w18_sio_report.rs` | GREEN (5 passed, 0 ignored) |
 | `w18_trace_provenance.rs` | GREEN (3 passed, 0 ignored) |
+| `w19_ci_repro.rs` | GREEN (2 passed, 0 ignored) |
+| `w19_cpal_ready.rs` | GREEN (3 passed, 0 ignored) |
+| `w19_hle_report.rs` | GREEN (3 passed, 0 ignored) |
+| `w19_no_cycle_lock.rs` | GREEN (4 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -317,6 +321,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 42fe902db2490ea0c5abdda2f670254c474e90b590b5677dcc5e3c20eb9d8cf7 -->
+<!-- VERDICT:SHA256 eba99dd7205493b66cd8635c0bcec0580bb828bd2611b1fbc00b9ff8e7642a99 -->
 
 <!-- LEDGER:END -->
