@@ -335,3 +335,22 @@ special-casing de suite, de PC ou de touche ; aucun ajustement empirique et
 aucun gain n'est annoncé. Le mode de fusion conservé reste **Pull request /
 merge-commit** avec ses deux portes humaines ; ce document ne pousse pas,
 n'ouvre pas de PR et ne fusionne pas.
+
+## Note de suite W19
+
+La suite W19 ouvre une investigation distincte du modèle BIOS HLE
+([ADR-016](../architecture/adr/016-modele-bios-hle.md)) : la divergence
+reste `unclassified` au sens de l'ADR-015, sans cause matérielle sourcée
+d'après GBATEK ni contrat QA RED portant cette cause. Cette investigation ne
+crée aucun droit de correctif et n'ouvre **aucun ticket de cycles** : table
+`1S+nI`, modèle de cycles et verdict de référence demeurent inchangés.
+
+Le chemin `cpal` reste soumis à une porte humaine dédiée avant tout
+changement de manifeste, de `Cargo.lock`, de CI ou de paquet ; en phase A,
+seuls des contrats et un plan sont écrits, et `RecepteurApuSilencieux`
+demeure le repli déterministe. Les dettes conservées — SIO Normal NO-GO /
+ESCALADE et `cpal` en attente de porte — restent ouvertes.
+
+Cette note ne modifie aucun statut de ticket, aucun verdict, aucune valeur
+d'oracle ni aucun gain dans ce backlog ; elle ne pousse pas, n'ouvre pas de
+PR et ne fusionne pas.

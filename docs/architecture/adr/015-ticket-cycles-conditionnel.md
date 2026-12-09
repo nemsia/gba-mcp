@@ -149,3 +149,8 @@ subordonnée aux quatre preuves cumulatives puis à la porte humaine dédiée.
 - [ADR-014 : environnement reproductible de mesure](./014-environnement-reproductible-de-mesure.md)
   — outillage hors dépôt, sondé et consigné ; une absence d'outil reste sans
   effet sur le verdict, et cette décision ne modifie pas la précédente.
+- [ADR-016 : modèle BIOS HLE](./016-modele-bios-hle.md) — l'investigation
+  distincte du BIOS HLE constate un écart structurel, sans cause matérielle
+  sourcée ni contrat RED : elle ne crée aucun droit de correctif. Les quatre
+  preuves cumulatives et la porte humaine dédiée restent requises, et cette
+  décision n'est pas modifiée.
