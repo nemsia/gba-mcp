@@ -238,7 +238,7 @@ strictement inchangés, ni gain ni régression. Aucune valeur de verdict n’est
 recopiée ici ni dans un libellé de gate, de check ou de vérification. La table
 avant/après et le marqueur `VERDICT:SHA256` ont été générés une seule fois à
 partir de ces deux journaux, dans la section LEDGER de `tests/README.md`
-(source unique), où le marqueur (`801c11fb…`) est présent.
+(source unique), où le marqueur (`11eb5c1d…`) est présent.
 
 ### Corrections post-audit
 
@@ -261,7 +261,7 @@ corrigés et intégrés dans `integ/w16` :
 
 Ces corrections changent le chemin d’observation, non la mesure : le verdict 14
 suites reste strictement inchangé et le LEDGER a été régénéré une seule fois
-depuis les deux journaux réels, marqueur `801c11fb…` inchangé (source unique en
+depuis les deux journaux réels, marqueur `11eb5c1d…` (source unique en
 `tests/README.md`). Aucun ticket de cycles n’a été ouvert et aucun gain n’est
 annoncé ; aucun statut de ticket, compteur de gate, valeur de verdict ni mode de
 fusion n’a été modifié.
