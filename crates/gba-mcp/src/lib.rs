@@ -162,6 +162,60 @@ impl From<InstructionObservation> for InstructionObservationState {
     }
 }
 
+/// État matériel du récepteur APU de l'hôte, en données pures (GBATEK).
+///
+/// Miroir **plat** de l'état sérialisable de l'APU : registres `SOUND1CNT_*`,
+/// phase du canal 1, FIFO Direct Sound A/B et timers `TM0`..`TM3`. Aucun
+/// pointeur, aucun trait objet, aucun `serde_json::Value` : uniquement des
+/// registres et des compteurs matériels. Les champs sont plats (pas
+/// d'enveloppe) pour que les savestates W16+ restent désérialisables.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct EtatRecepteurApu {
+    /// `SOUND1CNT_L` (NR10) — balayage, adresse GBATEK `0x0400_0060`.
+    pub sound1cnt_l: u16,
+    /// `SOUND1CNT_H` (NR11/NR12) — duty et enveloppe, `0x0400_0062`.
+    pub sound1cnt_h: u16,
+    /// `SOUND1CNT_X` (NR13/NR14) — fréquence et redémarrage, `0x0400_0064`.
+    pub sound1cnt_x: u16,
+    /// Cycles depuis le dernier redémarrage du canal 1, modulo la période.
+    pub phase_abs: u64,
+    /// Canal 1 actif (GBATEK NR14, bit 15 « Restart » écrit au moins une fois).
+    pub sound1_actif: bool,
+    /// FIFO Direct Sound A : 8 échantillons 16 bits au plus (GBATEK).
+    pub fifo_a: Vec<i16>,
+    /// FIFO Direct Sound B : 8 échantillons 16 bits au plus (GBATEK).
+    pub fifo_b: Vec<i16>,
+    /// Timers pilotant les FIFO A/B (valeurs `0..=3`), sérialisés tels quels.
+    pub fifo_timers: [u8; 2],
+    /// Recharges `TMnCNT_L` des quatre timers (`0x0400_0100 + 4n`).
+    pub tm_cnt_l: [u16; 4],
+    /// Contrôles `TMnCNT_H` (bit 7 = validation, bits 0-1 = préscaleur).
+    pub tm_cnt_h: [u16; 4],
+    /// Compteurs courants des quatre timers, tels que le bus les lit.
+    pub tm_counter: [u16; 4],
+    /// Cycles absolus déjà consommés par l'APU, origine de la phase.
+    pub cycles_abs: u64,
+    /// Phases partielles des préscaleurs des quatre timers.
+    pub tm_partiel: [u64; 4],
+    /// Dernier échantillon consommé par la FIFO A (`None` = repli PSG).
+    pub courant_a: Option<i16>,
+    /// Dernier échantillon consommé par la FIFO B (`None` = repli PSG).
+    pub courant_b: Option<i16>,
+}
+
+/// Fournit l'état typé du récepteur APU de l'hôte (dispatch statique).
+///
+/// Implémenté côté hôte (`gba-app` / `RecepteurApuSilencieux`) et par le banc
+/// (`RecepteurAudioBan`) : `gba-mcp` ne dépend d'aucun crate audio, aucun `dyn`
+/// et aucun pointeur n'entre dans l'état sérialisable. La conversion lit
+/// uniquement des registres et compteurs matériels déjà possédés par l'hôte,
+/// sans cycle propre, sans horloge système et sans valeur d'oracle.
+pub trait FournirEtatRecepteurApu {
+    /// Expose l'état matériel courant du récepteur, en données pures.
+    fn etat_recepteur_apu(&self) -> EtatRecepteurApu;
+}
+
 /// État matériel complet consigné dans le tampon de rembobinage.
 ///
 /// Un snapshot est le miroir exact des champs de [`Session`] qui définissent
@@ -193,9 +247,9 @@ struct Snapshot {
     /// Écritures audio en attente de drain au moment de la consignation (ADR-007).
     #[serde(default)]
     pending_audio_writes: Vec<AudioRegisterWrite>,
-    /// État du récepteur APU de l'hôte au moment de la consignation (ADR-007).
+    /// État typé du récepteur APU de l'hôte au moment de la consignation.
     #[serde(default)]
-    etat_recepteur_apu: Value,
+    etat_recepteur_apu: Option<EtatRecepteurApu>,
     /// Observation de la dernière instruction exécutée par la machine.
     #[serde(default)]
     derniere_observation: InstructionObservationState,
@@ -905,10 +959,10 @@ pub struct Session {
     /// Défaut pour les sessions antérieures à W14.
     #[serde(default)]
     pending_audio_writes: Vec<AudioRegisterWrite>,
-    /// État sérialisé du récepteur APU de l'hôte, fourni par le point typé
+    /// État typé du récepteur APU de l'hôte, fourni par le point typé
     /// `consigner_audio_hote`. Défaut pour les sessions antérieures à W16.
     #[serde(default)]
-    etat_recepteur_apu: Value,
+    etat_recepteur_apu: Option<EtatRecepteurApu>,
     /// Observation de la dernière instruction réellement exécutée par la
     /// machine, produite par `consigner_machine`. Défaut pour les sessions
     /// antérieures à W16.
@@ -934,7 +988,7 @@ impl Session {
             irq_window: IrqWindowState::default(),
             video_raw_read: VideoRawRead::default(),
             pending_audio_writes: Vec::new(),
-            etat_recepteur_apu: Value::Null,
+            etat_recepteur_apu: None,
             derniere_observation: InstructionObservationState::default(),
         }
     }
@@ -1298,20 +1352,26 @@ impl McpServer {
         self.machine.as_mut()
     }
 
-    /// Consigne l'état du récepteur APU de l'hôte et les écritures audio
-    /// réellement observées, sans JSON, sans `params` et sans cycle ajouté.
+    /// Consigne l'état typé du récepteur APU de l'hôte et les écritures audio
+    /// réellement observées, sans conversion JSON, sans `params` et sans cycle
+    /// ajouté.
     ///
-    /// Le récepteur est sérialisé à la frontière typée pour rejoindre la
-    /// session consignable (ADR-001/ADR-007) ; les écritures sont copiées telles
-    /// quelles, jamais fabriquées. Ce point est complémentaire du drain MCP :
-    /// quand l'hôte a déjà vidé la file, la tranche passée est vide.
-    pub fn consigner_audio_hote<R: serde::Serialize + for<'de> serde::Deserialize<'de>>(
+    /// Le récepteur expose son état matériel par le trait
+    /// [`FournirEtatRecepteurApu`], implémenté côté hôte : la valeur typée est
+    /// affectée directement à la session consignable (ADR-001/ADR-007). Les
+    /// écritures sont recopiées dans le vecteur pré-alloué de la session, sans
+    /// nouvelle allocation. Ce point est complémentaire du drain MCP : quand
+    /// l'hôte a déjà vidé la file, la tranche passée est vide.
+    pub fn consigner_audio_hote<E: FournirEtatRecepteurApu>(
         &mut self,
-        recepteur: &R,
+        recepteur: &E,
         ecritures: &[AudioRegisterWrite],
     ) {
-        self.session.etat_recepteur_apu = serde_json::to_value(recepteur).unwrap_or(Value::Null);
-        self.session.pending_audio_writes = ecritures.to_vec();
+        self.session.etat_recepteur_apu = Some(recepteur.etat_recepteur_apu());
+        self.session.pending_audio_writes.clear();
+        self.session
+            .pending_audio_writes
+            .extend_from_slice(ecritures);
     }
 
     /// Exécute un outil sur la session et renvoie ses seules données.
