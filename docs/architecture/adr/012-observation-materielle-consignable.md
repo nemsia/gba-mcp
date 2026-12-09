@@ -122,3 +122,8 @@ observable.
 - **Inertie :** aucun crate, aucun script et aucune assertion ne sont
   modifiés par cette ADR ; les portes et le verdict de référence restent
   inchangés.
+- **Croisement :** ADR-013 : mesure différentielle instruction par
+  instruction — l'observation consignable devient mesurable, mais aucun
+  cycle n'en découle automatiquement : le `Scheduler` reste l'unique avancement
+  du temps, sans modifier la décision, le statut ni les invariants de la
+  présente ADR.
