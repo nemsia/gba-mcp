@@ -1,0 +1,18 @@
+Statut : investigation consignée
+
+## Divergence
+- rang : 14
+- swi.adresse : 0x03000264
+- swi.immediat : 0x20000
+- cout.emulateur : 131 206 cycles observés
+- cout.mgba : 3 cycles observés
+- classification : unclassified
+
+## Source GBATEK
+- rubrique : GBATEK BIOS — Halt (SWI 0x02), HLE contre BIOS interprété
+- explication : l'émulateur replie le HLE de Halt sans exécuter le BIOS, tandis que mGBA interprète 32 instructions ; changement de granularité, aucune cause matérielle localisée
+
+## Conclusion
+- etat : aucune cause matérielle localisée
+- condition : tant que la preuve n'existe pas
+- ticket : aucun ticket de cycles

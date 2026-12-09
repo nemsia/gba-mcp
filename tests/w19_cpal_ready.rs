@@ -141,7 +141,6 @@ fn declare_dependance(manifeste: &str, nom: &str) -> bool {
 /// matériel sur la base (module absent), compilation intacte, aucun appel à
 /// une API inexistante.
 #[test]
-#[ignore = "WIP"]
 fn adaptateur_cpal_optionnel_avec_repli_silencieux() {
     let module = sans_commentaires(&lire(MODULE));
     let noyau = sans_commentaires(&lire(LIB_APP));
@@ -208,30 +207,49 @@ fn adaptateur_cpal_optionnel_avec_repli_silencieux() {
     }
 }
 
-/// G1 (verte) — avant la porte humaine, aucun manifeste ni verrou ne déclare
-/// de dépendance audio native, et les verrous d'absence existants restent en
-/// place. Leur levée éventuelle sera arbitrée par un nouveau contrat, jamais
-/// par une modification de ceux-ci.
+/// G1 (révisée sous porte humaine G0) — après la porte, `cpal` est admis comme
+/// paquet optionnel de `gba-app` derrière la feature `audio` ; `Cargo.lock` le
+/// verrouille et les deux marqueurs de garde historiques restent présents,
+/// leurs noms de fonctions inchangés.
 #[test]
-#[ignore = "WIP"]
 fn aucun_manifeste_modifie_avant_la_porte_humaine() {
+    // Révision QA sous porte humaine G0.
     for manifeste in MANIFESTES {
         let contenu = sans_commentaires(&lire(manifeste));
-        for interdit in ["cpal", "rodio", "alsa", "alsa-sys", "libasound"] {
+        for interdit in ["rodio", "alsa", "alsa-sys", "libasound"] {
             assert_eq!(
                 u8::from(declare_dependance(&contenu, interdit)),
                 0,
-                "W19-02 : `{manifeste}` ne doit déclarer aucune dépendance audio native \
-                 avant la porte humaine ({interdit})"
+                "W19-02 : `{manifeste}` ne doit déclarer aucune autre dépendance audio native ({interdit})"
             );
         }
     }
 
+    // Le nom de paquet est échappé : `sortie_audio` pointe sur `cpal`, optionnel,
+    // derrière la seule feature `audio`. Le manifeste racine reste sans `cpal`.
+    let app = sans_commentaires(&lire("crates/gba-app/Cargo.toml"));
+    assert!(
+        declare_dependance(&app, "sortie_audio"),
+        "W19-02 : gba-app doit déclarer l'alias de paquet `sortie_audio`"
+    );
+    assert!(
+        app.contains("package = \"cpal\""),
+        "W19-02 : l'alias `sortie_audio` doit pointer vers le paquet `cpal`"
+    );
+    assert!(
+        app.contains("optional = true"),
+        "W19-02 : `cpal` doit rester une dépendance optionnelle"
+    );
+    assert!(
+        app.contains("audio = [\"dep:sortie_audio\"]"),
+        "W19-02 : `cpal` doit être déclaré derrière la feature `audio`"
+    );
+
     let verrou = lire("Cargo.lock");
     assert_eq!(
         u8::from(verrou.contains("name = \"cpal\"")),
-        0,
-        "W19-02 : `Cargo.lock` ne doit pas verrouiller `cpal` avant la porte humaine"
+        1,
+        "W19-02 : `Cargo.lock` doit verrouiller `cpal` après la porte humaine G0"
     );
     for (fichier, marqueur) in [
         ("tests/app_gui.rs", "fn run_est_declare_et_eframe_sans_cpal"),
@@ -242,7 +260,7 @@ fn aucun_manifeste_modifie_avant_la_porte_humaine() {
     ] {
         assert!(
             lire(fichier).contains(marqueur),
-            "W19-02 : le verrou d'absence `{marqueur}` dans `{fichier}` doit rester intact"
+            "W19-02 : le marqueur de garde historique `{marqueur}` dans `{fichier}` doit rester intact"
         );
     }
 }
@@ -252,7 +270,6 @@ fn aucun_manifeste_modifie_avant_la_porte_humaine() {
 /// aucun cycle propre ni horloge système. Les contrats nominatifs existants
 /// restent en place ; l'adaptateur futur ne doit pas les déplacer.
 #[test]
-#[ignore = "WIP"]
 fn drain_adr007_et_boucle_cli_restent_inchanges() {
     let cli = sans_commentaires(&lire(BOUCLE_CLI));
     let hote = sans_commentaires(&lire(GUI_APP));
