@@ -270,6 +270,12 @@ et aucun gain n'est annoncé.
   sur une cause sourcée puis validé par une porte humaine dédiée, distincte
   des deux portes de la vague. Aucun retrait d'`#[ignore]` ni calage n'est
   admis pour masquer ce point.
+- **Arbitrage humain du 2026-12-09 :** l'état nominal est consigné au §4.1 de
+  [`docs/workflow/quality-gates.md`](../workflow/quality-gates.md) : aucun
+  assouplissement de la gate de release, aucun changement de script, release non
+  déclarée prête ; la sortie est conditionnée à une cause sourcée qualifiée au
+  sens de l'ADR-017, à son rapport, au contrat RED armé et à une porte humaine
+  dédiée. Cet arbitrage ne modifie aucun statut de ticket ni aucune autre puce.
 - **Immuabilité :** aucun changement de `crates/gba-core/`, de manifeste, de
   `Cargo.lock`, de script, de CI, de ROM, de verdict ni de LEDGER ; aucun gain
   n'est annoncé. GBATEK reste la source de vérité matérielle.
