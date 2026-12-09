@@ -60,8 +60,8 @@ avant la porte humaine.
 
 | ID | Vague | Ticket | Agent | Branche · worktree | Périmètre d'écriture exclusif | Dépendances / entrées | Livrable attendu et preuve | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **W15-01** | W15 | **Producteurs réels Time-Travel** : exiger qu'un chemin de production alimente `irq_window`, `video_raw_read` et `pending_audio_writes`, puis que `rewind_frames` les restitue | `@qa-reviewer` | `test/w15-tt-producers-contracts` · `.worktree/test-w15-tt-producers` | `tests/w15_tt_producers.rs` (nouveau) | ADR-001, ADR-012 (W15-07), champs livrés W14 et finding de l'audit, plan W15-09 en lecture seule ; état observé non constant | 2–4 contrats `#[ignore = "WIP"]` échouant aujourd'hui par absence de producteur constatée via les API existantes (pas d'appel à une méthode inexistante) ; journal `--ignored --nocapture` avec cause matérielle ; aucune assertion existante touchée | ✅ LIVRÉ — `McpServer::outil` (`step_instruction`) consigne `irq_window`, `video_raw_read` et `pending_audio_writes` depuis les params avant la capture du snapshot ; 3 contrats armés ; dette finding 4 de l'audit W14 résolue (producteur) |
-| **W15-02** | W15 | **Trace différentielle SIO sans score** : exiger un point d'observation public par instruction (PC, mnémonique, coût cyclique) pour comparer une trace mGBA instrumentée | `@qa-reviewer` | `test/w15-sio-trace-contracts` · `.worktree/test-w15-sio-trace` | `tests/w15_sio_trace.rs` (nouveau) | Infirmation W14-03, table `1S+nI` et `tests/cpu_halt_irq.rs` en lecture seule, GBATEK ; colonne `expected` jamais lue | 2–4 contrats `#[ignore = "WIP"]` avec contrôle structurel de l'absence de lecture de `expected`, de `+22`, d'offset plat et d'ancre ; aucun contrat d'ajustement ; journal RED sur l'absence d'observation, pas une erreur de compilation ; aucun gain annoncé | ✅ LIVRÉ — `InstructionObservation` public `Copy` exporté par `gba-cpu`, publié dans `step_instruction`, accesseur `last_observation()` ; 3 contrats armés + garde anti-oracle ; zéro changement de cycles (bloc de calcul au hash identique, aucune ligne supprimée dans `gba-cpu`) |
+| **W15-01** | W15 | **Producteurs réels Time-Travel** : exiger qu'un chemin de production alimente `irq_window`, `video_raw_read` et `pending_audio_writes`, puis que `rewind_frames` les restitue | `@qa-reviewer` | `test/w15-tt-producers-contracts` · `.worktree/test-w15-tt-producers` | `tests/w15_tt_producers.rs` (nouveau) | ADR-001, ADR-012 (W15-07), champs livrés W14 et finding de l'audit, plan W15-09 en lecture seule ; état observé non constant | 2–4 contrats `#[ignore = "WIP"]` échouant aujourd'hui par absence de producteur constatée via les API existantes (pas d'appel à une méthode inexistante) ; journal `--ignored --nocapture` avec cause matérielle ; aucune assertion existante touchée | ✅ LIVRÉ — `McpServer::outil` (`step_instruction`) consigne `irq_window`, `video_raw_read` et `pending_audio_writes` depuis les params avant la capture du snapshot ; 3 contrats armés ; finding 4 traité par un relais hôte : observation produite par le chemin hôte puis consignée via `params` ; un producteur automatique embarqué reste à cadrer séparément |
+| **W15-02** | W15 | **Trace différentielle SIO sans score** : exiger un point d'observation public par instruction (PC, mnémonique, coût cyclique) pour comparer une trace mGBA instrumentée | `@qa-reviewer` | `test/w15-sio-trace-contracts` · `.worktree/test-w15-sio-trace` | `tests/w15_sio_trace.rs` (nouveau) | Infirmation W14-03, table `1S+nI` et `tests/cpu_halt_irq.rs` en lecture seule, GBATEK ; colonne `expected` jamais lue | 2–4 contrats `#[ignore = "WIP"]` avec contrôle structurel de l'absence de lecture de `expected`, de `+22`, d'offset plat et d'ancre ; aucun contrat d'ajustement ; journal RED sur l'absence d'observation, pas une erreur de compilation ; aucun gain annoncé | ✅ LIVRÉ — `InstructionObservation` public `Copy` exporté par `gba-cpu`, publié dans `step_instruction`, accesseur `last_observation()` ; 3 contrats armés + garde anti-oracle ; zéro changement de cycles (bloc de calcul au hash identique, aucune ligne de calcul de cycles supprimée ; seules 3 lignes de ré-export reflowées dans `lib.rs`) |
 | **W15-03** | W15 | **Inventaire GBATEK des cas Misc** : nommer et documenter la provenance de chaque scénario sans poursuivre de score | `@qa-reviewer` | `test/w15-misc-cases-contracts` · `.worktree/test-w15-misc-cases` | `tests/w15_misc_cases.rs` (nouveau) | GBATEK, sources mGBA épinglées, suite Misc. edge case en lecture seule | 2–4 contrats `#[ignore = "WIP"]` exigeant section GBATEK/fichier source par scénario et interdisant tout compteur de réussite recopié dans le harnais ; journal RED par absence d'inventaire ; strictement observationnel | ✅ LIVRÉ — inventaire `tests/w15_misc_cases/inventory.txt` (3 scénarios nommés et sourcés), 4 contrats armés |
 | **W15-04** | W15 | **Verrou de non-dérivabilité Multiply long** : vérifier que `multiply_wait`/`multiply_cycles` suivent la règle GBATEK `1S+mI` | `@qa-reviewer` | `test/w15-multiply-lock-contracts` · `.worktree/test-w15-multiply-lock` | `tests/w15_multiply_lock.rs` (nouveau) | `crates/gba-cpu/src/exec.rs` en lecture seule, GBATEK, table `1S+nI` intacte | 2–4 contrats `#[ignore = "WIP"]`, au moins un RED sur l'absence de verrou nominatif ; jeu de cas nommés dérivés de GBATEK (Rs nul, Rs unité, signes) sans valeur d'oracle ; gardes vertes acceptées ; journal RED avec cause imprimée | ✅ LIVRÉ — test nominatif `gbatek_multiply_long_cas_nommes`, 4 contrats du verrou armés |
 | **W15-05** | W15 | **Sortie audio silencieuse** : exiger un récepteur déterministe des échantillons APU sans dépendance native | `@qa-reviewer` | `test/w15-silent-audio-contracts` · `.worktree/test-w15-silent-audio` | `tests/w15_silent_audio.rs` (nouveau) | ADR-007, dette `cpal` et `docs/roadmap/w14-cpal-provision.md`, plan W15-10, `tests/cli_audio_loop.rs` en lecture seule | 2–4 contrats `#[ignore = "WIP"]` : même drain `drain_audio_writes` avant `Apu::step(cycles)`, zéro `cpal`, `Instant`, aléatoire, allocation par échantillon ni cycle propre ; garde verte `cli_audio_loop` inchangée ; journal RED sur l'absence de récepteur | ✅ LIVRÉ — `RecepteurApuSilencieux` sérialisable dans `gba-app`, drain ADR-007 avant `Apu::step`, 3 contrats armés |
@@ -178,7 +178,7 @@ implicite dans ce tableau.
   fusion conservé : **Pull request / merge-commit**.
 - Un seul écrivain par fichier ou par crate ; dix worktrees distincts sous
   `.worktree/` ; **zéro ticket de cycles** : aucun modèle de cycles, aucun
-  `gba-cpu`/`gba-mem` modifié dans cette phase, aucune valeur d'oracle, ancre
+  `gba-cpu`/`gba-mem` modifié avant la porte A, aucune valeur d'oracle, ancre
   de score, offset plat ou special-casing `suite.gba`/PC/`KEY_A`.
 - Portes du brief vertes, rejouées par l'orchestrateur sur chaque branche ;
   verdict matériel mesuré par ticket et enregistré seulement dans le LEDGER
@@ -223,16 +223,19 @@ partir de ces deux journaux, dans la section LEDGER de `tests/README.md`
   dérive ni contrat ; toute reprise exige une dérive neuve et une porte humaine.
 - **`cpal` :** dette ouverte conservée — indisponible dans l'environnement,
   sortie silencieuse recommandée, aucun manifeste touché.
-- **Producteurs automatiques :** dette de l'audit W14 désormais livrée par
-  W15-01 et W15-05 ; les états Time-Travel consignables disposent d'un chemin de
-  production réel et le finding 4 de l'audit est résolu côté producteur.
+- **Producteurs automatiques :** dette de l'audit W14 non entièrement soldée :
+  finding 4 traité par un relais hôte — observation produite par le chemin hôte
+  puis consignée via `params` ; W15-05 livre le consommateur hôte, pas la
+  consignation MCP automatique ; un producteur automatique embarqué reste à
+  cadrer séparément.
 - **Gardes :** quatre gardes initialement ignorées (trois Multiply, une audio)
   sont armées et intégrées dans `integ/w15` ; tous les contrats W15 sont verts
   et ne portent plus `#[ignore]`.
 - **Invariant de cycles :** zéro ticket de cycles ; W15-02 ajoute un point
   d'observation public sans modifier le calcul des cycles (bloc de calcul au
-  hash identique, aucune ligne supprimée dans `gba-cpu`). Aucun calage, aucun
-  `+22`, aucune assertion existante modifiée et aucune table `1S+nI` altérée.
+  hash identique, aucune ligne de calcul de cycles supprimée ; seules 3 lignes
+  de ré-export reflowées dans `lib.rs`). Aucun calage, aucun `+22`, aucune
+  assertion existante modifiée et aucune table `1S+nI` altérée.
 
 Le mode de fusion reste **Pull request / merge-commit** : les livraisons passent
 par `integ/w15` et les deux portes humaines, sans `push`, PR ni merge depuis un
