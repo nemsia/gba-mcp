@@ -44,6 +44,13 @@ use gba_ppu::Ppu;
 #[cfg(not(test))]
 mod gui;
 
+// Sortie audio hôte optionnelle (W19-02, porte G0). Le module est soustrait
+// aux contrats qui incluent cette source comme module de test, et son contenu
+// est lui-même subordonné à la feature `audio` : le repli silencieux reste le
+// chemin par défaut et aucun outillage ALSA n'est requis pour compiler.
+#[cfg(not(test))]
+pub mod audio_sortie;
+
 /// Source des données vidéo observées par le PPU (ADR-011).
 ///
 /// Deux sources seulement, toutes deux sans copie des régions ni cycle ajouté :
