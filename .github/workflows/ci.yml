@@ -30,8 +30,9 @@ jobs:
       - name: Dérive doc ↔ code (compteurs de gate et mode de fusion)
         run: ./scripts/check-doc-drift.sh
 
-  # Sonde optionnelle : dépendance audio native, sysroot ALSA provisionné hors
-  # dépôt. Non bloquante ; n'alimente ni gate.sh ni le verdict de référence.
+  # Sonde optionnelle : dépendance audio native, sysroot ALSA provisionné dans
+  # le runner (téléchargement et extraction de paquets, sans installation).
+  # Non bloquante ; n'alimente ni gate.sh ni le verdict de référence.
   audio-build:
     name: Build audio optionnel (gba-app)
     runs-on: ubuntu-latest
@@ -43,9 +44,24 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build avec la feature audio
+      - name: Provisionnement ALSA dans le runner et build avec la feature audio
         run: |
-          export SYSROOT=/tmp/opencode/w18-alsa-tools/sysroot
+          sudo apt-get update -qq
+          mkdir -p "$RUNNER_TEMP/alsa-download" "$RUNNER_TEMP/alsa-sysroot"
+          (
+            cd "$RUNNER_TEMP/alsa-download"
+            apt-get download \
+              pkg-config \
+              libasound2-dev \
+              pkgconf \
+              libpkgconf3 \
+              libasound2 \
+              pkgconf-bin
+          )
+          for deb in "$RUNNER_TEMP/alsa-download"/*.deb; do
+            dpkg-deb -x "$deb" "$RUNNER_TEMP/alsa-sysroot"
+          done
+          export SYSROOT="$RUNNER_TEMP/alsa-sysroot"
           export PATH="$SYSROOT/usr/bin:$PATH"
           export LD_LIBRARY_PATH="$SYSROOT/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
           export PKG_CONFIG_PATH="$SYSROOT/usr/lib/x86_64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig"

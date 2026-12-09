@@ -12,10 +12,11 @@ d'écritures audio), ADR-012 (observation matérielle consignable), ADR-013
 reproductible de mesure), ADR-015 (ticket de cycles conditionnel) et ADR-016
 (écart structurel du modèle BIOS HLE, décision W19-07).
 
-Cette vague est une phase **TDD, cadrage et plans hors dépôt** : aucun contrat
-n'est armé définitivement, aucune implémentation métier n'est écrite dans
+Au cadrage de cette phase **TDD, cadrage et plans hors dépôt**, avant la porte
+G0, désormais ouverte et consignée en Livraison W19, aucun contrat n'était armé
+définitivement, aucune implémentation métier n'était écrite dans
 `gba-cpu`, `gba-mem`, `gba-ppu`, `gba-apu`, `gba-app`, `gba-cli` ni `gba-mcp`,
-aucun manifeste, verrou, CI, image, paquet ni dépendance native n'est modifié.
+aucun manifeste, verrou, CI, image, paquet ni dépendance native n'était modifié.
 Le mode de fusion retenu reste **Pull request / merge-commit**, avec deux portes
 humaines ; aucun sous-agent ne pousse, n'ouvre de PR et ne fusionne. Chaque agent
 s'arrête avant la porte humaine.
@@ -29,10 +30,11 @@ s'arrête avant la porte humaine.
   2. **aucun ticket de cycles n'est ouvert dans W19** : cet écart n'autorisera un
      correctif qu'après les quatre preuves cumulatives de l'ADR-015, un contrat
      QA RED portant la cause matérielle et une porte humaine dédiée ;
-  3. `cpal` est livré **avec porte humaine** : en phase A, seuls des contrats et
-     un plan sont écrits ; aucun manifeste, `Cargo.lock`, CI, paquet ni
-     dépendance native n'est touché par un sous-agent, et l'implémentation
-     éventuelle passe par une porte dédiée avant tout changement de manifeste.
+  3. Avant la porte G0, désormais ouverte et consignée en Livraison W19, `cpal`
+     était livré **avec porte humaine** : en phase A, seuls des contrats et un
+     plan étaient écrits ; aucun manifeste, `Cargo.lock`, CI, paquet ni
+     dépendance native n'était touché par un sous-agent, et l'implémentation
+     éventuelle passait par une porte dédiée avant tout changement de manifeste.
 - **Livré avant la vague :** contrats W18 de rapport, de provenance et de
   consignation typée, harnais `tests/tools/sio_diff.rs` borné et validateur de
   format, trace instrumentée externe et rapport de mesure W18, ADR-014 et
@@ -41,13 +43,15 @@ s'arrête avant la porte humaine.
   `origin/main`, pas d'un worktree ni d'un commit de W18.
 - **Dettes W18 conservées telles quelles, comme entrées de cadrage et non comme
   valeurs :** déficit SIO Normal (NO-GO / ESCALADE, sans dérive ni contrat, table
-  `1S+nI` de `tests/cpu_halt_irq.rs` immuable) ; `cpal` indisponible sans image
-  CI ni autorisation de manifeste, avec repli déterministe sur
+  `1S+nI` de `tests/cpu_halt_irq.rs` immuable) ; `cpal` indisponible avant la
+  porte G0, désormais ouverte et consignée en Livraison W19, sans image CI ni
+  autorisation de manifeste, avec repli déterministe sur
   `RecepteurApuSilencieux` ; divergence HLE `unclassified`, sans cause matérielle
   localisée. Ce sont des diagnostics : aucune valeur d'oracle, ancre de score,
   ancre de cycles, offset plat ni gain n'en est déduit ici.
-- **Outils déjà provisionnés hors dépôt en W18 :** devkitARM, mGBA épinglé et
-  sysroot ALSA sont lus en lecture seule ; aucune réinstallation, aucun
+- **Outils déjà provisionnés hors dépôt en W18 :** avant la porte G0, désormais
+  ouverte et consignée en Livraison W19, devkitARM, mGBA épinglé et le sysroot
+  ALSA étaient lus en lecture seule ; aucune réinstallation, aucun
   téléchargement, aucun `sudo` ni paquet système sans porte humaine. Une sonde
   qui échoue constate un état d'environnement (ADR-014), jamais une divergence
   matérielle ; chaque chaîne d'outils est bornée à au plus trois tentatives
@@ -118,17 +122,19 @@ implicite dans ce tableau.
   manifestes, dans `.github/` ni dans le dépôt d'une autre manière. Les outils
   provisionnés et les traces W18 sont lus en lecture seule, jamais modifiés, et
   `roms/` n'est jamais lu à l'exécution des tests ou des benches.
-- **Réservations après la porte A :** `docs/ci/w19-reproducibilite.md` reste une
+- **Réservations après la porte A :** avant la porte G0, désormais ouverte et
+  consignée en Livraison W19, `docs/ci/w19-reproducibilite.md` était une
   interface future produite par `@architect` sur une branche `arch/*` dédiée,
   sans être écrite par W19-03 ni par ce backlog. `.github/`, `Cargo.toml` et
-  `Cargo.lock` restent à `@architect` sous porte humaine préalable et dédiée
-  pour `cpal` ; `crates/gba-app/` à `@dev-media` pour un éventuel adaptateur
+  `Cargo.lock` étaient réservés à `@architect` sous porte humaine préalable et
+  dédiée pour `cpal` ; `crates/gba-app/` à `@dev-media` pour un éventuel adaptateur
   natif, `crates/gba-mcp/` à `@dev-mcp`, `crates/gba-cpu/` et `crates/gba-mem/`
   à `@dev-core` ; toute évolution de `crates/gba-core/` reste à `@architect`
   sur une branche `arch/*`, avec go/no-go et escalade si un trait manquant bloque
-  un producteur. Ces attributions ne sont pas activées par ce backlog : aucun
-  manifeste, verrou, CI ni paquet n'est modifié dans W19, et aucun changement
-  de cycles n'est autorisé. Aucun `dyn Bus` dans les boucles critiques, aucun
+  un producteur. Ces attributions n'étaient pas activées par ce backlog avant
+  la porte G0, désormais ouverte et consignée en Livraison W19 : aucun
+  manifeste, verrou, CI ni paquet n'était modifié à ce stade, et aucun changement
+  de cycles n'était autorisé. Aucun `dyn Bus` dans les boucles critiques, aucun
   `Arc<Mutex<…>>` croisé, dispatch statique `<B: Bus>` et ordonnanceur central
   conservés.
 - **Garde-fous :** retrait des `#[ignore]` ciblés uniquement après livraison et
@@ -147,15 +153,17 @@ implicite dans ce tableau.
   compilation intacte. L'investigation n'est pas un droit de correctif : la
   divergence reste `unclassified` et aucune valeur de cycles n'est transformée
   en oracle.
-- **W19-02 → provisionnement ALSA W18 / dette `cpal` / ADR-007.** Les contrats
-  préparent un adaptateur optionnel sans ajouter de dépendance ni lancer de
-  build `cpal` ; le manifeste, le verrou et la CI restent gelés. Le repli
+- **W19-02 → provisionnement ALSA W18 / dette `cpal` / ADR-007.** Avant la porte
+  G0, désormais ouverte et consignée en Livraison W19, les contrats préparaient
+  un adaptateur optionnel sans ajouter de dépendance ni lancer de build `cpal` ;
+  le manifeste, le verrou et la CI restaient gelés. Le repli
   silencieux conserve son caractère déterministe et le drain avant `Apu::step`
   reste à sa frontière de trame.
-- **W19-03 → ADR-014 / outillage épinglé.** La reproductibilité est documentée,
-  pas imposée à la CI : le job bench reste non bloquant et aucun verdict n'y est
-  attaché. Aucun fichier CI n'est modifié par le contrat, et le document futur
-  est écrit par `@architect` après la porte A, sur une surface réservée.
+- **W19-03 → ADR-014 / outillage épinglé.** Avant la porte G0, désormais ouverte
+  et consignée en Livraison W19, la reproductibilité était documentée, pas
+  imposée à la CI : le job bench restait non bloquant et aucun verdict n'y était
+  attaché. Aucun fichier CI n'était modifié par le contrat, et le document était
+  écrit par `@architect` après la porte A, sur une surface réservée.
 - **W19-04 → audit W18 finding F5.** Correction strictement documentaire sur
   deux commentaires ; aucune assertion, aucun test et aucune ligne de code
   bench modifiés, aucun RED fabriqué.
@@ -175,10 +183,11 @@ implicite dans ce tableau.
   pour ouvrir, hors des dix numérotés ici, un ticket neuf avec sous-agent propre
   et brief répétant l'interdiction de calage. Aucun code de cycles n'est écrit
   dans W19 ; la dette SIO Normal demeure NO-GO / ESCALADE.
-- **Porte `cpal` non activée.** Aucun manifeste, `Cargo.lock`, CI, image, paquet
-  ni dépendance native n'est modifié dans W19. La porte dédiée qui autoriserait
-  ces changements n'est pas franchie par ce backlog ; le plan W19-10 ne la
-  précède que sur le plan documentaire.
+- **Porte `cpal` non activée avant G0.** Avant la porte G0, désormais ouverte et
+  consignée en Livraison W19, aucun manifeste, `Cargo.lock`, CI, image, paquet
+  ni dépendance native n'était modifié dans W19. La porte dédiée qui autoriserait
+  ces changements n'était pas franchie par ce backlog ; le plan W19-10 ne la
+  précédait que sur le plan documentaire.
 - **Escalade.** Une surface contractuelle non couverte, un RED invalide, un
   blocage de contrat (notamment un trait `gba-core` manquant) ou l'épuisement
   des trois tentatives d'une chaîne d'outils suit la règle des trois tentatives
@@ -221,7 +230,8 @@ implicite dans ce tableau.
    sous-agent ; un contrôle vert ne vaut pas autorisation de fusionner. Les
    worktrees de ticket sont supprimés par l'orchestrateur après leur fusion,
    jamais par les agents. Les portes dédiées de l'ADR-015 (ticket de cycles)
-   et de `cpal` (manifeste/CI) ne sont pas activées par W19.
+   et de `cpal` (manifeste/CI) n'étaient pas activées par W19 avant la porte G0,
+   désormais ouverte et consignée en Livraison W19.
 
 ## Critères d'acceptation de la vague W19
 
@@ -234,9 +244,10 @@ implicite dans ce tableau.
   rang 14 reste `unclassified` ; tout ticket SIO éventuel reste conditionnel
   aux quatre preuves de l'ADR-015, à une preuve RED et à une porte humaine
   dédiée avant tout code.
-- `cpal` reste sans manifeste, verrou, CI, image, paquet ni dépendance native
-  modifié : seuls les contrats et le plan hors dépôt sont livrés, et toute
-  implémentation est subordonnée à la porte dédiée.
+- Avant la porte G0, désormais ouverte et consignée en Livraison W19, `cpal`
+  restait sans manifeste, verrou, CI, image, paquet ni dépendance native
+  modifié : seuls les contrats et le plan hors dépôt étaient livrés, et toute
+  implémentation était subordonnée à la porte dédiée.
 - Portes du brief rejouées par l'orchestrateur sur chaque branche ; verdict
   matériel mesuré par ticket et enregistré seulement dans le LEDGER généré
   depuis les deux journaux ; aucun compteur de contrôle recopié dans la prose
@@ -248,18 +259,21 @@ implicite dans ce tableau.
 - Zéro `.unwrap()`, `.expect()`, `panic!()`, `unsafe`, `Instant` ni aléatoire
   ajouté dans `crates/*` ; dispatch statique et ordonnanceur central conservés ;
   GBATEK reste la source de vérité matérielle.
-- Dettes conservées : SIO Normal NO-GO / ESCALADE, `cpal` en attente de porte,
+- Dettes conservées : SIO Normal NO-GO / ESCALADE, `cpal` en attente de porte
+  avant la porte G0, désormais ouverte et consignée en Livraison W19,
   divergence HLE `unclassified`. Aucune dette n'est soldée par une valeur de
   score, un calage implicite ou un changement de manifeste sans porte humaine.
 
-**Phrase de cadrage :** ouvrir une investigation distincte du modèle BIOS HLE
+**Phrase de cadrage (avant la porte G0, désormais ouverte et consignée en
+Livraison W19) :** ouvrir une investigation distincte du modèle BIOS HLE
 sans en tirer de droit de correctif, exiger un rapport sourcé et un verrou
 « pas de cycle depuis HLE », préparer `cpal` par contrats et plan hors dépôt
 sous porte humaine avant tout manifeste ou CI, documenter la reproductibilité
 et corriger les commentaires obsolètes, puis écrire cadrage, ADR-016 et
 croisements sur des périmètres disjoints, **zéro ticket de cycles dans W19**, en
 laissant les deux portes humaines décider de toute implémentation ; les dettes
-SIO Normal, `cpal` et HLE restent ouvertes et aucun gain n'est annoncé.
+SIO Normal, `cpal` et HLE restaient ouvertes à ce stade et aucun gain n'est
+annoncé.
 
 ## Livraison W19
 
