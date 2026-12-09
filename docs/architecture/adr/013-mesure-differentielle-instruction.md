@@ -165,3 +165,7 @@ cette décision.
 - [ADR-012 : observation matérielle consignable](./012-observation-materielle-consignable.md)
   — la trace d'instructions est produite par exécution et consignée hors
   savestate ; le texte de l'ADR-012 est inchangé.
+- [ADR-014 : environnement reproductible de mesure](./014-environnement-reproductible-de-mesure.md)
+  — outillage de mesure externe, provisionné de façon reproductible ; GBATEK
+  reste la source de vérité matérielle et l'appariement par rang
+  d'instruction est inchangé.

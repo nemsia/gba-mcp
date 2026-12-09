@@ -286,3 +286,13 @@ fusion n’a été modifié.
 Le mode de fusion reste **Pull request / merge-commit** : les livraisons passent
 par `integ/w16` et les deux portes humaines, sans `push`, PR ni merge depuis un
 sous-agent. Aucun gain n’est annoncé et aucun compteur de gate n’est recopié.
+
+## Note de suite (W17)
+
+La vague W17 prépare l'environnement de mesure reproductible (ADR-014) et les
+benches de performance, avec **zéro ticket de cycles** : aucun modèle de cycles,
+aucune valeur d'oracle, ancre de score ni offset plat n'est introduit. Les
+dettes SIO Normal et `cpal` restent ouvertes, telles qu'enregistrées dans ce
+backlog. Cette note ne modifie aucun statut de ticket ni aucune valeur de
+verdict ; elle n'annonce aucun gain. Le verdict de référence reste consigné
+uniquement dans la section LEDGER générée de `tests/README.md`.
