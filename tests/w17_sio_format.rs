@@ -47,7 +47,7 @@
 //!
 //! pub struct EntreeTrace {
 //!     pub pc: u32,
-//!     pub mnemonic: &'static str, // déjà ramené à la base lowercase
+//!     pub mnemonic: String, // déjà ramené à la base lowercase
 //!     pub cycles: u64,            // coût de l'instruction, jamais un absolu
 //!     pub provenance: ProvenanceTrace,
 //! }
