@@ -287,6 +287,16 @@ impl<B: Bus> Cpu<B> {
         };
         self.bus.set_speculative(false);
 
+        // Observation W15-02 : le décodeur est une fonction PURE — ce second
+        // appel n'effectue aucun accès bus et ne consomme aucun cycle
+        // matériel. Le mnémonique est un `&'static str` issu d'une table
+        // statique : aucune allocation dans la boucle d'exécution.
+        let mnemonic = if thumb {
+            crate::decode::instruction_mnemonic(&decode_thumb(u16::try_from(raw).unwrap_or(0)))
+        } else {
+            crate::decode::instruction_mnemonic(&decode_arm(raw))
+        };
+
         let body = if thumb {
             let raw = u16::try_from(raw).unwrap_or(0);
             match decode_thumb(raw) {
@@ -348,6 +358,15 @@ impl<B: Bus> Cpu<B> {
         // Le bus fait avancer son temps matériel (Scheduler, ADR-004 §1) —
         // no-op pour les bus sans timing (FlatBus, tests).
         self.bus.tick(cycles);
+
+        // Point d'observation passif : publié APRÈS le calcul des cycles et
+        // le tick du bus, donc sans aucun effet sur le timing (le compteur
+        // et le Scheduler restent exactement ceux d'avant ce correctif).
+        self.last_observation = crate::cpu::InstructionObservation {
+            pc: fetch,
+            mnemonic,
+            cycles,
+        };
 
         self.cycles = self.cycles.saturating_add(cycles);
         cycles

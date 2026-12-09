@@ -45,6 +45,25 @@ pub const UND_STACK: u32 = 0x0300_7E00;
 /// Cycles par trame : 228 scanlines × 1232 cycles = 280 896 (≈ 59,73 Hz).
 pub const CYCLES_PER_FRAME: u64 = 280_896;
 
+/// Observation passive d'une instruction exécutée (W15-02) : `(PC,
+/// mnémonique, cycles)`. Cette empreinte est publiée par
+/// [`crate::exec::Cpu::step_instruction`] à chaque instruction et relu par
+/// l'accesseur [`Cpu::last_observation`] pour les harnais de trace.
+///
+/// Le type est `Copy` et ne contient aucun texte possédé : une suite
+/// d'observations peut être collectée sans allocation. Il ne modifie ni le
+/// calcul des cycles ni le `Scheduler` : il ne fait que reporter un résultat
+/// déjà calculé par l'exécuteur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstructionObservation {
+    /// Adresse de fetch de l'instruction (avant exécution).
+    pub pc: u32,
+    /// Mnémonique statique, issu du décodeur pur (`&'static str`, sans allocation).
+    pub mnemonic: &'static str,
+    /// Cycles consommés par l'instruction, tels que retournés par le pas.
+    pub cycles: u64,
+}
+
 /// Cœur `ARM7TDMI` paramétré par son bus mémoire.
 ///
 /// La généricité statique `<B: Bus>` est privilégiée sur `dyn Bus` dans les
@@ -71,6 +90,11 @@ pub struct Cpu<B: Bus> {
     /// hors fenêtre — sérialisé à `0` aux bornes de snapshot Time-Travel,
     /// aucun état persistant.
     pub(crate) profondeur_imbriquee: u32,
+    /// **Dernière observation d'instruction** (W15-02) : enregistrement
+    /// `Copy` purement passif. État transitoire non sérialisé — les
+    /// instantanés Time-Travel gardent exactement le même format.
+    #[serde(skip)]
+    pub(crate) last_observation: InstructionObservation,
 }
 
 impl<B: Bus> Cpu<B> {
@@ -83,6 +107,7 @@ impl<B: Bus> Cpu<B> {
             cycles: 0,
             prefetch: 0,
             profondeur_imbriquee: 0,
+            last_observation: InstructionObservation::default(),
         }
     }
 
@@ -111,6 +136,15 @@ impl<B: Bus> Cpu<B> {
         self.cycles
     }
 
+    /// Dernière observation publiée par [`Cpu::step_instruction`] : tuple
+    /// `(PC, mnémonique, cycles)` de la dernière instruction exécutée.
+    ///
+    /// Retourne une valeur `Copy` (aucune allocation) ; avant le premier pas,
+    /// l'observation est nulle (`pc = 0`, mnémonique vide, `cycles = 0`).
+    pub fn last_observation(&self) -> InstructionObservation {
+        self.last_observation
+    }
+
     /// Repli électrique : registres à l'état du BIOS (`PC = 0`, mode
     /// Supervisor) et compteur de cycles remis à zéro. L'état de la mémoire
     /// appartient au bus et n'est pas touché.
@@ -119,6 +153,7 @@ impl<B: Bus> Cpu<B> {
         self.cycles = 0;
         // État transitoire : aucune fenêtre ne survit à un repli électrique.
         self.profondeur_imbriquee = 0;
+        self.last_observation = InstructionObservation::default();
     }
 
     /// Lit et **décode** l'instruction à l'adresse de fetch courante (`PC`),
@@ -176,6 +211,7 @@ where
 
         let _ = self.registers.set(15, ROM_BASE);
         self.cycles = 0;
+        self.last_observation = InstructionObservation::default();
         Ok(())
     }
 
@@ -351,6 +387,41 @@ mod tests {
             })
         );
         assert_eq!(cpu.registers().pc(), ROM_BASE);
+    }
+
+    /// L'observation est une projection passive : elle suit le PC de fetch
+    /// et le coût retourné, sans déplacer le compteur de cycles.
+    #[test]
+    fn observation_suit_pc_et_cycles_a_chaque_pas() {
+        use crate::decode::{decode_arm, decode_thumb, instruction_mnemonic};
+
+        let mut cpu = Cpu::new(TestBus::new());
+        // MOV r0, #0x42 ; MOV r1, #0x01 (ARM, little-endian).
+        let code = [0x42, 0x00, 0xA0, 0xE3, 0x01, 0x00, 0xA1, 0xE3];
+        assert_eq!(cpu.load_rom(&une_rom(&code)), Ok(()));
+        assert_eq!(cpu.last_observation().pc, 0);
+        assert_eq!(cpu.last_observation().cycles, 0);
+
+        let cycles = cpu.step_instruction();
+        let observation = cpu.last_observation();
+        assert_eq!(observation.pc, ROM_BASE);
+        assert_eq!(observation.mnemonic, "mov");
+        assert_eq!(observation.cycles, cycles);
+        assert_eq!(cpu.cycle(), cycles);
+        // Copie sans allocation : le type est `Copy`.
+        let copie = observation;
+        assert_eq!(copie, observation);
+
+        let cycles_suivants = cpu.step_instruction();
+        let suivante = cpu.last_observation();
+        assert_eq!(suivante.pc, ROM_BASE.wrapping_add(4));
+        assert_eq!(suivante.mnemonic, "mov");
+        assert_eq!(suivante.cycles, cycles_suivants);
+        assert_eq!(cpu.cycle(), cycles.saturating_add(cycles_suivants));
+
+        // Le mnémonique vient du décodeur pur, jamais d'une ROM de référence.
+        assert_eq!(instruction_mnemonic(&decode_arm(0xE3A00042)), "mov");
+        assert_eq!(instruction_mnemonic(&decode_thumb(0x4770)), "bx");
     }
 
     #[test]
