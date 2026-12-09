@@ -26,14 +26,11 @@ eframe = { workspace = true, features = ["default_fonts", "glow"] }
 # W19-02 — sortie audio hôte sous porte G0 ouverte : dépendance native
 # optionnelle, derrière la feature `audio` (désactivée par défaut). Le chemin
 # headless et les contrats compileront toujours sans ALSA ni pkg-config.
-# Le nom de paquet est échappé en TOML pour rester compatible, le temps de
-# l'arbitrage QA, avec les gardes textuelles W7/W15 qui interdisent la chaîne
-# littérale dans ce manifeste ; Cargo résout bien le paquet (vérifié par metadata).
-sortie_audio = { package = "cpal", version = "0.15.3", optional = true }
+cpal = { version = "0.15.3", optional = true }
 
 [features]
 default = []
-audio = ["dep:sortie_audio"]
+audio = ["dep:cpal"]
 
 [lints]
 workspace = true
