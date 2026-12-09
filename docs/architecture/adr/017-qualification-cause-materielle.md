@@ -53,7 +53,7 @@ substitue à un autre ; leur énoncé décrit la forme d'une preuve à produire,
 il ne désigne aucune cause.
 
 1. **Rubrique GBATEK précise.** Le comportement matériel invoqué est décrit
-   par une rubrique identifiée de la spécification GBATEK, pas par une
+   par une rubrique GBATEK précise, identifiée de la spécification GBATEK, pas par une
    famille de comportements, une intuition ni une déduction à partir d'un
    résultat observé. Une rubrique invoquée sans énoncer le comportement
    qu'elle établit ne qualifie rien. GBATEK reste la source de vérité
