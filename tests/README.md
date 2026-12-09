@@ -224,6 +224,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `cpu_swi_nested.rs` | GREEN (4 passed, 0 ignored) |
 | `cpu_swi_nested_depth.rs` | GREEN (1 passed, 0 ignored) |
 | `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
+| `gbatek_multiply_cases.rs` | GREEN (1 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
 | `mcp_rewind_state.rs` | GREEN (4 passed, 0 ignored) |
@@ -271,6 +272,11 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w14_doc_consistency.rs` | GREEN (4 passed, 0 ignored) |
 | `w14_host_render.rs` | GREEN (3 passed, 0 ignored) |
 | `w14_mcp_time_travel.rs` | GREEN (3 passed, 0 ignored) |
+| `w15_misc_cases.rs` | GREEN (4 passed, 0 ignored) |
+| `w15_multiply_lock.rs` | GREEN (4 passed, 0 ignored) |
+| `w15_silent_audio.rs` | GREEN (3 passed, 0 ignored) |
+| `w15_sio_trace.rs` | GREEN (4 passed, 0 ignored) |
+| `w15_tt_producers.rs` | GREEN (3 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -293,6 +299,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 8490ecf70def3baaefa14cb599183f78003954eceb2dc701cf4bc02c149c0a1d -->
+<!-- VERDICT:SHA256 d139726cc1a509f641506dd258d85bdbda522836c90863267208a183b14b0fc2 -->
 
 <!-- LEDGER:END -->

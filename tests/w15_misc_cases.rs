@@ -226,7 +226,6 @@ fn motif_interdit(ligne: &str) -> Option<&'static str> {
 /// C1 — l'inventaire doit exister et nommer exactement, dans l'ordre de la
 /// table épinglée, les trois scénarios Misc. Aucun nom inventé, aucun doublon.
 #[test]
-#[ignore = "WIP"]
 fn inventaire_nomme_les_trois_scenarios_de_la_source_epinglee() {
     let inventaire = lire_inventaire("C1");
     let entrees = entrees(&inventaire);
@@ -243,7 +242,6 @@ fn inventaire_nomme_les_trois_scenarios_de_la_source_epinglee() {
 /// rubrique matérielle du scénario, et le fichier source épinglé avec son
 /// symbole. Une provenance générique ne suffit pas.
 #[test]
-#[ignore = "WIP"]
 fn provenance_gbatek_et_fichier_source_pour_chaque_scenario() {
     let inventaire = lire_inventaire("C2");
     let entrees = entrees(&inventaire);
@@ -277,7 +275,6 @@ fn provenance_gbatek_et_fichier_source_pour_chaque_scenario() {
 /// compteurs reste à `tests/verdict_ledger.rs` et à `check-doc-drift.sh` :
 /// il n'est pas dupliqué ici.
 #[test]
-#[ignore = "WIP"]
 fn inventaire_sans_compteur_de_reussite_ni_valeur_oracle() {
     let inventaire = lire_inventaire("C3");
     let mut fautes: Vec<String> = Vec::new();
@@ -299,7 +296,6 @@ fn inventaire_sans_compteur_de_reussite_ni_valeur_oracle() {
 /// C4 — l'inventaire ne special-case ni la ROM épinglée, ni le PC final, ni
 /// les touches du menu ; il ne porte pas non plus de doublon de scénario.
 #[test]
-#[ignore = "WIP"]
 fn inventaire_sans_special_casing_de_rom_de_pc_ou_de_touche() {
     let inventaire = lire_inventaire("C4");
     let mut fautes: Vec<String> = Vec::new();

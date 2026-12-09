@@ -33,11 +33,11 @@ pub mod exec;
 pub mod registers;
 
 pub use cpu::{
-    ABT_STACK, CYCLES_PER_FRAME, Cpu, FIQ_STACK, IRQ_STACK, ROM_BASE, SVC_STACK, UND_STACK,
-    USER_STACK,
+    ABT_STACK, CYCLES_PER_FRAME, Cpu, FIQ_STACK, IRQ_STACK, InstructionObservation, ROM_BASE,
+    SVC_STACK, UND_STACK, USER_STACK,
 };
 pub use decode::{
     AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Operand,
-    Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
+    Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb, instruction_mnemonic,
 };
 pub use registers::{CpuMode, FLAG_C, FLAG_F, FLAG_I, FLAG_N, FLAG_T, FLAG_V, FLAG_Z, Registers};

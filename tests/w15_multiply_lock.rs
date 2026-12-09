@@ -2,8 +2,8 @@
 //!
 //! Ce fichier est nouveau : aucun `crates/*`, aucun autre test, aucun cycle,
 //! aucune valeur d'oracle de score n'est modifié. Il n'exécute aucune ROM et ne
-//! lance aucune commande : les quatre contrats `#[ignore = "WIP"]` lisent les
-//! sources comme preuve de traçabilité.
+//! lance aucune commande : les quatre contrats lisent les sources comme preuve
+//! de traçabilité.
 //!
 //! # Règle verrouillée (GBATEK § Multiply, « Execution Time: 1S+mI »)
 //!
@@ -27,10 +27,9 @@
 //! - toute re-dérivation sans **contrat nominatif** portant les cas GBATEK
 //!   `Rs = 0`, `Rs = 1` et les deux signes (`Rs = 0xFFFFFFFF`).
 //!
-//! Le contrat nominatif est RED sur la base : aucun test nommé `gbatek…mull`
-//! n'existe encore. Les trois gardes de non-régression sont vertes.
-//! Exécution RED :
-//! `cargo test --test w15_multiply_lock -- --ignored --nocapture`.
+//! Le contrat nominatif `gbatek…mull` est désormais porté par
+//! `tests/gbatek_multiply_cases.rs`. Les quatre contrats sont verts :
+//! `cargo test --test w15_multiply_lock --test gbatek_multiply_cases`.
 
 const EXEC: &str = include_str!("../crates/gba-cpu/src/exec.rs");
 
@@ -172,7 +171,6 @@ fn tests_nommes(source: &str) -> Vec<(String, String)> {
 /// GBATEK. Aucun offset plat : deux additions seulement, `index + 1` puis
 /// `base + m`, et aucune soustraction dans le corps de `multiply_wait`.
 #[test]
-#[ignore = "WIP"]
 fn multiply_wait_est_la_regle_gbatek_sans_offset_plat() {
     let source = sans_commentaires(EXEC);
     let corps = corps_fonction(&source, "multiply_wait");
@@ -218,7 +216,6 @@ fn multiply_wait_est_la_regle_gbatek_sans_offset_plat() {
 /// `N − S`, borné à zéro. Les `base` des appelants portent bien `+0/+1` (MUL,
 /// MLA) et `+1/+2` (UMULL/SMULL, UMLAL/SMLAL) — jamais une valeur de verdict.
 #[test]
-#[ignore = "WIP"]
 fn multiply_cycles_reste_prefetch_plus_penalite_sans_special_casing() {
     let source = sans_commentaires(EXEC);
     let corps = corps_fonction(&source, "multiply_cycles");
@@ -284,7 +281,6 @@ fn multiply_cycles_reste_prefetch_plus_penalite_sans_special_casing() {
 /// verdict, de calage empirique, de special-casing ROM/touche/PC ni de
 /// panique brute.
 #[test]
-#[ignore = "WIP"]
 fn chemins_multiply_sans_ancre_de_verdict_ni_special_casing() {
     let source = sans_commentaires(EXEC);
     for nom in [
@@ -324,7 +320,6 @@ fn chemins_multiply_sans_ancre_de_verdict_ni_special_casing() {
 /// re-dérivation. Ce fichier s'exclut lui-même du balayage : il ne peut pas
 /// satisfaire son propre contrat. Aucune valeur d'oracle de score n'est lue.
 #[test]
-#[ignore = "WIP"]
 fn cas_gbatek_multiply_long_est_verrouille_par_un_contrat_nomme() {
     let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let entrees: Vec<_> = match std::fs::read_dir(&dossier) {

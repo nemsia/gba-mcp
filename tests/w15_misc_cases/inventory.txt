@@ -1,0 +1,3 @@
+DMA Prefetch | GBATEK DMA Transfer | roms/mgba-suite/src/misc-edge.c dmaPrefetch
+H-blank bit start | GBATEK DISPSTAT / H-Blank | roms/mgba-suite/src/misc-edge.c hblankBit
+DMA count latching | GBATEK DMA Transfer | roms/mgba-suite/src/misc-edge.c dmaCountLatch

@@ -218,7 +218,6 @@ fn point_observation() -> Option<(String, String)> {
 /// RED 1 — le point d'observation doit exister, être public et porter les
 /// trois champs. Échec matériel sur l'absence du point, compilation intacte.
 #[test]
-#[ignore = "WIP"]
 fn point_observation_public_expose_pc_mnemonique_et_cycles() {
     let (nom, _) = point_observation().unwrap_or((String::new(), String::new()));
     assert!(
@@ -232,7 +231,6 @@ fn point_observation_public_expose_pc_mnemonique_et_cycles() {
 /// un texte statique, jamais un `String`/`Vec`/`Box`/`format!` construit dans
 /// la collecte de la trace.
 #[test]
-#[ignore = "WIP"]
 fn point_observation_est_copiable_sans_allocation() {
     let (nom, source) = point_observation().unwrap_or((String::new(), String::new()));
     assert!(!nom.is_empty(), "RED 1 : point d'observation absent");
@@ -262,7 +260,6 @@ fn point_observation_est_copiable_sans_allocation() {
 /// un accesseur public : sans cela, aucune comparaison différentielle avec
 /// une trace mGBA instrumentée n'est possible.
 #[test]
-#[ignore = "WIP"]
 fn trace_differentielle_lisible_apres_chaque_instruction() {
     let (nom, _) = point_observation().unwrap_or((String::new(), String::new()));
     assert!(!nom.is_empty(), "RED 1 : point d'observation absent");
