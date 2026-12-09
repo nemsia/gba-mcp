@@ -297,7 +297,6 @@ fn verifier_production(
 }
 
 #[test]
-#[ignore = "WIP"]
 fn producteur_irq_window_alimente_la_session_depuis_la_fenetre_imbriquee() {
     let Scenario {
         mut serveur,
@@ -322,7 +321,6 @@ fn producteur_irq_window_alimente_la_session_depuis_la_fenetre_imbriquee() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn producteur_video_raw_read_alimente_la_session_depuis_le_bus() {
     let Scenario {
         mut serveur,
@@ -347,7 +345,6 @@ fn producteur_video_raw_read_alimente_la_session_depuis_le_bus() {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn producteur_pending_audio_writes_alimente_la_session_depuis_le_bus() {
     let Scenario {
         mut serveur,
