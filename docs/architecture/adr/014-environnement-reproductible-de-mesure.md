@@ -140,3 +140,7 @@ décomptes des contrôles appartiennent aux scripts, jamais à cette décision.
   — la trace mGBA instrumentée reste externe, l'appariement reste par rang
   et la première divergence reste structurée ; seule la condition
   d'environnement de cette mesure est précisée ici.
+- [ADR-015 : ticket de cycles conditionnel](./015-ticket-cycles-conditionnel.md)
+  — la sonde et le provisionnement constatent l'environnement, ils
+  n'autorisent aucun correctif : divergence structurée et porte humaine
+  dédiée sont requises ; GBATEK et l'appariement par rang sont inchangés.

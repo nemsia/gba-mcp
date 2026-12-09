@@ -90,3 +90,11 @@ binaire `gba-cli` dépend directement de `gba-mem`.
   aucun binaire de ROM n'est versionné et aucune lecture de `roms/` à
   l'exécution des tests ou des benches. La source de vérité matérielle
   (GBATEK) est inchangée.
+
+## Croisement (W18)
+
+- [ADR-015 : ticket de cycles conditionnel](./015-ticket-cycles-conditionnel.md)
+  — une mesure ne suffit pas à autoriser un correctif : la première
+  divergence structurée et la porte humaine dédiée sont requises avant tout
+  code. Aucune lecture de `roms/` à l'exécution, GBATEK reste la source de
+  vérité matérielle et l'appariement par rang d'instruction est inchangé.

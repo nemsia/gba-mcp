@@ -17,6 +17,8 @@
 #![allow(dead_code)]
 #![allow(unreachable_pub)]
 
+use std::sync::OnceLock;
+
 use gba_core::Bus;
 use gba_cpu::{Cpu, InstructionObservation};
 
@@ -77,6 +79,40 @@ pub fn collecter_observations<B: Bus>(
     observations
 }
 
+/// Nombre maximal de mnémoniques distincts conservés par l'internant borné.
+///
+/// Borne d'outillage, pas valeur matérielle : aucun score, aucune ancre et
+/// aucun réglage de cycles. Au-delà, la trace est refusée explicitement au
+/// lieu de faire croître la mémoire sans limite sur une grande trace externe.
+pub(crate) const CAPACITE_INTERNANT: usize = 256;
+
+/// Emplacements statiques possédant les mnémoniques internés une seule fois.
+static MNEMONIQUES: [OnceLock<String>; CAPACITE_INTERNANT] =
+    [const { OnceLock::new() }; CAPACITE_INTERNANT];
+
+/// Internant borné : texte possédé par un emplacement statique, réutilisé
+/// pour toutes les occurrences du même mnémonique. Aucune allocation par
+/// occurrence, aucune libération différée, aucune croissance au-delà de la
+/// borne ; `None` signale un dépassement de capacité, jamais une fuite.
+pub(crate) fn interner_mnemonic(texte: &str) -> Option<&'static str> {
+    for emplacement in &MNEMONIQUES {
+        if let Some(connu) = emplacement.get() {
+            if connu.as_str() == texte {
+                return Some(connu.as_str());
+            }
+        }
+    }
+
+    let mut valeur = texte.to_owned();
+    for emplacement in &MNEMONIQUES {
+        match emplacement.set(valeur) {
+            Ok(()) => return emplacement.get().map(String::as_str),
+            Err(rendu) => valeur = rendu,
+        }
+    }
+    None
+}
+
 /// Charge la trace de référence depuis le chemin fourni par l'environnement.
 ///
 /// Format attendu : une entrée JSON par ligne avec `pc` (décimal ou préfixé
@@ -97,10 +133,12 @@ pub fn charger_trace_reference() -> Result<Vec<InstructionObservation>, ErreurTr
             .map_err(|_| ErreurTrace::ChampInvalide(index + 1, "pc"))?;
         let cycles = lire_entier(&valeur, index + 1, "cycles")?;
         let mnemonic = lire_mnemonic(&valeur, index + 1)?;
-        // Le point d'observation exige un texte statique. Le parsing de la
-        // trace externe est un outil hors de la boucle d'exécution : garder
-        // ce texte vivant est préférable à une table d'ancres figée.
-        let mnemonic: &'static str = Box::leak(mnemonic.to_owned().into_boxed_str());
+        // Le point d'observation exige un texte statique. L'internant borné
+        // possède chaque mnémonique distinct une seule fois et le réutilise :
+        // ni fuite sur une grande trace, ni table d'ancres figée, ni score.
+        // Un dépassement de capacité est une valeur hors domaine explicite.
+        let mnemonic =
+            interner_mnemonic(mnemonic).ok_or(ErreurTrace::ChampInvalide(index + 1, "mnemonic"))?;
         observations.push(InstructionObservation {
             pc,
             mnemonic,

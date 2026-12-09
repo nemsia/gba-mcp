@@ -289,3 +289,34 @@ aucune table `1S+nI`, aucune colonne `expected`, aucun ajustement empirique ni
 aucune assertion existante modifiée. Aucun gain n'est annoncé. Le mode de
 fusion conservé reste **Pull request / merge-commit** avec ses deux portes
 humaines ; ce document ne pousse pas, n'ouvre pas de PR et ne fusionne pas.
+
+## Note de suite (W18)
+
+La vague W18 reprend ce cadrage sans modifier ses décisions. Elle est une
+phase de **mesure SIO sous provisionnement contrôlé** : outillage externe
+(`DEVKITARM`, `mgba` et, optionnellement, ALSA) installé uniquement dans un
+bac à sable isolé hors dépôt, sous autorisation humaine déjà accordée, sans
+installation système globale, sans `sudo` interactif et sans modification du
+dépôt, du manifeste, de `Cargo.lock`, de la CI ni des ROMs. Après au plus
+trois tentatives documentées, l'absence d'outillage conduit à un NO-GO motivé
+et à une escalade, sans contournement ni calage. La sonde constate
+l'environnement (ADR-014), la mesure suit la méthode de l'ADR-013, et le
+verdict de référence est rejoué par l'orchestrateur seul : aucune valeur n'est
+recopiée ici (ADR-003, ADR-014).
+
+**Zéro ticket de cycles dans W18.** Un ticket SIO conditionnel (ADR-015)
+n'est ouvert que sur divergence instruction par instruction démontrée :
+trace reproductible ×2, première divergence structurée, cause matérielle
+localisée depuis GBATEK, contrat RED, puis porte humaine dédiée avant tout
+code. Aucun correctif par écart agrégé, offset plat, `+22`, ancre de score,
+colonne `expected` ni special-casing de suite, de PC ou de touche ; la table
+`1S+nI` et `tests/cpu_halt_irq.rs` restent immuables.
+
+Les dettes restent conservées : SIO Normal demeure NO-GO sans divergence
+démontrée et `cpal` n'est pas installé dans l'environnement ; aucun manifeste
+ni paquet n'est modifié sans porte humaine. Cette note ne change aucun statut
+de ticket, aucun verdict, aucun gain annoncé ni aucune colonne du tableau
+ci-dessus ; elle n'ajoute ni décision, ni assertion, ni lecture de `roms/` à
+l'exécution des tests ou des benches. GBATEK reste la source de vérité
+matérielle et le mode de fusion reste **Pull request / merge-commit** avec
+ses deux portes humaines.
