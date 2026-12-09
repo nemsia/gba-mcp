@@ -163,6 +163,8 @@ inchangées.
   champ, ni test, ni script, ni manifeste, ni comportement observable. Elle
   n'annonce aucun gain et ne change ni les contrôles du dépôt ni le verdict de
   référence.
+- **Qualification :** la qualification d'une cause matérielle éventuelle relève
+  de l'ADR-017 ; cette décision ne la devance pas.
 
 ## Croisements
 
@@ -188,3 +190,6 @@ inchangées.
 - [ADR-015 : ticket de cycles conditionnel](./015-ticket-cycles-conditionnel.md)
   — quatre preuves cumulatives et porte humaine dédiée conservées ; la mesure
   n'ouvre aucun ticket et cette décision ne modifie pas la précédente.
+- [ADR-017 : qualification de la cause matérielle](./017-qualification-cause-materielle.md)
+  — la qualification d'une cause matérielle éventuelle relève de cette décision
+  distincte, sans effet sur la présente décision.
