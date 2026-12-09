@@ -6,13 +6,15 @@
 //! aucune horloge système, aucune allocation explicite dans le corps du banc :
 //! le bus et le tableau d'adresses sont pré-alloués avant la mesure.
 //!
-//! Vague W17-01 : mesure également **une** consignation par trame via
-//! `gba_mcp::McpServer::consigner_audio_hote`, avec récepteur sérialisable et
-//! tranche d'écritures pré-alloués. Aucune boucle d'instruction, aucune ROM,
-//! aucune horloge système directe et aucune valeur d'oracle dans la mesure :
-//! aucune allocation explicite dans le corps du banc, mais la mesure inclut
-//! la sérialisation du récepteur et la copie des écritures effectuées par
-//! `consigner_audio_hote` (coût hôte complet, pas un coût isolé).
+//! Vague W17-01 (chemin typé W18) : mesure également **une** consignation par
+//! trame via `gba_mcp::McpServer::consigner_audio_hote`, avec un récepteur qui
+//! expose son état matériel par `FournirEtatRecepteurApu` et une tranche
+//! d'écritures pré-allouée. Aucune boucle d'instruction, aucune ROM, aucune
+//! horloge système directe et aucune valeur d'oracle dans la mesure : aucune
+//! allocation explicite dans le corps du banc, mais la mesure inclut la
+//! conversion typée de l'état du récepteur et la copie des écritures
+//! effectuées par `consigner_audio_hote` (coût hôte complet, pas un coût isolé),
+//! sans sérialisation JSON à la frontière de trame.
 //!
 //! Exécution : `cargo bench --bench cpu_bus`
 
@@ -30,8 +32,9 @@ const ADRESSES: usize = 1_024;
 /// `TMnCNT_H`, bit 7 de validation). Tableau de taille fixe, sans allocation.
 const ECRITURES_PAR_TRAME: usize = 4;
 
-/// Récepteur APU de l'hôte, état sérialisable pré-alloué une seule fois :
-/// `McpServer::consigner_audio_hote` le sérialise à la frontière de trame.
+/// Récepteur APU de l'hôte, état pré-alloué une seule fois : son état matériel
+/// est exposé par `FournirEtatRecepteurApu` à la frontière de trame, sans
+/// sérialisation du récepteur.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RecepteurAudioBan {
     ecritures: [AudioRegisterWrite; ECRITURES_PAR_TRAME],
