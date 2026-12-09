@@ -32,7 +32,7 @@
 //! - <outil> <version>
 //!
 //! ## Production
-//! - Date : AAAA-MM-JJ
+//! - AAAA-MM-JJ
 //!
 //! ## ROM versionnée
 //! - aucune
