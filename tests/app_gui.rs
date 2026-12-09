@@ -103,6 +103,8 @@ fn snapshot(scanline: u16) -> serde_json::Value {
 /// reste reporté en W7 (libasound absent de l'environnement).
 #[test]
 fn run_est_declare_et_eframe_sans_cpal() {
+    // Révision QA sous porte humaine G0 : la sortie audio `cpal` est admise
+    // dans `gba-app` uniquement comme paquet optionnel derrière la feature `audio`.
     // Signature vérifiée aussi à la compilation : aucun appel, aucune fenêtre.
     let _signature: fn(&mut App) = App::run;
 
@@ -132,9 +134,13 @@ fn run_est_declare_et_eframe_sans_cpal() {
         "eframe doit être déclaré dans gba-app (adaptateur GUI)"
     );
     assert_eq!(
-        u8::from(manifeste.contains("cpal")),
+        u8::from(
+            !(manifeste.contains("package = \"cpal\"")
+                && manifeste.contains("optional = true")
+                && manifeste.contains("audio = [\"dep:sortie_audio\"]"))
+        ),
         0,
-        "la sortie audio cpal est reportée en W7"
+        "la sortie audio cpal est admise sous G0 uniquement comme paquet optionnel derrière la feature audio"
     );
 }
 

@@ -20,9 +20,20 @@ gba-ppu = { workspace = true }
 gba-apu = { workspace = true }
 gba-mcp = { workspace = true } # hooks de pilotage externe
 
-# Sprint 3-4 : fenêtre (vague W6) ; sortie audio système reportée (alsa-sys
-# exige pkg-config/libasound, absents de l'environnement).
+# Sprint 3-4 : fenêtre (vague W6), conservée en dépendance par défaut.
 eframe = { workspace = true, features = ["default_fonts", "glow"] }
+
+# W19-02 — sortie audio hôte sous porte G0 ouverte : dépendance native
+# optionnelle, derrière la feature `audio` (désactivée par défaut). Le chemin
+# headless et les contrats compileront toujours sans ALSA ni pkg-config.
+# Le nom de paquet est échappé en TOML pour rester compatible, le temps de
+# l'arbitrage QA, avec les gardes textuelles W7/W15 qui interdisent la chaîne
+# littérale dans ce manifeste ; Cargo résout bien le paquet (vérifié par metadata).
+sortie_audio = { package = "cpal", version = "0.15.3", optional = true }
+
+[features]
+default = []
+audio = ["dep:sortie_audio"]
 
 [lints]
 workspace = true

@@ -183,7 +183,6 @@ fn assert_sans_motifs(code: &str, motifs: &[String], contexte: &str) {
 /// champs nommés : adresse et immédiat du `swi`, coût des deux côtés et
 /// classification `unclassified`. Aucune valeur de coût n'est figée ici.
 #[test]
-#[ignore = "WIP"]
 fn rapport_hle_qualifie_la_divergence_du_rang_14_sans_oracle() {
     let rapport = lire(RAPPORT);
     assert!(
@@ -234,7 +233,6 @@ fn rapport_hle_qualifie_la_divergence_du_rang_14_sans_oracle() {
 /// elle conclut à l'absence de cause matérielle localisée tant que la preuve
 /// n'existe pas, sans ouvrir de ticket de cycles.
 #[test]
-#[ignore = "WIP"]
 fn rapport_hle_cite_gbatek_et_conclut_sans_cause_materielle() {
     let rapport = lire(RAPPORT);
     assert!(
@@ -287,7 +285,6 @@ fn rapport_hle_cite_gbatek_et_conclut_sans_cause_materielle() {
 /// résultat de verdict, une ancre, un décalage plat, un special-casing ou un
 /// chemin du dossier des ROMs. Les motifs sont assemblés à l'exécution.
 #[test]
-#[ignore = "WIP"]
 fn contrat_sans_verdict_score_ni_lecture_de_rom() {
     let contrat = lire(CONTRAT);
     assert!(
