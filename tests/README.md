@@ -277,10 +277,13 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w15_silent_audio.rs` | GREEN (3 passed, 0 ignored) |
 | `w15_sio_trace.rs` | GREEN (4 passed, 0 ignored) |
 | `w15_tt_producers.rs` | GREEN (3 passed, 0 ignored) |
+| `w16_audio_frame.rs` | GREEN (3 passed, 0 ignored) |
 | `w16_audio_trace.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_if_mirror_real.rs` | GREEN (2 passed, 0 ignored) |
 | `w16_no_calage.rs` | GREEN (4 passed, 0 ignored) |
 | `w16_observation_guard.rs` | GREEN (4 passed, 0 ignored) |
 | `w16_sio_diff.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_sio_pilot.rs` | GREEN (3 passed, 0 ignored) |
 | `w16_tt_end_to_end.rs` | GREEN (4 passed, 0 ignored) |
 
 ### Verdict 14 suites
