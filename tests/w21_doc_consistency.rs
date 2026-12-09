@@ -218,7 +218,7 @@ fn adr018_appariement_evenements_materiels_rejeu_qualification_et_porte() {
         "reproductible",
     ] {
         assert!(
-            prose.contains(marqueur),
+            prose.contains(&sans_espace_multiplication(marqueur)),
             "ADR-018 : marqueur d'appariement par événements matériels datés absent : « {marqueur} »"
         );
     }
