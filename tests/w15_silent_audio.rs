@@ -19,9 +19,11 @@
 //! ADR-007 §2-§3 : le bus émet des **miroirs d'écriture** ; l'hôte les draine
 //! dans l'APU **avant** `Apu::step(cycles)`, avec les cycles déjà consommés par
 //! l'instruction — sans cycle propre, sans avancer le `Scheduler`, sans
-//! périphérique audio. `cpal` reste indisponible (`alsa-sys` exige
-//! `pkg-config` et les en-têtes ALSA) : la voie retenue est un récepteur
-//! silencieux, déterministe, sans allocation ni horloge par échantillon.
+//! périphérique audio. Depuis la porte humaine G0, `cpal` est une dépendance
+//! optionnelle de `gba-app` derrière la feature `audio` (désactivée par
+//! défaut) : la voie par défaut reste un récepteur silencieux, déterministe,
+//! sans allocation ni horloge par échantillon. Aucun contrat ici ne construit
+//! l'adaptateur natif ni ne lance de périphérique audio.
 //!
 //! Aucun test n'ouvre de fenêtre, aucun ne lance la suite de référence et
 //! aucun ne modifie la boucle de `gba-cli` : `tests/cli_audio_loop.rs` reste
@@ -152,7 +154,8 @@ fn impl_recepteur<'a>(source: &'a str, trait_: &str) -> (&'a str, &'a str) {
 }
 
 /// Vrai si le manifeste déclare réellement la dépendance (les mentions en
-/// commentaire ne comptent pas : `cpal` y est cité comme reporté).
+/// commentaire ne comptent pas : `cpal` y était cité comme reporté avant la
+/// porte humaine G0).
 fn declare_dependance(manifeste: &str, nom: &str) -> bool {
     manifeste.lines().any(|ligne| {
         ligne
@@ -180,7 +183,8 @@ impl AudioWriteSink for Observateur {
 /// W15-05 — `gba-app` doit posséder un récepteur APU silencieux : le pont
 /// ADR-007 (`AudioWriteSink`) implémenté par une structure d'état sérialisable
 /// qui détient son APU, sans audio natif, sans horloge et sans allocation par
-/// échantillon. Le manifeste ne doit pas réintroduire `cpal`/`rodio`/ALSA.
+/// échantillon. Le manifeste ne doit pas réintroduire `rodio`/ALSA ; `cpal`
+/// n'est admis qu'en dépendance optionnelle derrière `audio` (défaut vide).
 #[test]
 fn recepteur_apu_silencieux_dans_gba_app() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
@@ -235,14 +239,44 @@ fn recepteur_apu_silencieux_dans_gba_app() {
         );
     }
 
+    // Révision QA sous porte humaine G0 (F4) : `cpal` est admis en dépendance
+    // optionnelle (`optional = true`), derrière la seule feature `audio` avec
+    // `default = []` : le récepteur silencieux reste la voie par défaut.
+    // `rodio`/ALSA restent interdits ; la garde d'origine est conservée.
     let manifeste = sans_commentaires(&lire("crates/gba-app/Cargo.toml"));
-    for interdit in ["cpal", "rodio", "alsa"] {
+    for interdit in ["rodio", "alsa"] {
         assert_eq!(
             u8::from(declare_dependance(&manifeste, interdit)),
             0,
             "aucune dépendance audio native ne doit être ajoutée à gba-app ({interdit})"
         );
     }
+    assert!(
+        declare_dependance(&manifeste, "cpal"),
+        "W15-05 : `cpal` doit être déclaré en dépendance optionnelle de gba-app après la porte G0"
+    );
+    assert!(
+        manifeste.contains("cpal = { version = \"0.15.3\", optional = true }"),
+        "W15-05 : `cpal` doit rester une dépendance optionnelle épinglée en version 0.15.3"
+    );
+    assert!(
+        manifeste.contains("audio = [\"dep:cpal\"]"),
+        "W15-05 : `cpal` doit être déclaré derrière la seule feature `audio`"
+    );
+    assert!(
+        manifeste.contains("default = []"),
+        "W15-05 : la feature `audio` ne doit pas être activée par défaut : le récepteur silencieux reste la voie par défaut"
+    );
+    assert_eq!(
+        u8::from(manifeste.contains("sortie_audio")),
+        0,
+        "W15-05 : aucun alias de paquet résiduel `sortie_audio` ne doit rester dans gba-app"
+    );
+    assert_eq!(
+        u8::from(sans_commentaires(&lire("Cargo.toml")).contains("cpal")),
+        0,
+        "W15-05 : le manifeste racine ne doit pas déclarer `cpal`"
+    );
 }
 
 /// W15-05 — la boucle de production de `gba-app` doit brancher le même chemin

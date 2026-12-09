@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::MASTER_CLOCK_HZ;
 
-use sortie_audio::{
+use cpal::{
     BufferSize, OutputCallbackInfo, SampleRate, Stream, StreamConfig, default_host,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
