@@ -273,8 +273,8 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w14_host_render.rs` | GREEN (3 passed, 0 ignored) |
 | `w14_mcp_time_travel.rs` | GREEN (3 passed, 0 ignored) |
 | `w15_misc_cases.rs` | GREEN (4 passed, 0 ignored) |
-| `w15_multiply_lock.rs` | GREEN (1 passed, 3 ignored) |
-| `w15_silent_audio.rs` | GREEN (2 passed, 1 ignored) |
+| `w15_multiply_lock.rs` | GREEN (4 passed, 0 ignored) |
+| `w15_silent_audio.rs` | GREEN (3 passed, 0 ignored) |
 | `w15_sio_trace.rs` | GREEN (4 passed, 0 ignored) |
 | `w15_tt_producers.rs` | GREEN (3 passed, 0 ignored) |
 
