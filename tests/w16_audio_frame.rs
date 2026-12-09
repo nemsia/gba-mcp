@@ -3,8 +3,9 @@
 //! Périmètre strict `@qa-reviewer` : ce seul fichier, sur la branche
 //! `test/w16-frame-contract`, coupée de `integ/w16` (356a35a). Aucun crate,
 //! aucun autre test, aucun document, script, manifeste ni LEDGER n'est touché.
-//! Aucune assertion existante n'est modifiée ; les deux contrats armés sont
-//! ajoutés `#[ignore = "WIP"]` avant l'implémentation du correctif.
+//! Aucune assertion existante n'est modifiée ; les deux contrats ont été ajoutés
+//! `#[ignore = "WIP"]` avant l'implémentation, puis armés par retrait de l'attribut
+//! une fois le correctif livré.
 //!
 //! # Finding F2 : allocation dans la boucle chaude
 //!
@@ -29,11 +30,12 @@
 //! une méthode inexistante ni toucher à une ROM. La compilation reste verte
 //! et l'échec est une assertion sur une cause matérielle explicite.
 //!
-//! # Preuve RED
+//! # Preuve RED historique (avant correctif)
 //!
 //! `cargo test --test w16_audio_frame -- --ignored --nocapture` → code 101 sur
-//! la base `integ/w16` : l'appel est dans la boucle d'instructions et le
-//! compteur d'écritures est remis à zéro à chaque pas.
+//! la base `integ/w16` : l'appel était dans la boucle d'instructions et le
+//! compteur d'écritures était remis à zéro à chaque pas. Les contrats sont
+//! désormais armés : `cargo test --test w16_audio_frame` passe sans ignoré.
 //!
 //! Aucune valeur d'oracle, ancre de score, valeur de verdict, cycle propre,
 //! allocation par échantillon, horloge système ni lecture de `roms/` ici.
@@ -194,7 +196,6 @@ fn ligne_contenant<'a>(source: &'a str, marqueur: &str) -> &'a str {
 /// C1 (RED) — l'appel de consignation doit sortir de la boucle d'instruction :
 /// c'est la frontière de trame qui borne les sérialisations et les copies.
 #[test]
-#[ignore = "WIP"]
 fn consignation_audio_a_la_frontiere_de_trame_hors_boucle_instruction() {
     let gui = sans_commentaires(&lire(CHEMIN_GUI));
     let update = fonction(&gui, "fn update(");
@@ -242,7 +243,6 @@ fn consignation_audio_a_la_frontiere_de_trame_hors_boucle_instruction() {
 /// Remettre `compte_ecritures` à zéro à chaque instruction ne consigne que le
 /// dernier pas : la remise à zéro est une frontière de trame, pas un pas.
 #[test]
-#[ignore = "WIP"]
 fn ecritures_de_la_trame_accumulees_avant_la_consignation_unique() {
     let gui = sans_commentaires(&lire(CHEMIN_GUI));
     let update = fonction(&gui, "fn update(");
