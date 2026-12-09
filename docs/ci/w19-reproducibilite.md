@@ -17,7 +17,8 @@
 
 - Sysroot : `/tmp/opencode/w18-alsa-tools/sysroot`
 - Variables : `PKG_CONFIG_SYSROOT_DIR=/tmp/opencode/w18-alsa-tools/sysroot`, `PKG_CONFIG_PATH=/tmp/opencode/w18-alsa-tools/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig`
-- Portée : répertoire isolé de métadonnées et d'en-têtes pour la sonde `pkg-config` ; aucun paquet n'est installé par ce document.
+- Portée : répertoire isolé de métadonnées et d'en-têtes pour la sonde `pkg-config` ; preuve de faisabilité hors dépôt de W18, aucun paquet n'est installé par ce document.
+- Provisionnement CI : le job `audio-build` installe `pkg-config` et `libasound2-dev` sur le runner via APT ; il n'emprunte ni ce sysroot local ni ses variables `PKG_CONFIG_*`, et s'appuie sur le `alsa.pc` système.
 
 ## Job bench
 
