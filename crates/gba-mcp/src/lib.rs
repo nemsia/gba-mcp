@@ -1066,6 +1066,39 @@ fn drapeau(parametres: &Value, cle: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Consigne dans la session les observations matérielles remontées par l'hôte.
+///
+/// Les clés sont exactement celles de la [`Session`] sérialisée : l'hôte relaie
+/// ici ce que les contrats `gba-core` ont réellement observé —
+/// `Bus::irq_window` et le miroir IF pour ADR-009, `Bus::raw_read16` pour
+/// ADR-011, `Bus::drain_audio_writes` pour ADR-007. Le serveur MCP n'a pas de
+/// bus et n'en appelle aucun : il enregistre une valeur **déjà produite** par
+/// le chemin d'exécution (ADR-012 §2), avant la capture du snapshot de
+/// `step_instruction`. Aucun cycle n'est ajouté, aucune lecture n'est
+/// détournée, aucune valeur d'oracle n'est introduite.
+///
+/// Un paramètre absent ou mal typé est ignoré : le canal conserve sa valeur
+/// courante, qui est neutre pour une session vierge. Ainsi les sessions
+/// antérieures restent désérialisables et un hôte peut ne relayer qu'une
+/// partie des observations sans effacer les autres.
+fn consigner_observations(session: &mut Session, parametres: &Value) {
+    if let Some(irq) = parametres.get("irq_window") {
+        if let Ok(etat) = serde_json::from_value::<IrqWindowState>(irq.clone()) {
+            session.irq_window = etat;
+        }
+    }
+    if let Some(video) = parametres.get("video_raw_read") {
+        if let Ok(observation) = serde_json::from_value::<VideoRawRead>(video.clone()) {
+            session.video_raw_read = observation;
+        }
+    }
+    if let Some(audio) = parametres.get("pending_audio_writes") {
+        if let Ok(ecritures) = serde_json::from_value::<Vec<AudioRegisterWrite>>(audio.clone()) {
+            session.pending_audio_writes = ecritures;
+        }
+    }
+}
+
 /// Identifiant stable d'un snapshot, calculé depuis les paramètres seuls.
 fn identifiant(parametres: &Value) -> String {
     match parametres.get("id") {
@@ -1160,6 +1193,10 @@ impl McpServer {
                 Ok(json!({"address": adresse, "thumb": thumb, "mnemonic": mnemonic}))
             }
             "step_instruction" => {
+                // ADR-012 : l'observation doit être renseignée **avant** la
+                // capture de la frontière d'instruction, sinon le snapshot
+                // consignerait l'état antérieur à la divergence.
+                consigner_observations(&mut self.session, parametres);
                 self.session.step_instruction();
                 Ok(json!({
                     "pc": u64::from(self.session.pc),
