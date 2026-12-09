@@ -3,9 +3,10 @@
 //! Périmètre `@qa-reviewer`, branche `test/w15-silent-audio-contracts` : un
 //! seul fichier ajouté. Aucune assertion existante n'est modifiée, aucun
 //! `#[ignore]` n'est ajouté ailleurs, aucun verdict de référence n'est
-//! recopié. Les contrats sont rédigés **avant** l'implémentation : ils portent
-//! `#[ignore = "WIP"]` et leur état Rouge est journalisé dans
-//! `/tmp/opencode/w15-05-silent-audio-red.log`.
+//! recopié. Les contrats ont été rédigés **avant** l'implémentation : ils
+//! portaient `#[ignore = "WIP"]` et leur état Rouge a été journalisé dans
+//! `/tmp/opencode/w15-05-silent-audio-red.log`; ils sont désormais tous verts
+//! et ne portent plus `#[ignore]`.
 //!
 //! # Dérivation matérielle (GBATEK / ADR-007, aucune valeur d'oracle)
 //!
@@ -318,7 +319,6 @@ fn hote_gba_app_draine_les_miroirs_avant_apu_step() {
 /// sans avancer le `Scheduler` ni ajouter de cycle. Un APU neutre reste au
 /// silence (GBATEK NR14 : le canal PSG ne démarre qu'après un « Restart »).
 #[test]
-#[ignore = "WIP"]
 fn drain_avant_step_est_deterministe_et_sans_cycle_propre() {
     fn montage() -> (MemoryMap, Apu) {
         let mut bus = MemoryMap::new();
