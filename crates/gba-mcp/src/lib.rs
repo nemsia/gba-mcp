@@ -841,6 +841,12 @@ const ENTREES_OAM_MAX: usize = 16;
 /// Fenêtre VRAM observée par le chemin de rendu (GBATEK `06010000h`) : point
 /// de lecture brute partagée, déjà utilisé par les contrats ADR-011.
 const ADRESSE_RENDU_VRAM: u32 = 0x0601_0000;
+/// Registre matériel `IF` (Interrupt Flags, GBATEK `04000202h`) : demi-mot I/O
+/// prélevé directement sur le bus pour refléter les IRQ réellement actives.
+/// Le miroir BIOS `03007FF8h` (`IrqWindow::flag`) n'appartient pas aux régions
+/// couvertes par `Bus::raw_read16` et renverrait toujours `0` : le registre I/O
+/// en est la source matérielle, sans valeur d'oracle ni écriture fabriquée.
+const ADRESSE_REGISTRE_IF: u32 = 0x0400_0202;
 
 /// État d'une session d'émulation exposée au serveur MCP.
 ///
@@ -1182,8 +1188,10 @@ impl<S: AudioWriteSink> AudioWriteSink for SinkConsignation<'_, S> {
 /// Aucune valeur n'est injectée par `params`, aucun cycle n'est ajouté :
 /// `irq_window` et `raw_read16` sont des lectures pures, `drain_audio_writes`
 /// consomme une file déjà produite par le bus cadencé. La profondeur d'IRQ vaut
-/// zéro à la frontière d'instruction (aucune fenêtre imbriquée ouverte), et le
-/// miroir IF est lu à l'adresse déclarée par le descripteur `gba-core`.
+/// zéro à la frontière d'instruction (aucune fenêtre imbriquée ouverte) ; le
+/// miroir IF est lu au registre I/O `04000202h` (GBATEK), source matérielle
+/// couverte par `raw_read16`, et non au miroir BIOS `03007FF8h` du descripteur
+/// `gba-core` (hors régions couvertes, qui renverrait toujours zéro).
 pub fn consigner_machine<S: AudioWriteSink>(
     session: &mut Session,
     machine: &mut Cpu<MemoryMap>,
@@ -1191,7 +1199,7 @@ pub fn consigner_machine<S: AudioWriteSink>(
 ) {
     let observation: InstructionObservation = machine.last_observation();
     let irq: IrqWindow = machine.bus().irq_window();
-    let if_mirror = machine.bus().raw_read16(irq.flag);
+    let if_mirror = machine.bus().raw_read16(ADRESSE_REGISTRE_IF);
     let video = machine.bus().raw_read16(ADRESSE_RENDU_VRAM);
     let mut miroir = SinkConsignation {
         ecritures: Vec::new(),
@@ -1348,9 +1356,13 @@ impl McpServer {
                 // capture de la frontière d'instruction, sinon le snapshot
                 // consignerait l'état antérieur à la divergence.
                 consigner_observations(&mut self.session, parametres);
-                // Chemin automatique : la machine attachée est observée avant
-                // la capture, sans injection par `params`. Le drain MCP porte
-                // sur une file déjà vidée par l'hôte : aucune écriture ajoutée.
+                // Priorité : machine attachée > paramètres du relais W15.
+                // `consigner_observations` applique d'abord les observations
+                // relayées par l'hôte ; si une machine est attachée, le chemin
+                // automatique les écrase ensuite avec l'état réellement lu sur
+                // le bus — seule source matérielle admissible, sans oracle ni
+                // injection par `params`. Le drain MCP porte sur une file déjà
+                // vidée par l'hôte : aucune écriture ajoutée.
                 if let Some(machine) = self.machine.as_mut() {
                     let mut sink = SinkAudioNeutre;
                     consigner_machine(&mut self.session, machine, &mut sink);
