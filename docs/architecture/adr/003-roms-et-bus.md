@@ -82,3 +82,11 @@ a été **levée** : le dépôt ne compte plus qu'une seule implémentation de b
 [`gba_mem::MemoryMap`] (régions, miroirs, bus 8 bits, DISPSTAT/VCOUNT réels,
 IRQ, Timers, DMA). `tests/common` ne fournit plus que des alias, et le
 binaire `gba-cli` dépend directement de `gba-mem`.
+
+## Croisement (W17)
+
+- [ADR-014 : environnement reproductible de mesure](./014-environnement-reproductible-de-mesure.md)
+  — l'outillage de mesure reste externe et provisionné de façon reproductible ;
+  aucun binaire de ROM n'est versionné et aucune lecture de `roms/` à
+  l'exécution des tests ou des benches. La source de vérité matérielle
+  (GBATEK) est inchangée.

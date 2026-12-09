@@ -6,15 +6,33 @@
 //! aucune horloge système, aucune allocation dans la boucle mesurée : le bus
 //! et le tableau d'adresses sont pré-alloués avant la mesure.
 //!
+//! Vague W17-01 : mesure également **une** consignation par trame via
+//! `gba_mcp::McpServer::consigner_audio_hote`, avec récepteur sérialisable et
+//! tranche d'écritures pré-alloués. Aucune boucle d'instruction, aucune ROM,
+//! aucune horloge système directe et aucune valeur d'oracle dans la mesure.
+//!
 //! Exécution : `cargo bench --bench cpu_bus`
 
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
-use gba_core::Bus;
+use gba_core::{AudioRegisterWrite, Bus, TMNCNT_H_BASE};
+use gba_mcp::McpServer;
 use gba_mem::{IWRAM_BASE, MemoryMap};
+use serde::{Deserialize, Serialize};
 
 /// Nombre d'adresses visitées par itération : 1 024 lectures et 1 024
 /// écritures (4 Ko, bien dans les 32 Ko de l'IWRAM).
 const ADRESSES: usize = 1_024;
+
+/// Écritures miroir conservées dans le récepteur de la trame (GBATEK :
+/// `TMnCNT_H`, bit 7 de validation). Tableau de taille fixe, sans allocation.
+const ECRITURES_PAR_TRAME: usize = 4;
+
+/// Récepteur APU de l'hôte, état sérialisable pré-alloué une seule fois :
+/// `McpServer::consigner_audio_hote` le sérialise à la frontière de trame.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RecepteurAudioBan {
+    ecritures: [AudioRegisterWrite; ECRITURES_PAR_TRAME],
+}
 
 fn bench_bus_lectures_ecritures(c: &mut Criterion) {
     // Tableau sur la pile pré-alloué avant la mesure, rempli sans allocation.
@@ -41,5 +59,26 @@ fn bench_bus_lectures_ecritures(c: &mut Criterion) {
     });
 }
 
-criterion_group!(bancs, bench_bus_lectures_ecritures);
+/// Coût d'une consignation audio de l'hôte par trame (un seul appel dans
+/// `b.iter()`) : le serveur, le récepteur sérialisable et la tranche
+/// d'écritures sont construits hors de la mesure.
+fn bench_consigner_audio_par_trame(c: &mut Criterion) {
+    let mut serveur = McpServer::new();
+    let recepteur = RecepteurAudioBan {
+        ecritures: [AudioRegisterWrite::new(TMNCNT_H_BASE, 0x0080); ECRITURES_PAR_TRAME],
+    };
+    let ecritures = [AudioRegisterWrite::new(TMNCNT_H_BASE, 0x0080); ECRITURES_PAR_TRAME];
+
+    c.bench_function("cpu_bus/consignation_audio_par_trame", |b| {
+        b.iter(|| {
+            serveur.consigner_audio_hote(black_box(&recepteur), black_box(&ecritures));
+        })
+    });
+}
+
+criterion_group!(
+    bancs,
+    bench_bus_lectures_ecritures,
+    bench_consigner_audio_par_trame
+);
 criterion_main!(bancs);
