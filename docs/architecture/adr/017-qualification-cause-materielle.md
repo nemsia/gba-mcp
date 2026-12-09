@@ -167,7 +167,8 @@ contrôles appartiennent aux scripts, jamais à cette décision.
 - **Inertie :** cette décision ne modifie ni ADR antérieure, ni signature,
   ni champ, ni test, ni script, ni manifeste, ni comportement observable.
   Elle n'annonce ni cause ni gain et ne change ni les contrôles du dépôt ni
-  le verdict de référence.
+  le verdict de référence. La mesure L3 relève de l'ADR-018 ; cette décision
+  ne la définit pas.
 
 ## Croisements
 
@@ -194,3 +195,5 @@ contrôles appartiennent aux scripts, jamais à cette décision.
 - [ADR-016 : modèle BIOS HLE](./016-modele-bios-hle.md) — l'écart structurel
   constaté reste `unclassified` ; l'investigation distincte porte sur la
   qualification d'une cause sourcée, sans correctif ni annonce de cause.
+- [ADR-018 : appariement des événements matériels](./018-appariement-evenements-materiels.md)
+  — la mesure L3 relève de cette décision distincte.
