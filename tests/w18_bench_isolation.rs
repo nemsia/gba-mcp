@@ -198,7 +198,6 @@ fn noms_bench(cargo: &str) -> Vec<String> {
 /// état du récepteur directement sérialisable, aucun `to_value`, aucun
 /// `to_vec()` ni JSON dans la fonction, aucun cycle ajouté.
 #[test]
-#[ignore = "WIP"]
 fn consignation_typee_sans_blob_json_dans_gba_mcp() {
     let source = sans_commentaires(&lire(CHEMIN_SERVEUR));
     let fonction = section_apres(&source, POINT_CONSIGNATION, '{', '}');
@@ -254,7 +253,6 @@ fn consignation_typee_sans_blob_json_dans_gba_mcp() {
 /// trame, aucun JSON, cycle propre, horloge système ou aléatoire sur le
 /// chemin hôte, et aucune avancée de cycles dans la consignation MCP.
 #[test]
-#[ignore = "WIP"]
 fn ordre_adr007_conserve_sans_cycle_ni_json_cote_hote() {
     let hote = sans_commentaires(&lire(CHEMIN_HOTE));
     assert_eq!(
@@ -310,7 +308,6 @@ fn ordre_adr007_conserve_sans_cycle_ni_json_cote_hote() {
 /// la portion mesurée, ni score, ni oracle, ni lecture de ROM, ni horloge
 /// système directe.
 #[test]
-#[ignore = "WIP"]
 fn banc_reste_dans_la_cible_cpu_bus_sans_score_ni_horloge() {
     let cargo = lire(CHEMIN_MANIFESTE);
     assert_eq!(
