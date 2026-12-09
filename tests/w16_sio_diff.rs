@@ -263,7 +263,6 @@ fn source_harnais() -> String {
 /// RED 1 — le harnais doit exister et collecter l'observation W15-02 à chaque
 /// pas de la fenêtre SIO : c'est la condition d'une mesure reproductible.
 #[test]
-#[ignore = "WIP"]
 fn harnais_collecte_observations_fenetre_sio() {
     let code = source_harnais();
     assert!(
@@ -284,7 +283,6 @@ fn harnais_collecte_observations_fenetre_sio() {
 /// RED 2 — la première divergence doit être un résultat structuré
 /// `(PC, mnémonique, cycles)` des deux côtés, pas une chaîne ni un score.
 #[test]
-#[ignore = "WIP"]
 fn premiere_divergence_est_un_resultat_structure() {
     let code = source_harnais();
     assert!(!code.trim().is_empty(), "RED 1 : harnais absent");
@@ -328,7 +326,6 @@ fn premiere_divergence_est_un_resultat_structure() {
 /// chemin fourni par `GBA_SIO_TRACE` ; aucun oracle, aucune ancre, aucun
 /// ajustement ne peuvent se glisser dans le harnais.
 #[test]
-#[ignore = "WIP"]
 fn trace_reference_fournie_en_entree_externe() {
     let code = source_harnais();
     assert!(!code.trim().is_empty(), "RED 1 : harnais absent");
