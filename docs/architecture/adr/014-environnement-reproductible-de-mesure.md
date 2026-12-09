@@ -144,3 +144,8 @@ décomptes des contrôles appartiennent aux scripts, jamais à cette décision.
   — la sonde et le provisionnement constatent l'environnement, ils
   n'autorisent aucun correctif : divergence structurée et porte humaine
   dédiée sont requises ; GBATEK et l'appariement par rang sont inchangés.
+- [ADR-016 : modèle BIOS HLE](./016-modele-bios-hle.md) — une investigation
+  distincte du BIOS HLE ne lève aucun verrou de provisionnement : outillage
+  externe et repli silencieux restent des propriétés de l'environnement de
+  mesure, sans changement de cycles ni de manifeste ; GBATEK, la sonde et la
+  porte humaine de l'ADR-015 demeurent inchangés.
