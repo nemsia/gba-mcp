@@ -1,0 +1,26 @@
+# Inventaire documentaire — suite Video (NON EXECUTE)
+
+Statut : NON EXECUTE
+
+## Raison
+
+- Verdict visuel : la suite Video de la suite amont n'a pas de fonction `run()` (`run = NULL`) et n'expose aucun bilan programmable ; son résultat se lit à l'écran, sans verdict automatique exploitable par le harnais.
+
+## Prérequis
+
+### ROM épinglée
+
+- `suite.gba` — ROM de la suite amont `mgba-emu/suite`, reconstruite et épinglée par le projet (S2-10, ADR-003) ; cet inventaire ne la charge pas et ne la lit pas.
+
+### Rubriques GBATEK
+
+- `DISPCNT` — contrôle de l'affichage, sélection des modes et des couches visibles.
+- `DISPSTAT` — état du balayage, drapeaux VBlank/HBlank et compteur de ligne.
+- `VRAM` — organisation des banques, miroirs et règles d'écriture matérielles.
+- `OAM` — attributs des objets, priorités, taille et transformations.
+- `BG0CNT` — contrôle d'une couche de fond, taille de la carte et des tuiles.
+- `WIN0`, `WIN1`, `WINOUT` — fenêtres vidéo et combinaison des masquages.
+
+### Source mGBA
+
+- Suite amont `mgba-emu/suite` (licence MIT) : `src/video.c`, entrée `videoTestSuite` — référence documentaire épinglée, sans exécution ni mesure.
