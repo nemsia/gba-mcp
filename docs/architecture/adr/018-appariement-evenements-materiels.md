@@ -67,13 +67,13 @@ dépend d'aucune mnémonique normalisée ni d'aucun classement de suite.
 
 ### 2. Appariement par identité et temps relatif reconstruit
 
-L'appariement L3 associe les entrées des deux journaux par identité d'événement
-partagée et par temps relatif reconstruit. Il ne procède jamais par index de
-trace, par champ `cycles_cumulative`, par somme d'écarts ni par recherche de
-décalage. Le champ `cycles_cumulative` de la référence n'est ni une horloge ni
-une clé ; l'index d'exécution ne peut pas apparier deux chemins qui n'ont pas la
-même granularité ; un décalage recherché après coup ne constitue pas une preuve
-matérielle.
+L'appariement par identité d'événement associe les entrées des deux journaux par
+identité partagée et par temps relatif reconstruit. Il ne procède jamais par
+index de trace, par champ `cycles_cumulative`, par somme d'écarts ni par
+recherche de décalage. Le champ `cycles_cumulative` de la référence n'est ni une
+horloge ni une clé ; l'index d'exécution ne peut pas apparier deux chemins qui
+n'ont pas la même granularité ; un décalage recherché après coup ne constitue
+pas une preuve matérielle.
 
 Un événement absent d'un côté reste non appariable et n'entre dans aucun
 appariement. Aucune instruction BIOS n'est fabriquée côté émulateur pour
