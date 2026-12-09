@@ -324,7 +324,6 @@ fn chemins_multiply_sans_ancre_de_verdict_ni_special_casing() {
 /// re-dérivation. Ce fichier s'exclut lui-même du balayage : il ne peut pas
 /// satisfaire son propre contrat. Aucune valeur d'oracle de score n'est lue.
 #[test]
-#[ignore = "WIP"]
 fn cas_gbatek_multiply_long_est_verrouille_par_un_contrat_nomme() {
     let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let entrees: Vec<_> = match std::fs::read_dir(&dossier) {
