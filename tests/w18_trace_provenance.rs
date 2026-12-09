@@ -38,16 +38,18 @@
 //! - aucune
 //! ```
 //!
-//! Le premier contrat est `#[ignore = "WIP"]` et **rouge** sur la base : le
-//! sidecar d'interface n'existe pas encore dans ce commit. L'échec est une
-//! cause matérielle (document absent), jamais une erreur de compilation ni une
-//! dépendance manquante. Les deux autres contrats sont des gardes vertes,
-//! également marquées WIP tant que le sidecar n'est pas livré.
+//! Le sidecar d'interface est désormais livré avec ce harnais
+//! (`tests/w18_trace_provenance/provenance.txt`) : le premier contrat est
+//! **vert** sur la base, comme les deux gardes qui protègent le harnais contre
+//! tout encastrement de trace et tout marqueur de verdict. Aucun contrat
+//! n'est marqué WIP.
 //!
-//! # Preuve RED
+//! # Preuve RED historique
 //!
+//! Avant la livraison du sidecar, la preuve RED était
 //! `cargo test --test w18_trace_provenance -- --ignored --nocapture`
-//! (code 101 attendu : sidecar de provenance absent).
+//! (code 101, cause matérielle : document absent). Le journal correspondant
+//! est conservé hors dépôt ; aucun RED n'est rejoué ici.
 
 const PROVENANCE: &str = "tests/w18_trace_provenance/provenance.txt";
 const HARNAIS: &str = "tests/w18_trace_provenance.rs";
