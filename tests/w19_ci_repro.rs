@@ -163,7 +163,6 @@ fn marqueurs_attachement_interdits() -> [String; 5] {
 /// résultat ni ancre recopiée. Échec matériel sur la base (document absent),
 /// compilation intacte, aucune API inexistante appelée.
 #[test]
-#[ignore = "WIP"]
 fn document_epinglage_ci_present_et_sans_resultat() {
     const DOCUMENT: &str = "docs/ci/w19-reproducibilite.md";
     const CHEMIN_ROM: &str = concat!("rom", "s/");
@@ -223,7 +222,6 @@ fn document_epinglage_ci_present_et_sans_resultat() {
 /// ni banc bloquant à ce garde-fou. Le harnais s'autovérifie : aucun résultat
 /// ni chemin de ROM n'est recopié littéralement dans sa propre source.
 #[test]
-#[ignore = "WIP"]
 fn gate_source_unique_et_verdict_non_attache_au_bench_ci() {
     const CI: &str = ".github/workflows/ci.yml";
     const GATE: &str = "./scripts/gate.sh";
