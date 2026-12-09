@@ -110,7 +110,6 @@ fn puces(rubrique: &str) -> impl Iterator<Item = &str> {
 /// exige un statut, une raison et trois prérequis explicites. Échec matériel,
 /// compilation intacte, aucune API inexistante appelée.
 #[test]
-#[ignore = "WIP"]
 fn inventaire_video_nomme_statut_raison_et_prerequis() {
     let inventaire = lire(INVENTAIRE);
 
@@ -168,7 +167,6 @@ fn inventaire_video_nomme_statut_raison_et_prerequis() {
 /// aucun marqueur de verdict, aucune touche ni ancre d'adresse PC. Les motifs
 /// interdits sont assemblés à l'exécution pour s'appliquer aussi à ce fichier.
 #[test]
-#[ignore = "WIP"]
 fn harnais_sans_lecture_de_rom_ni_marqueur_de_verdict() {
     let code = lire(HARNAIS);
 
@@ -193,7 +191,6 @@ fn harnais_sans_lecture_de_rom_ni_marqueur_de_verdict() {
 /// Garde verte — le statut documentaire de la suite Video reste NON EXECUTE
 /// dans les deux colonnes du LEDGER : aucun score n'est fabriqué ni recopié.
 #[test]
-#[ignore = "WIP"]
 fn ledger_video_reste_non_execute_sans_score() {
     let ledger = lire(LEDGER);
     let ligne = ledger
