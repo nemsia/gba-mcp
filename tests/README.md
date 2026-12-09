@@ -307,6 +307,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 801c11fb87230c0aa2b89a87e3acf88cde982b772acc7f1db70b338ae40fbc76 -->
+<!-- VERDICT:SHA256 11eb5c1df3300a50a9f2f8eeb677583f278eb0a79920805e70e660133d2d374b -->
 
 <!-- LEDGER:END -->
