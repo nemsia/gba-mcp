@@ -278,7 +278,7 @@ de PC final. Aucun compteur de gate, aucune valeur de verdict, ancre de score
 ni gain n'est recopié ici, en particulier dans un libellé de contrôle. La
 section LEDGER de `tests/README.md` a été générée une seule fois par
 l'orchestrateur depuis ces deux journaux réels ; marqueur `VERDICT:SHA256`
-`401a4509…`, sans édition manuelle de la zone générée.
+`80834478…`, sans édition manuelle de la zone générée.
 
 ### Dettes et mode de fusion
 
