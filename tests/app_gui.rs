@@ -135,12 +135,21 @@ fn run_est_declare_et_eframe_sans_cpal() {
     );
     assert_eq!(
         u8::from(
-            !(manifeste.contains("package = \"cpal\"")
-                && manifeste.contains("optional = true")
-                && manifeste.contains("audio = [\"dep:sortie_audio\"]"))
+            !(manifeste.contains("cpal = { version = \"0.15.3\", optional = true }")
+                && manifeste.contains("audio = [\"dep:cpal\"]"))
         ),
         0,
-        "la sortie audio cpal est admise sous G0 uniquement comme paquet optionnel derrière la feature audio"
+        "la sortie audio cpal est admise sous G0 uniquement comme dépendance optionnelle littérale derrière la feature audio"
+    );
+    assert_eq!(
+        u8::from(manifeste.contains("default = []")),
+        1,
+        "la feature audio de gba-app ne doit pas être activée par défaut"
+    );
+    assert_eq!(
+        u8::from(manifeste.contains("sortie_audio")),
+        0,
+        "aucun alias de paquet résiduel sortie_audio ne doit rester dans gba-app"
     );
 }
 
