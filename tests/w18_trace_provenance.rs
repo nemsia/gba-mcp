@@ -32,7 +32,7 @@
 //! - <outil> <version>
 //!
 //! ## Production
-//! - Date : AAAA-MM-JJ
+//! - AAAA-MM-JJ
 //!
 //! ## ROM versionnée
 //! - aucune
@@ -123,7 +123,6 @@ fn date_iso_possible(texte: &str) -> bool {
 /// une date de production et la déclaration d'absence de ROM versionnée.
 /// Échec matériel, compilation intacte, aucune API inexistante appelée.
 #[test]
-#[ignore = "WIP"]
 fn provenance_trace_externe_est_documentee_sans_rom() {
     let sidecar = lire(PROVENANCE);
 
@@ -175,7 +174,6 @@ fn provenance_trace_externe_est_documentee_sans_rom() {
 /// JSON de trace. Les motifs sont assemblés à l'exécution : aucun n'apparaît
 /// littéralement dans ce fichier, y compris dans cette documentation.
 #[test]
-#[ignore = "WIP"]
 fn harnais_sans_encastrement_de_trace_ni_lecture_de_rom() {
     let code = lire(HARNAIS);
     assert!(
@@ -209,7 +207,6 @@ fn harnais_sans_encastrement_de_trace_ni_lecture_de_rom() {
 /// sidecar atteste une origine et une empreinte, il ne porte aucun résultat.
 /// Les motifs sont eux aussi assemblés à l'exécution.
 #[test]
-#[ignore = "WIP"]
 fn harnais_sans_verdict_ni_marqueur_de_score() {
     let code = lire(HARNAIS);
     assert!(

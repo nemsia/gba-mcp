@@ -182,6 +182,54 @@ impl Default for Apu {
     }
 }
 
+/// Miroir **plat** de l'état matériel de l'APU, destiné au pont typé vers
+/// l'hôte (consignation `gba-mcp`, sans blob JSON).
+///
+/// Chaque champ est une donnée pure déjà possédée par [`Apu`] : registres
+/// `SOUND1CNT_*`, phase du canal 1, FIFO Direct Sound A/B et timers
+/// `TM0`..`TM3`. Aucun pointeur, aucun trait objet, aucun `serde_json::Value` :
+/// uniquement des registres et des compteurs matériels. Les champs sont
+/// publics et plats pour un mappage champ par champ vers l'état du récepteur
+/// consigné par l'hôte, sans conversion intermédiaire.
+///
+/// Comme tout état matériel, cette structure dérive `Serialize`/`Deserialize`
+/// (ADR-001/ADR-012). Les FIFO sont copiées une seule fois à la construction
+/// du miroir, à la frontière de trame : jamais par échantillon ni par cycle.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct EtatApuPlat {
+    /// `SOUND1CNT_L` (NR10) — balayage, adresse GBATEK `0x0400_0060`.
+    pub sound1cnt_l: u16,
+    /// `SOUND1CNT_H` (NR11/NR12) — duty et enveloppe, `0x0400_0062`.
+    pub sound1cnt_h: u16,
+    /// `SOUND1CNT_X` (NR13/NR14) — fréquence et redémarrage, `0x0400_0064`.
+    pub sound1cnt_x: u16,
+    /// Cycles depuis le dernier redémarrage du canal 1, modulo la période.
+    pub phase_abs: u64,
+    /// Canal 1 actif (GBATEK NR14, bit 15 « Restart » écrit au moins une fois).
+    pub sound1_actif: bool,
+    /// FIFO Direct Sound A : 8 échantillons 16 bits au plus (GBATEK).
+    pub fifo_a: Vec<i16>,
+    /// FIFO Direct Sound B : 8 échantillons 16 bits au plus (GBATEK).
+    pub fifo_b: Vec<i16>,
+    /// Timers pilotant les FIFO A/B (valeurs `0..=3`), sérialisés tels quels.
+    pub fifo_timers: [u8; 2],
+    /// Recharges `TMnCNT_L` des quatre timers (`0x0400_0100 + 4n`).
+    pub tm_cnt_l: [u16; N_TIMERS],
+    /// Contrôles `TMnCNT_H` (bit 7 = validation, bits 0-1 = préscaleur).
+    pub tm_cnt_h: [u16; N_TIMERS],
+    /// Compteurs courants des quatre timers, tels que le bus les lit.
+    pub tm_counter: [u16; N_TIMERS],
+    /// Cycles absolus déjà consommés par l'APU, origine de la phase.
+    pub cycles_abs: u64,
+    /// Phases partielles des préscaleurs des quatre timers.
+    pub tm_partiel: [u64; N_TIMERS],
+    /// Dernier échantillon consommé par la FIFO A (`None` = repli PSG).
+    pub courant_a: Option<i16>,
+    /// Dernier échantillon consommé par la FIFO B (`None` = repli PSG).
+    pub courant_b: Option<i16>,
+}
+
 impl Apu {
     /// Construit un APU neutre (tous les registres et la phase à zéro).
     pub fn new() -> Self {
@@ -483,6 +531,34 @@ impl Apu {
                 self.courant_b = None;
             }
             _ => {}
+        }
+    }
+
+    /// Expose l'état matériel courant sous forme de données pures (`EtatApuPlat`).
+    ///
+    /// Pont typé vers l'hôte : les 15 champs sont recopiés tels quels, sans
+    /// conversion JSON, sans `dyn`, sans cycle propre et sans horloge système.
+    /// Seules les deux FIFO sont dupliquées, une fois par appel : l'hôte
+    /// n'appelle cet accesseur qu'à la frontière de trame, jamais par
+    /// échantillon. Le pré-allouage de l'APU reste intact (`step`, `sample`,
+    /// `write_fifo` et `clear_fifo` n'allouent toujours rien).
+    pub fn etat_plat(&self) -> EtatApuPlat {
+        EtatApuPlat {
+            sound1cnt_l: self.sound1cnt_l,
+            sound1cnt_h: self.sound1cnt_h,
+            sound1cnt_x: self.sound1cnt_x,
+            phase_abs: self.phase_abs,
+            sound1_actif: self.sound1_actif,
+            fifo_a: self.fifo_a.clone(),
+            fifo_b: self.fifo_b.clone(),
+            fifo_timers: self.fifo_timers,
+            tm_cnt_l: self.tm_cnt_l,
+            tm_cnt_h: self.tm_cnt_h,
+            tm_counter: self.tm_counter,
+            cycles_abs: self.cycles_abs,
+            tm_partiel: self.tm_partiel,
+            courant_a: self.courant_a,
+            courant_b: self.courant_b,
         }
     }
 }

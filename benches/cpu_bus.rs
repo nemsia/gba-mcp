@@ -18,7 +18,7 @@
 
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use gba_core::{AudioRegisterWrite, Bus, TMNCNT_H_BASE};
-use gba_mcp::McpServer;
+use gba_mcp::{EtatRecepteurApu, FournirEtatRecepteurApu, McpServer};
 use gba_mem::{IWRAM_BASE, MemoryMap};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,30 @@ const ECRITURES_PAR_TRAME: usize = 4;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RecepteurAudioBan {
     ecritures: [AudioRegisterWrite; ECRITURES_PAR_TRAME],
+}
+
+/// Expose l'état matériel du récepteur en données pures : les seules
+/// écritures miroir qu'il conserve sont projetées dans les registres GBATEK
+/// `TMnCNT_L` / `TMnCNT_H` des quatre timers. Les champs que le récepteur ne
+/// possède pas gardent leur valeur par défaut ; les FIFO restent vides
+/// (`Vec::new()`, aucun tas touché). Aucune allocation dans la portion
+/// mesurée, aucun cycle propre, aucune horloge système, aucune valeur d'oracle.
+impl FournirEtatRecepteurApu for RecepteurAudioBan {
+    fn etat_recepteur_apu(&self) -> EtatRecepteurApu {
+        let mut etat = EtatRecepteurApu::default();
+        for ecriture in self.ecritures.iter() {
+            for timer in 0..=3_u8 {
+                let index = usize::from(timer);
+                if AudioRegisterWrite::timer_reload_addr(timer) == Some(ecriture.addr) {
+                    etat.tm_cnt_l[index] = ecriture.value;
+                }
+                if AudioRegisterWrite::timer_control_addr(timer) == Some(ecriture.addr) {
+                    etat.tm_cnt_h[index] = ecriture.value;
+                }
+            }
+        }
+        etat
+    }
 }
 
 fn bench_bus_lectures_ecritures(c: &mut Criterion) {
