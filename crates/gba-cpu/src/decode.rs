@@ -1179,3 +1179,202 @@ fn decode_thumb_region_111(word: u32) -> Option<ThumbKind> {
         _ => None,
     }
 }
+
+// ============================================================================
+// Mnémonique statique (point d'observation W15-02)
+// ============================================================================
+
+/// Mnémonique d'une opération ALU — table statique, aucun texte fabriqué.
+const fn alu_mnemonic(op: AluOp) -> &'static str {
+    match op {
+        AluOp::And => "and",
+        AluOp::Eor => "eor",
+        AluOp::Sub => "sub",
+        AluOp::Rsb => "rsb",
+        AluOp::Add => "add",
+        AluOp::Adc => "adc",
+        AluOp::Sbc => "sbc",
+        AluOp::Rsc => "rsc",
+        AluOp::Tst => "tst",
+        AluOp::Teq => "teq",
+        AluOp::Cmp => "cmp",
+        AluOp::Cmn => "cmn",
+        AluOp::Orr => "orr",
+        AluOp::Mov => "mov",
+        AluOp::Bic => "bic",
+        AluOp::Mvn => "mvn",
+    }
+}
+
+/// Mnémonique des opérations ALU registre Thumb (format 4).
+const fn thumb_alu_mnemonic(op: ThumbAluOp) -> &'static str {
+    match op {
+        ThumbAluOp::And => "and",
+        ThumbAluOp::Eor => "eor",
+        ThumbAluOp::Lsl => "lsl",
+        ThumbAluOp::Lsr => "lsr",
+        ThumbAluOp::Asr => "asr",
+        ThumbAluOp::Adc => "adc",
+        ThumbAluOp::Sbc => "sbc",
+        ThumbAluOp::Ror => "ror",
+        ThumbAluOp::Tst => "tst",
+        ThumbAluOp::Neg => "neg",
+        ThumbAluOp::Cmp => "cmp",
+        ThumbAluOp::Cmn => "cmn",
+        ThumbAluOp::Orr => "orr",
+        ThumbAluOp::Mul => "mul",
+        ThumbAluOp::Bic => "bic",
+        ThumbAluOp::Mvn => "mvn",
+    }
+}
+
+/// Mnémonique d'un transfert à demi-mot ou signé.
+const fn half_access_mnemonic(access: HalfAccess) -> &'static str {
+    match access {
+        HalfAccess::StoreHalf => "strh",
+        HalfAccess::LoadHalf => "ldrh",
+        HalfAccess::LoadSignedByte => "ldrsb",
+        HalfAccess::LoadSignedHalf => "ldrsh",
+    }
+}
+
+/// Mnémonique d'une instruction déjà décodée — fonction pure, sans effet de
+/// bord et sans allocation : le résultat est toujours un `&'static str` issu
+/// des tables ci-dessus.
+///
+/// Ce point d'observation est **passif** : il dérive uniquement de
+/// [`Instruction`], jamais du contenu d'une ROM de référence ni du compteur
+/// de cycles. Le mnémonique est celui de la catégorie (le suffixe de
+/// condition ARM et les opérandes ne font pas partie de l'observation).
+#[must_use]
+pub fn instruction_mnemonic(instruction: &Instruction) -> &'static str {
+    match instruction {
+        Instruction::Undecoded(_) => "undefined",
+        Instruction::Arm { kind, .. } => match kind {
+            ArmKind::DataProcessing { op, .. } => alu_mnemonic(*op),
+            ArmKind::Multiply { accumulate, .. } => {
+                if *accumulate {
+                    "mla"
+                } else {
+                    "mul"
+                }
+            }
+            ArmKind::MultiplyLong {
+                signed, accumulate, ..
+            } => match (*signed, *accumulate) {
+                (false, false) => "umull",
+                (false, true) => "umlal",
+                (true, false) => "smull",
+                (true, true) => "smlal",
+            },
+            ArmKind::SingleDataTransfer { load, byte, .. } => match (*load, *byte) {
+                (true, false) => "ldr",
+                (true, true) => "ldrb",
+                (false, false) => "str",
+                (false, true) => "strb",
+            },
+            ArmKind::HalfwordTransfer { access, .. } => half_access_mnemonic(*access),
+            ArmKind::BlockTransfer { load, .. } => {
+                if *load {
+                    "ldm"
+                } else {
+                    "stm"
+                }
+            }
+            ArmKind::Branch { link, .. } => {
+                if *link {
+                    "bl"
+                } else {
+                    "b"
+                }
+            }
+            ArmKind::BranchExchange { .. } => "bx",
+            ArmKind::Swap { byte, .. } => {
+                if *byte {
+                    "swpb"
+                } else {
+                    "swp"
+                }
+            }
+            ArmKind::MoveFromStatus { .. } => "mrs",
+            ArmKind::MoveToStatus { .. } => "msr",
+            ArmKind::SoftwareInterrupt { .. } => "swi",
+        },
+        Instruction::Thumb(kind) => match kind {
+            ThumbKind::Shift { op, .. } => match op {
+                ShiftOp::Lsl => "lsl",
+                ShiftOp::Lsr => "lsr",
+                ShiftOp::Asr => "asr",
+            },
+            ThumbKind::AddSubtract { subtract, .. } => {
+                if *subtract {
+                    "sub"
+                } else {
+                    "add"
+                }
+            }
+            ThumbKind::MoveCompareAddSubtract { op, .. } => alu_mnemonic(*op),
+            ThumbKind::AluOperation { op, .. } => thumb_alu_mnemonic(*op),
+            ThumbKind::HiRegisterOperation { op, .. } => match op {
+                HiOp::Add => "add",
+                HiOp::Cmp => "cmp",
+                HiOp::Mov => "mov",
+            },
+            ThumbKind::BranchExchange { .. } => "bx",
+            ThumbKind::PcRelativeLoad { .. } => "ldr",
+            ThumbKind::LoadStoreRegisterOffset { load, byte, .. } => match (*load, *byte) {
+                (true, false) => "ldr",
+                (true, true) => "ldrb",
+                (false, false) => "str",
+                (false, true) => "strb",
+            },
+            ThumbKind::LoadStoreHalfwordReg { access, .. } => half_access_mnemonic(*access),
+            ThumbKind::LoadStoreImmOffset { load, byte, .. } => match (*load, *byte) {
+                (true, false) => "ldr",
+                (true, true) => "ldrb",
+                (false, false) => "str",
+                (false, true) => "strb",
+            },
+            ThumbKind::LoadStoreHalfword { access, .. } => half_access_mnemonic(*access),
+            ThumbKind::SpRelativeLoadStore { load, .. } => {
+                if *load {
+                    "ldr"
+                } else {
+                    "str"
+                }
+            }
+            ThumbKind::LoadAddress { sp_relative, .. } => {
+                if *sp_relative {
+                    "add"
+                } else {
+                    "adr"
+                }
+            }
+            ThumbKind::AddAdjustSp { subtract, .. } => {
+                if *subtract {
+                    "sub"
+                } else {
+                    "add"
+                }
+            }
+            ThumbKind::PushPop { pop, .. } => {
+                if *pop {
+                    "pop"
+                } else {
+                    "push"
+                }
+            }
+            ThumbKind::MultipleLoadStore { load, .. } => {
+                if *load {
+                    "ldmia"
+                } else {
+                    "stmia"
+                }
+            }
+            ThumbKind::Branch { .. } => "b",
+            ThumbKind::ConditionalBranch { .. } => "b",
+            ThumbKind::BranchLinkPrefix { .. } | ThumbKind::BranchLinkSuffix { .. } => "bl",
+            ThumbKind::SoftwareInterrupt { .. } => "swi",
+        },
+    }
+}
