@@ -6,15 +6,19 @@
 //! cause matérielle sourcée (W20-02) et le croisement de l'ADR-016 vers
 //! l'ADR-017 (W20-03).
 //!
-//! # État sur la base et principe RED
+//! # État : contrats armés, journal RED de phase A conservé
 //!
-//! Sur la base `8592557`, les deux documents W20 n'existent pas et l'ADR-016
-//! ne croise pas encore l'ADR-017. Les trois contrats sont donc `#[ignore =
-//! "WIP"]` et **RED par cause matérielle** : journal
+//! Sur la base `8592557`, les deux documents W20 n'existaient pas et l'ADR-016
+//! ne croisait pas encore l'ADR-017. Les trois contrats étaient alors
+//! `#[ignore = "WIP"]` et **RED par cause matérielle** : journal historique
 //! `cargo test --test w20_doc_consistency -- --ignored --nocapture` → code 101,
-//! compilation intacte. Les documents sont lus à l'exécution, en lecture seule,
-//! avec un échec doux (chaîne vide) : un `include_str!` sur un document absent
-//! casserait la compilation au lieu de produire le journal RED attendu.
+//! compilation intacte. La PR A a intégré le backlog W20, l'ADR-017 et le
+//! croisement ADR-016 → ADR-017 sur `main = c1e97b9` : les trois `#[ignore]`
+//! sont retirés et les contrats sont désormais verts. Le journal RED ci-dessus
+//! reste la trace de la phase A. Les documents sont lus à l'exécution, en
+//! lecture seule, avec un échec doux (chaîne vide) : un `include_str!` sur un
+//! document absent casserait la compilation au lieu de produire un diagnostic
+//! de cause matérielle.
 //!
 //! # Ce que le contrôle ne fait pas
 //!
@@ -123,7 +127,6 @@ fn tickets_w20(document: &str) -> Vec<String> {
 /// W20-01 — le backlog est normatif : dix tickets numérotés, un et un seul
 /// écrivain par fichier, **zéro ticket de cycles** et NO-GO maintenu.
 #[test]
-#[ignore = "WIP"]
 fn backlog_w20_dix_tickets_zero_cycles_et_no_go() {
     let backlog = lire(BACKLOG_W20);
     assert_document_present(&backlog, BACKLOG_W20);
@@ -154,7 +157,6 @@ fn backlog_w20_dix_tickets_zero_cycles_et_no_go() {
 /// critères cumulatifs, contrat QA RED et porte humaine dédiée, sans annoncer
 /// de cause ni ouvrir de ticket de cycles.
 #[test]
-#[ignore = "WIP"]
 fn adr017_criteres_cause_sourcee_contrat_red_et_porte_humaine() {
     let adr = lire(ADR_017);
     assert_document_present(&adr, ADR_017);
@@ -198,7 +200,6 @@ fn adr017_criteres_cause_sourcee_contrat_red_et_porte_humaine() {
 /// W20-03 — l'ADR-016 doit croiser l'ADR-017 sans déplacer sa décision, son
 /// statut ni le NO-GO : le croisement est vérifié dans la rubrique « Croisements ».
 #[test]
-#[ignore = "WIP"]
 fn adr016_croise_ladr017() {
     let adr = lire(ADR_016);
     assert_document_present(&adr, ADR_016);
