@@ -188,7 +188,6 @@ fn dependances_mesure(cargo: &str) -> Vec<String> {
 /// C1 (RED) — la fonction de mesure doit exister, porter un libellé explicite
 /// et être enregistrée dans le groupe criterion de `benches/cpu_bus.rs`.
 #[test]
-#[ignore = "WIP"]
 fn banc_audio_consignation_present_et_enregistre() {
     let source = sans_commentaires(&lire(CHEMIN_BENCH));
     assert!(
@@ -209,7 +208,6 @@ fn banc_audio_consignation_present_et_enregistre() {
 /// C2 (RED) — une seule consignation par trame, récepteur et écritures
 /// pré-alloués hors de la portion mesurée, aucune boucle d'instruction.
 #[test]
-#[ignore = "WIP"]
 fn banc_audio_mesure_une_consignation_hors_boucle_instruction() {
     let source = sans_commentaires(&lire(CHEMIN_BENCH));
     let fonction = section_apres(&source, FONCTION_BANC, '{', '}');
@@ -243,7 +241,6 @@ fn banc_audio_mesure_une_consignation_hors_boucle_instruction() {
 /// C3 (RED) — récepteur sérialisable, aucune allocation, ROM, horloge
 /// système ou valeur d'oracle dans le banc ajouté.
 #[test]
-#[ignore = "WIP"]
 fn banc_audio_sans_allocation_sans_rom_ni_oracle() {
     let source = sans_commentaires(&lire(CHEMIN_BENCH));
     let fonction = section_apres(&source, FONCTION_BANC, '{', '}');
