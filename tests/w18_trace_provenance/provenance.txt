@@ -1,0 +1,17 @@
+# Provenance de trace externe
+
+## Origine externe
+- /tmp/opencode/w18-sio-trace.jsonl produite par mgba-headless instrumenté hors dépôt (GBA_SIO_TRACE)
+
+## Empreinte
+- SHA-256 : 37d070daf29ec3dec27cc07704d9daf0ea81571ee80b4b59a178704204c5ee07
+
+## Outils
+- devkitARM 16.1.0
+- mGBA c0cc8c24d12c43e1a5b36ff1aee52de10ba0dcc0
+
+## Production
+- 2026-12-09
+
+## ROM versionnée
+- aucune
