@@ -3,13 +3,16 @@
 //! Mesure un **nombre fixe** d'appels à l'API publique de `gba-mem` (`Bus`
 //! sur `MemoryMap`) : une lecture 32 bits puis une écriture 32 bits par
 //! adresse, soit un coût moyen **par appel mémoire**. Aucune ROM externe,
-//! aucune horloge système, aucune allocation dans la boucle mesurée : le bus
-//! et le tableau d'adresses sont pré-alloués avant la mesure.
+//! aucune horloge système, aucune allocation explicite dans le corps du banc :
+//! le bus et le tableau d'adresses sont pré-alloués avant la mesure.
 //!
 //! Vague W17-01 : mesure également **une** consignation par trame via
 //! `gba_mcp::McpServer::consigner_audio_hote`, avec récepteur sérialisable et
 //! tranche d'écritures pré-alloués. Aucune boucle d'instruction, aucune ROM,
-//! aucune horloge système directe et aucune valeur d'oracle dans la mesure.
+//! aucune horloge système directe et aucune valeur d'oracle dans la mesure :
+//! aucune allocation explicite dans le corps du banc, mais la mesure inclut
+//! la sérialisation du récepteur et la copie des écritures effectuées par
+//! `consigner_audio_hote` (coût hôte complet, pas un coût isolé).
 //!
 //! Exécution : `cargo bench --bench cpu_bus`
 
