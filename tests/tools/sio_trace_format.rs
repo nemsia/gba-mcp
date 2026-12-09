@@ -52,8 +52,7 @@ impl ProvenanceTrace {
     /// Une variable absente est une erreur de format explicite, pas une
     /// panique et pas un repli silencieux vers un fichier local.
     pub fn depuis_environnement() -> Result<Self, ErreurFormatTrace> {
-        let chemin =
-            std::env::var("GBA_SIO_TRACE").map_err(|_| ErreurFormatTrace::TraceAbsente)?;
+        let chemin = std::env::var("GBA_SIO_TRACE").map_err(|_| ErreurFormatTrace::TraceAbsente)?;
         Ok(Self::Externe { chemin })
     }
 }
@@ -111,11 +110,7 @@ pub fn valider_trace(
         if ligne.trim().is_empty() {
             continue;
         }
-        entrees.push(valider_ligne(
-            ligne,
-            index.saturating_add(1),
-            provenance,
-        )?);
+        entrees.push(valider_ligne(ligne, index.saturating_add(1), provenance)?);
     }
     Ok(entrees)
 }
@@ -147,10 +142,7 @@ fn lire_entier(
 }
 
 /// Lit le mnémonique de base et le ramène à la casse matérielle basse.
-fn lire_mnemonic(
-    valeur: &Value,
-    numero_ligne: usize,
-) -> Result<&'static str, ErreurFormatTrace> {
+fn lire_mnemonic(valeur: &Value, numero_ligne: usize) -> Result<&'static str, ErreurFormatTrace> {
     let brut = valeur
         .get("mnemonic")
         .ok_or(ErreurFormatTrace::ChampManquant(numero_ligne, "mnemonic"))?
@@ -158,14 +150,11 @@ fn lire_mnemonic(
         .ok_or(ErreurFormatTrace::ValeurInvalide(numero_ligne, "mnemonic"))?;
     let texte = brut.trim();
     if texte.is_empty()
-        || !texte
-            .chars()
-            .all(|caractere| caractere.is_ascii_alphanumeric() || caractere == '_' || caractere == '.')
+        || !texte.chars().all(|caractere| {
+            caractere.is_ascii_alphanumeric() || caractere == '_' || caractere == '.'
+        })
     {
-        return Err(ErreurFormatTrace::ValeurInvalide(
-            numero_ligne,
-            "mnemonic",
-        ));
+        return Err(ErreurFormatTrace::ValeurInvalide(numero_ligne, "mnemonic"));
     }
     let minuscules = texte.to_ascii_lowercase();
     // Le compareur exige un texte statique ; cette conversion se produit
