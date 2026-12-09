@@ -65,7 +65,7 @@ il ne désigne aucune cause.
    un point d'entrée supposé ni sur un comportement analogue. Un identifiant
    de source absent, non épinglé ou sans ligne correspondante laisse la
    cause non qualifiée.
-3. **Appariement instruction par instruction reproductible.** La mesure est
+3. **L'appariement instruction par instruction reproductible.** La mesure est
    appariée par rang d'instruction exécutée (ADR-013) sur une exécution
    déterministe : même état sérialisable, même image ROM locale non
    versionnée, même séquence d'entrées, même frontière d'arrêt. Deux rejeux
