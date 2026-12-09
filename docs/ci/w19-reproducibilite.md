@@ -23,4 +23,4 @@
 
 - Rôle : mesure de performance du chemin hôte, distincte des contrôles de garde-fou.
 - Politique : job non bloquant, `continue-on-error: true` ; son état ne conditionne aucun contrôle de garde-fou.
-- Portée : ce document n'ajoute aucun job à la CI ; l'inscription effective relève d'une porte humaine séparée.
+- Portée : ce document n'ajoute aucun job à la CI ; les jobs `audio-build` et `bench-build` y sont inscrits, sous `continue-on-error: true`, donc non bloquants.
