@@ -38,16 +38,17 @@ const CAPACITE_ECRITURES: usize = 512;
 
 /// Sink de collecte ADR-007 : chaque miroir d'écriture du bus est livré au
 /// récepteur APU de l'hôte **et** enregistré tel quel dans le tampon, pour
-/// consignation typée ensuite. Aucune écriture n'est fabriquée : seules les
-/// notifications réellement émises par le bus traversent ce pont. Aucun cycle
-/// propre, aucune allocation : la structure vit sur la pile, les références
-/// pointent vers des champs pré-alloués de la fenêtre.
+/// une consignation typée unique en frontière de frame. Aucune écriture n'est
+/// fabriquée : seules les notifications réellement émises par le bus traversent
+/// ce pont. Aucun cycle propre, aucune allocation : la structure vit sur la
+/// pile, les références pointent vers des champs pré-alloués de la fenêtre.
 struct CollecteurAudio<'a> {
     /// Récepteur APU possédé par l'hôte, alimenté par délégation statique.
     recepteur: &'a mut RecepteurApuSilencieux,
-    /// Tampon d'enregistrement pré-alloué, réutilisé à chaque instruction.
+    /// Tampon d'enregistrement pré-alloué, accumulé sur toute la frame.
     ecritures: &'a mut [AudioRegisterWrite; CAPACITE_ECRITURES],
-    /// Nombre d'entrées valides, remis à zéro avant chaque drain.
+    /// Nombre d'entrées valides, remis à zéro en frontière de frame
+    /// (jamais à chaque instruction) et borné par la capacité du tampon.
     compte: &'a mut usize,
 }
 
@@ -115,9 +116,11 @@ struct Fenetre {
     evenements: [Event; CAPACITE_EVENEMENTS],
     /// Nombre d'entrées valides dans `evenements` pour le pas courant.
     compte_evenements: usize,
-    /// Miroirs d'écriture audio observés, pré-alloués une seule fois.
+    /// Miroirs d'écriture audio observés, pré-alloués une seule fois et
+    /// accumulés sur toute la frame, dans l'ordre d'émission du bus.
     ecritures: [AudioRegisterWrite; CAPACITE_ECRITURES],
-    /// Nombre d'entrées valides dans `ecritures` pour le pas courant.
+    /// Nombre d'entrées valides dans `ecritures` pour la frame courante.
+    /// Remis à zéro une seule fois par frame, pas à chaque instruction.
     compte_ecritures: usize,
     /// Image RGBA8 pré-allouée à 240 × 160, réutilisée à chaque frame.
     image: egui::ColorImage,
@@ -201,6 +204,17 @@ impl eframe::App for Fenetre {
             }
             self.budget = self.budget.saturating_add(cycles);
 
+            // Frontière de frame : unique remise à zéro du tampon d'écritures.
+            // Les miroirs ADR-007 s'accumulent ensuite sur toutes les
+            // instructions de la frame, sans allocation et sans remise à zéro
+            // par instruction.
+            self.compte_ecritures = 0;
+
+            // Cycles CPU exacts consommés pendant la frame, additionnés sans
+            // arrondi : l'APU ne reçoit qu'une avance en frontière de trame,
+            // après la consignation. Aucun cycle propre, aucune valeur calée.
+            let mut cycles_apu = 0_u64;
+
             // Exclusivité des chemins : ici `advance_cycles` n'est jamais
             // appelé, sinon scanline/frame_count avanceraient deux fois.
             while self.budget > 0 {
@@ -217,11 +231,14 @@ impl eframe::App for Fenetre {
                     consommes
                 };
                 self.budget = self.budget.saturating_sub(consommes);
+                // Seuls les cycles réellement avancés par le CPU sont additionnés
+                // pour l'avance APU unique de la frame (ADR-007 §3).
+                cycles_apu = cycles_apu.saturating_add(consommes);
 
                 // ADR-007 §3 : le bus émet des miroirs d'écriture audio ; le
                 // collecteur les livre au récepteur de l'hôte et les enregistre
-                // tels quels. Aucun cycle propre, aucune écriture fabriquée.
-                self.compte_ecritures = 0;
+                // tels quels dans le tampon de la frame. Aucun cycle propre,
+                // aucune écriture fabriquée, aucune allocation par instruction.
                 {
                     let Some(machine) = self.serveur.machine_mut() else {
                         break;
@@ -233,14 +250,9 @@ impl eframe::App for Fenetre {
                     });
                 }
 
-                // Consignation typée APRÈS le drain et AVANT l'avance APU :
-                // le serveur reçoit l'état du récepteur et les seules écritures
-                // réellement observées, sans JSON ni `params` côté hôte.
-                let ecritures = &self.ecritures[..self.compte_ecritures];
-                let recepteur = &self.recepteur_apu;
-                let serveur = &mut self.serveur;
-                serveur.consigner_audio_hote(recepteur, ecritures);
-                self.recepteur_apu.step(consommes);
+                // La consignation typée n'a pas lieu ici : une seule par
+                // frontière de frame, après cette dernière écriture observée
+                // et avant l'avance APU finale.
 
                 // Drainage FIFO sans allocation ni cycle propre : les levées
                 // sont déjà émises par l'ordonnanceur du bus (ADR-011).
@@ -260,6 +272,17 @@ impl eframe::App for Fenetre {
                 }
                 self.compte_evenements = 0;
             }
+
+            // Frontière de trame : une seule consignation typée, après le
+            // drain ADR-007 de la dernière instruction et avant l'avance APU
+            // finale. Le serveur reçoit l'état du récepteur et les seules
+            // écritures réellement observées pendant la frame, sans injection
+            // JSON côté hôte ni allocation par instruction ou échantillon.
+            let ecritures = &self.ecritures[..self.compte_ecritures];
+            let recepteur = &self.recepteur_apu;
+            let serveur = &mut self.serveur;
+            serveur.consigner_audio_hote(recepteur, ecritures);
+            self.recepteur_apu.step(cycles_apu);
         } else {
             // Sans ROM : le noyau reste pilotable par injection de cycles
             // (headless MCP), sans bus partagé à drainer.
