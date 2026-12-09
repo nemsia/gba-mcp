@@ -18,8 +18,10 @@
 //! invalide est refusée par une erreur explicite qui nomme le champ, sans
 //! paniquer.
 //!
-//! La transformation du mnémonique en texte statique a lieu hors de toute
-//! boucle d'exécution : cet outil n'intervient ni dans la PPU ni dans l'APU.
+//! Le mnémonique est un texte **possédé** (`String`) : chaque ligne validée
+//! produit une copie minuscule libérée avec son entrée. `valider_trace` peut
+//! donc itérer une grande trace sans fuite, même si elle est appelée en boucle.
+//! Cet outil n'intervient ni dans la PPU ni dans l'APU.
 
 #![allow(dead_code)]
 #![allow(unreachable_pub)]
@@ -52,7 +54,16 @@ impl ProvenanceTrace {
     /// Une variable absente est une erreur de format explicite, pas une
     /// panique et pas un repli silencieux vers un fichier local.
     pub fn depuis_environnement() -> Result<Self, ErreurFormatTrace> {
-        let chemin = std::env::var("GBA_SIO_TRACE").map_err(|_| ErreurFormatTrace::TraceAbsente)?;
+        Self::depuis_valeur(std::env::var("GBA_SIO_TRACE"))
+    }
+
+    /// Mappe le résultat brut de la lecture de `GBA_SIO_TRACE` sans toucher à
+    /// l'environnement : le chemin absent reste testable de façon déterministe,
+    /// même lorsque la variable est fournie par la plateforme d'intégration.
+    pub fn depuis_valeur(
+        chemin: Result<String, std::env::VarError>,
+    ) -> Result<Self, ErreurFormatTrace> {
+        let chemin = chemin.map_err(|_| ErreurFormatTrace::TraceAbsente)?;
         Ok(Self::Externe { chemin })
     }
 }
@@ -61,7 +72,8 @@ impl ProvenanceTrace {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntreeTrace {
     pub pc: u32,
-    pub mnemonic: &'static str,
+    /// Mnémonique de base en minuscules, possédé par l'entrée (aucune fuite).
+    pub mnemonic: String,
     pub cycles: u64,
     pub provenance: ProvenanceTrace,
 }
@@ -142,7 +154,7 @@ fn lire_entier(
 }
 
 /// Lit le mnémonique de base et le ramène à la casse matérielle basse.
-fn lire_mnemonic(valeur: &Value, numero_ligne: usize) -> Result<&'static str, ErreurFormatTrace> {
+fn lire_mnemonic(valeur: &Value, numero_ligne: usize) -> Result<String, ErreurFormatTrace> {
     let brut = valeur
         .get("mnemonic")
         .ok_or(ErreurFormatTrace::ChampManquant(numero_ligne, "mnemonic"))?
@@ -156,8 +168,8 @@ fn lire_mnemonic(valeur: &Value, numero_ligne: usize) -> Result<&'static str, Er
     {
         return Err(ErreurFormatTrace::ValeurInvalide(numero_ligne, "mnemonic"));
     }
-    let minuscules = texte.to_ascii_lowercase();
-    // Le compareur exige un texte statique ; cette conversion se produit
-    // dans l'outil de test, jamais dans une boucle d'exécution matérielle.
-    Ok(Box::leak(minuscules.into_boxed_str()))
+    // Copie possédée et bornée : une entrée = un `String`, libéré avec elle.
+    // `valider_trace` peut donc parcourir une grande trace sans accumuler de
+    // mnémoniques fuités.
+    Ok(texte.to_ascii_lowercase())
 }
