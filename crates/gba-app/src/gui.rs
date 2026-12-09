@@ -20,7 +20,17 @@ use gba_cpu::Cpu;
 use gba_mcp::McpServer;
 use gba_mem::MemoryMap;
 
+#[cfg(not(feature = "audio"))]
+use crate::RecepteurApuSilencieux as SortieAudioHote;
+#[cfg(feature = "audio")]
+use crate::audio_sortie::{SortieAudioHote, selectionner_sortie_audio};
 use crate::{App, RecepteurApuSilencieux};
+
+/// Repli strict : le récepteur silencieux reste la sortie par défaut.
+#[cfg(not(feature = "audio"))]
+fn selectionner_sortie_audio() -> SortieAudioHote {
+    SortieAudioHote::new()
+}
 
 /// File d'observation pré-allouée des levées du bus (ADR-011).
 ///
@@ -44,7 +54,7 @@ const CAPACITE_ECRITURES: usize = 512;
 /// pile, les références pointent vers des champs pré-alloués de la fenêtre.
 struct CollecteurAudio<'a> {
     /// Récepteur APU possédé par l'hôte, alimenté par délégation statique.
-    recepteur: &'a mut RecepteurApuSilencieux,
+    recepteur: &'a mut SortieAudioHote,
     /// Tampon d'enregistrement pré-alloué, accumulé sur toute la frame.
     ecritures: &'a mut [AudioRegisterWrite; CAPACITE_ECRITURES],
     /// Nombre d'entrées valides, remis à zéro en frontière de frame
@@ -102,9 +112,10 @@ fn rgb555_vers_rgba8(demi_mot: u16) -> egui::Color32 {
 struct Fenetre {
     /// Noyau émulé : état sérialisable et framebuffer pré-alloué.
     noyau: App,
-    /// Récepteur APU silencieux possédé par l'hôte (ADR-007) : drainé avant
-    /// que l'APU ne consomme les cycles déjà avancés par l'instruction.
-    recepteur_apu: RecepteurApuSilencieux,
+    /// Sortie APU possédée par l'hôte (ADR-007) : drainée avant que l'APU ne
+    /// consomme les cycles déjà avancés par l'instruction. Repli silencieux
+    /// par défaut ; adaptateur natif uniquement sous la feature `audio`.
+    recepteur_apu: SortieAudioHote,
     /// Serveur MCP possédant la machine réelle (CPU + bus partagé). La
     /// machine est attachée au serveur, jamais dupliquée dans la fenêtre :
     /// tout accès passe par `machine_mut()`, l'hôte cadence et le serveur
@@ -142,7 +153,7 @@ impl Fenetre {
         }
         Self {
             noyau,
-            recepteur_apu: RecepteurApuSilencieux::new(),
+            recepteur_apu: selectionner_sortie_audio(),
             serveur,
             budget: 0,
             evenements: [Event::SioComplete; CAPACITE_EVENEMENTS],
@@ -279,10 +290,23 @@ impl eframe::App for Fenetre {
             // écritures réellement observées pendant la frame, sans injection
             // JSON côté hôte ni allocation par instruction ou échantillon.
             let ecritures = &self.ecritures[..self.compte_ecritures];
-            let recepteur = &self.recepteur_apu;
+            #[cfg(not(feature = "audio"))]
+            let recepteur: &RecepteurApuSilencieux = &self.recepteur_apu;
+            #[cfg(feature = "audio")]
+            let recepteur: &RecepteurApuSilencieux = self.recepteur_apu.recepteur();
             let serveur = &mut self.serveur;
             serveur.consigner_audio_hote(recepteur, ecritures);
             self.recepteur_apu.step(cycles_apu);
+
+            // Sous la feature audio seulement, le niveau courant est déposé
+            // dans le tampon pré-alloué de l'adaptateur. Aucun cycle ajouté,
+            // aucune granularité calée : la cadence d'extraction reste une
+            // question ouverte sous G0, et le sous-débit vaut silence local.
+            #[cfg(feature = "audio")]
+            {
+                let echantillon = self.recepteur_apu.sample();
+                self.recepteur_apu.pousser_echantillon(echantillon);
+            }
         } else {
             // Sans ROM : le noyau reste pilotable par injection de cycles
             // (headless MCP), sans bus partagé à drainer.
