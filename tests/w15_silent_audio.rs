@@ -181,7 +181,6 @@ impl AudioWriteSink for Observateur {
 /// qui détient son APU, sans audio natif, sans horloge et sans allocation par
 /// échantillon. Le manifeste ne doit pas réintroduire `cpal`/`rodio`/ALSA.
 #[test]
-#[ignore = "WIP"]
 fn recepteur_apu_silencieux_dans_gba_app() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
     let graphique = sans_commentaires(&lire("crates/gba-app/src/gui.rs"));
@@ -250,7 +249,6 @@ fn recepteur_apu_silencieux_dans_gba_app() {
 /// par l'instruction (aucune valeur calée), aucun périphérique audio. La
 /// boucle CLI reste la référence inchangée.
 #[test]
-#[ignore = "WIP"]
 fn hote_gba_app_draine_les_miroirs_avant_apu_step() {
     let code = sans_commentaires(&lire("crates/gba-app/src/gui.rs"));
 
