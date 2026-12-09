@@ -275,7 +275,6 @@ fn image_avec(code: &[u8]) -> Vec<u8> {
 /// `reset()` / `load_rom()` ramènent une observation non nulle à `default()`.
 /// Échec matériel, compilation intacte, aucune API inexistante appelée.
 #[test]
-#[ignore = "WIP"]
 fn remise_a_zero_couverte_par_un_test_nominatif() {
     let mut trouves: Vec<String> = Vec::new();
 

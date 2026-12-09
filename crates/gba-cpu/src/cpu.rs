@@ -236,7 +236,7 @@ where
 mod tests {
     use gba_core::{Bus, Machine, RomError};
 
-    use super::{Cpu, ROM_BASE, USER_STACK};
+    use super::{Cpu, InstructionObservation, ROM_BASE, USER_STACK};
     use crate::decode::{AluOp, ArmKind, Condition, Instruction, Operand};
     use crate::registers::{CpuMode, FLAG_F, FLAG_I, FLAG_T};
 
@@ -422,6 +422,28 @@ mod tests {
         // Le mnémonique vient du décodeur pur, jamais d'une ROM de référence.
         assert_eq!(instruction_mnemonic(&decode_arm(0xE3A00042)), "mov");
         assert_eq!(instruction_mnemonic(&decode_thumb(0x4770)), "bx");
+    }
+
+    /// Verrou nominatif (W16-03) : l'observation non nulle publiée par un pas
+    /// doit revenir à `default()` sur les deux chemins de repli du CPU.
+    #[test]
+    fn reset_et_load_rom_remettent_l_observation_a_zero() {
+        let rom = une_rom(&[0x42, 0x00, 0xA0, 0xE3]);
+
+        let mut cpu = Cpu::new(TestBus::new());
+        assert_eq!(cpu.load_rom(&rom), Ok(()));
+        cpu.step_instruction();
+        assert_ne!(cpu.last_observation(), InstructionObservation::default());
+
+        cpu.reset();
+        assert_eq!(cpu.last_observation(), InstructionObservation::default());
+
+        // Repli d'amorçage : même observation non nulle, même retour à zéro.
+        assert_eq!(cpu.load_rom(&rom), Ok(()));
+        cpu.step_instruction();
+        assert_ne!(cpu.last_observation(), InstructionObservation::default());
+        assert_eq!(cpu.load_rom(&rom), Ok(()));
+        assert_eq!(cpu.last_observation(), InstructionObservation::default());
     }
 
     #[test]

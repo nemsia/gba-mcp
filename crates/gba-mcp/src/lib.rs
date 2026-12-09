@@ -22,7 +22,8 @@
 //! 1. Les réponses JSON-RPC restent concises et structurées pour ne pas
 //!    saturer la fenêtre de contexte de l'agent appelant.
 //! 2. Toute structure d'état dérive `Serialize` + `Deserialize`.
-//! 3. Seules dépendances autorisées : `gba-core` et `gba-cpu` (décodeur).
+//! 3. Dépendances : `gba-core` (contrats), `gba-cpu` (décodeur et CPU attaché)
+//!    et `gba-mem` (machine attachée) — aucun cycle inter-crates.
 //!
 //! # État d'avancement
 //!
@@ -34,12 +35,13 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use gba_core::{AudioRegisterWrite, IrqWindow};
+use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
-    AluOp, ArmKind, BlockMode, Condition, HalfAccess, HalfOffset, HiOp, Instruction, Shift,
-    ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
+    AluOp, ArmKind, BlockMode, Condition, Cpu, HalfAccess, HalfOffset, HiOp, Instruction,
+    InstructionObservation, Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
 };
+use gba_mem::MemoryMap;
 use serde_json::{Map, Value, json};
 
 /// Tampon circulaire de *savestates* sérialisés (vague W1).
@@ -136,6 +138,30 @@ struct VideoRawRead {
     value: u16,
 }
 
+/// Dernière observation d'instruction, convertie en type possédé au point de
+/// capture. `gba_cpu::InstructionObservation` porte un `&'static str` : il ne
+/// peut pas être sérialisé dans un savestate, d'où cette copie explicite
+/// (`String`) à la frontière machine → session uniquement.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct InstructionObservationState {
+    /// Adresse de fetch de l'instruction observée.
+    pc: u32,
+    /// Mnémonique issu du décodeur de `gba-cpu`.
+    mnemonic: String,
+    /// Cycles de l'instruction, tels que calculés par l'exécuteur.
+    cycles: u64,
+}
+
+impl From<InstructionObservation> for InstructionObservationState {
+    fn from(observation: InstructionObservation) -> Self {
+        Self {
+            pc: observation.pc,
+            mnemonic: String::from(observation.mnemonic),
+            cycles: observation.cycles,
+        }
+    }
+}
+
 /// État matériel complet consigné dans le tampon de rembobinage.
 ///
 /// Un snapshot est le miroir exact des champs de [`Session`] qui définissent
@@ -167,6 +193,12 @@ struct Snapshot {
     /// Écritures audio en attente de drain au moment de la consignation (ADR-007).
     #[serde(default)]
     pending_audio_writes: Vec<AudioRegisterWrite>,
+    /// État du récepteur APU de l'hôte au moment de la consignation (ADR-007).
+    #[serde(default)]
+    etat_recepteur_apu: Value,
+    /// Observation de la dernière instruction exécutée par la machine.
+    #[serde(default)]
+    derniere_observation: InstructionObservationState,
 }
 
 impl Snapshot {
@@ -182,6 +214,8 @@ impl Snapshot {
             irq_window: session.irq_window.clone(),
             video_raw_read: session.video_raw_read,
             pending_audio_writes: session.pending_audio_writes.clone(),
+            etat_recepteur_apu: session.etat_recepteur_apu.clone(),
+            derniere_observation: session.derniere_observation.clone(),
         }
     }
 
@@ -198,6 +232,8 @@ impl Snapshot {
         session
             .pending_audio_writes
             .clone_from(&self.pending_audio_writes);
+        session.etat_recepteur_apu = self.etat_recepteur_apu.clone();
+        session.derniere_observation = self.derniere_observation.clone();
     }
 }
 
@@ -783,7 +819,8 @@ pub fn disassemble_thumb(halfword: u16) -> String {
 //
 // Le serveur ne possède ni socket, ni fichier, ni horloge système, ni générateur
 // aléatoire : `handle` est une fonction de la requête et de l'état sérialisé
-// qu'il possède. Chaque réponse est un objet JSON court portant `jsonrpc`, `id`,
+// qu'il possède. La machine éventuellement attachée est cadencée par l'hôte et
+// exclue de la sérialisation. Chaque réponse est un objet JSON court portant `jsonrpc`, `id`,
 // puis `result` ou `error` (jamais les deux), afin de ne pas saturer la fenêtre
 // de contexte de l'agent appelant.
 
@@ -801,6 +838,15 @@ const LARGEUR_THUMB: usize = 2;
 const BASE_OAM: u32 = 0x0700_0000;
 /// Nombre maximal d'entrées OAM décrites, pour rester concis.
 const ENTREES_OAM_MAX: usize = 16;
+/// Fenêtre VRAM observée par le chemin de rendu (GBATEK `06010000h`) : point
+/// de lecture brute partagée, déjà utilisé par les contrats ADR-011.
+const ADRESSE_RENDU_VRAM: u32 = 0x0601_0000;
+/// Registre matériel `IF` (Interrupt Flags, GBATEK `04000202h`) : demi-mot I/O
+/// prélevé directement sur le bus pour refléter les IRQ réellement actives.
+/// Le miroir BIOS `03007FF8h` (`IrqWindow::flag`) n'appartient pas aux régions
+/// couvertes par `Bus::raw_read16` et renverrait toujours `0` : le registre I/O
+/// en est la source matérielle, sans valeur d'oracle ni écriture fabriquée.
+const ADRESSE_REGISTRE_IF: u32 = 0x0400_0202;
 
 /// État d'une session d'émulation exposée au serveur MCP.
 ///
@@ -859,6 +905,15 @@ pub struct Session {
     /// Défaut pour les sessions antérieures à W14.
     #[serde(default)]
     pending_audio_writes: Vec<AudioRegisterWrite>,
+    /// État sérialisé du récepteur APU de l'hôte, fourni par le point typé
+    /// `consigner_audio_hote`. Défaut pour les sessions antérieures à W16.
+    #[serde(default)]
+    etat_recepteur_apu: Value,
+    /// Observation de la dernière instruction réellement exécutée par la
+    /// machine, produite par `consigner_machine`. Défaut pour les sessions
+    /// antérieures à W16.
+    #[serde(default)]
+    derniere_observation: InstructionObservationState,
 }
 
 impl Session {
@@ -879,6 +934,8 @@ impl Session {
             irq_window: IrqWindowState::default(),
             video_raw_read: VideoRawRead::default(),
             pending_audio_writes: Vec::new(),
+            etat_recepteur_apu: Value::Null,
+            derniere_observation: InstructionObservationState::default(),
         }
     }
 
@@ -1099,6 +1156,70 @@ fn consigner_observations(session: &mut Session, parametres: &Value) {
     }
 }
 
+/// Consommateur MCP neutre : aucune écriture n'est fabriquée ni réémise.
+///
+/// L'outil MCP ne possède pas d'APU. Le drain ADR-007 a un consommateur unique :
+/// quand l'hôte a déjà vidé la file, le drain ci-dessous ne reçoit rien. Le sink
+/// relaie uniquement les écritures réellement présentes dans le bus.
+#[derive(Debug, Default, Clone, Copy)]
+struct SinkAudioNeutre;
+
+impl AudioWriteSink for SinkAudioNeutre {}
+
+/// Miroir de consignation : enregistre les écritures réellement drainées et
+/// les relaie au consommateur de l'hôte. Dispatch statique, aucun `dyn`.
+#[derive(Debug)]
+struct SinkConsignation<'a, S> {
+    ecritures: Vec<AudioRegisterWrite>,
+    hote: &'a mut S,
+}
+
+impl<S: AudioWriteSink> AudioWriteSink for SinkConsignation<'_, S> {
+    fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.ecritures.push(write);
+        self.hote.accept_audio_write(write);
+    }
+}
+
+/// Producteur machine → MCP : prélève les quatre signaux matériels sur une
+/// machine réelle et les renseigne dans la session avant la capture du
+/// snapshot de frontière d'instruction.
+///
+/// Aucune valeur n'est injectée par `params`, aucun cycle n'est ajouté :
+/// `irq_window` et `raw_read16` sont des lectures pures, `drain_audio_writes`
+/// consomme une file déjà produite par le bus cadencé. La profondeur d'IRQ vaut
+/// zéro à la frontière d'instruction (aucune fenêtre imbriquée ouverte) ; le
+/// miroir IF est lu au registre I/O `04000202h` (GBATEK), source matérielle
+/// couverte par `raw_read16`, et non au miroir BIOS `03007FF8h` du descripteur
+/// `gba-core` (hors régions couvertes, qui renverrait toujours zéro).
+pub fn consigner_machine<S: AudioWriteSink>(
+    session: &mut Session,
+    machine: &mut Cpu<MemoryMap>,
+    sink: &mut S,
+) {
+    let observation: InstructionObservation = machine.last_observation();
+    let irq: IrqWindow = machine.bus().irq_window();
+    let if_mirror = machine.bus().raw_read16(ADRESSE_REGISTRE_IF);
+    let video = machine.bus().raw_read16(ADRESSE_RENDU_VRAM);
+    let mut miroir = SinkConsignation {
+        ecritures: Vec::new(),
+        hote: sink,
+    };
+    machine.bus_mut().drain_audio_writes(&mut miroir);
+
+    session.irq_window = IrqWindowState {
+        descriptor: irq,
+        depth: 0,
+        if_mirror,
+    };
+    session.video_raw_read = VideoRawRead {
+        address: ADRESSE_RENDU_VRAM,
+        value: video,
+    };
+    session.pending_audio_writes = miroir.ecritures;
+    session.derniere_observation = InstructionObservationState::from(observation);
+}
+
 /// Identifiant stable d'un snapshot, calculé depuis les paramètres seuls.
 fn identifiant(parametres: &Value) -> String {
     match parametres.get("id") {
@@ -1143,6 +1264,11 @@ pub struct McpServer {
     /// Snapshots nommés conservés avec l'état du serveur (aucun `serde(skip)`).
     #[serde(default)]
     snapshots: BTreeMap<String, Session>,
+    /// Machine réelle attachée par l'hôte. État transitoire non sérialisé :
+    /// la ROM et le bus appartiennent à l'hôte, le serveur ne les transporte
+    /// pas dans un savestate. C'est le **seul** champ exclu de la sérialisation.
+    #[serde(skip)]
+    machine: Option<Cpu<MemoryMap>>,
 }
 
 impl McpServer {
@@ -1152,7 +1278,40 @@ impl McpServer {
         Self {
             session: Session::new(),
             snapshots: BTreeMap::new(),
+            machine: None,
         }
+    }
+
+    /// Attache une machine réelle, possédée jusqu'ici par l'hôte.
+    pub fn attacher_machine(&mut self, machine: Cpu<MemoryMap>) {
+        self.machine = Some(machine);
+    }
+
+    /// Machine attachée, en lecture seule (aucune observation injectée).
+    #[must_use]
+    pub fn machine(&self) -> Option<&Cpu<MemoryMap>> {
+        self.machine.as_ref()
+    }
+
+    /// Machine attachée, en écriture : l'hôte la cadence, le serveur observe.
+    pub fn machine_mut(&mut self) -> Option<&mut Cpu<MemoryMap>> {
+        self.machine.as_mut()
+    }
+
+    /// Consigne l'état du récepteur APU de l'hôte et les écritures audio
+    /// réellement observées, sans JSON, sans `params` et sans cycle ajouté.
+    ///
+    /// Le récepteur est sérialisé à la frontière typée pour rejoindre la
+    /// session consignable (ADR-001/ADR-007) ; les écritures sont copiées telles
+    /// quelles, jamais fabriquées. Ce point est complémentaire du drain MCP :
+    /// quand l'hôte a déjà vidé la file, la tranche passée est vide.
+    pub fn consigner_audio_hote<R: serde::Serialize + for<'de> serde::Deserialize<'de>>(
+        &mut self,
+        recepteur: &R,
+        ecritures: &[AudioRegisterWrite],
+    ) {
+        self.session.etat_recepteur_apu = serde_json::to_value(recepteur).unwrap_or(Value::Null);
+        self.session.pending_audio_writes = ecritures.to_vec();
     }
 
     /// Exécute un outil sur la session et renvoie ses seules données.
@@ -1197,6 +1356,17 @@ impl McpServer {
                 // capture de la frontière d'instruction, sinon le snapshot
                 // consignerait l'état antérieur à la divergence.
                 consigner_observations(&mut self.session, parametres);
+                // Priorité : machine attachée > paramètres du relais W15.
+                // `consigner_observations` applique d'abord les observations
+                // relayées par l'hôte ; si une machine est attachée, le chemin
+                // automatique les écrase ensuite avec l'état réellement lu sur
+                // le bus — seule source matérielle admissible, sans oracle ni
+                // injection par `params`. Le drain MCP porte sur une file déjà
+                // vidée par l'hôte : aucune écriture ajoutée.
+                if let Some(machine) = self.machine.as_mut() {
+                    let mut sink = SinkAudioNeutre;
+                    consigner_machine(&mut self.session, machine, &mut sink);
+                }
                 self.session.step_instruction();
                 Ok(json!({
                     "pc": u64::from(self.session.pc),

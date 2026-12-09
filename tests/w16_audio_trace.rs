@@ -242,7 +242,6 @@ fn champs_audio_sans_defaut(corps: &str) -> Vec<String> {
 /// pas aujourd'hui. L'échec est une assertion sur cette absence, pas une
 /// erreur de compilation : aucun appel à une méthode inexistante n'est écrit.
 #[test]
-#[ignore = "WIP"]
 fn hote_consigne_automatiquement_recepteur_apu_et_ecritures_sans_json() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
     let graphique = sans_commentaires(&lire("crates/gba-app/src/gui.rs"));
@@ -324,7 +323,6 @@ fn hote_consigne_automatiquement_recepteur_apu_et_ecritures_sans_json() {
 /// en plus des écritures en attente, avec `#[serde(default)]`, dérive serde,
 /// copie à la consignation et restauration au rembobinage (ADR-001/ADR-012).
 #[test]
-#[ignore = "WIP"]
 fn session_et_snapshot_consignent_le_recepteur_apu_et_les_ecritures() {
     let mcp = sans_commentaires(&lire("crates/gba-mcp/src/lib.rs"));
     let (position_session, session) = definition_struct(&mcp, "Session");
@@ -383,7 +381,6 @@ fn session_et_snapshot_consignent_le_recepteur_apu_et_les_ecritures() {
 /// désérialisables. Aucune valeur audio n'est injectée : les clés sont
 /// uniquement retirées d'une session réellement sérialisée.
 #[test]
-#[ignore = "WIP"]
 fn savestates_anterieurs_sans_champs_audio_restent_deserialisables() {
     let valeur_serveur = serde_json::to_value(McpServer::new()).unwrap_or_default();
     assert!(
@@ -447,7 +444,6 @@ fn savestates_anterieurs_sans_champs_audio_restent_deserialisables() {
 /// Garde verte — la boucle headless `gba-cli` reste le chemin de référence
 /// inchangé : drain ADR-007 avant `Apu::step`, sans consignation JSON ajoutée.
 #[test]
-#[ignore = "WIP"]
 fn boucle_cli_reste_le_chemin_de_drain_inchange_sans_consignation_json() {
     let cli = sans_commentaires(&lire("crates/gba-cli/src/lib.rs"));
     let drain = cli.find("drain_audio_writes");

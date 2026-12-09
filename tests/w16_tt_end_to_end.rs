@@ -227,7 +227,6 @@ fn bras_step_instruction(sources: &[(String, String)]) -> Vec<&str> {
 /// RED 1 — la racine du finding F2 : `gba-mcp` ne possède ni ne reçoit de
 /// machine, donc aucune observation réelle ne peut atteindre `Session`.
 #[test]
-#[ignore = "WIP"]
 fn producteur_machine_vers_session_sans_params_existe_dans_gba_mcp() {
     let sources = code_mcp();
     assert!(
@@ -244,7 +243,6 @@ fn producteur_machine_vers_session_sans_params_existe_dans_gba_mcp() {
 /// `step_instruction` **avant** la capture du snapshot ; sinon le rembobinage
 /// restitue l'état antérieur à la divergence.
 #[test]
-#[ignore = "WIP"]
 fn step_instruction_capture_la_machine_avant_le_snapshot() {
     let sources = code_mcp();
     let producteur = capture_machine(&sources);
@@ -279,7 +277,6 @@ fn step_instruction_capture_la_machine_avant_le_snapshot() {
 /// RED 3 — le producteur doit être atteignable sans aucun `params` : un relais
 /// de valeurs fournies par l'appelant ne constitue pas un chemin automatique.
 #[test]
-#[ignore = "WIP"]
 fn serveur_mcp_peut_capturer_sans_injection_par_params() {
     let sources = code_mcp();
     let observations = [
