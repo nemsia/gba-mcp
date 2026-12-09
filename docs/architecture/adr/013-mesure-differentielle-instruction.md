@@ -169,3 +169,7 @@ cette décision.
   — outillage de mesure externe, provisionné de façon reproductible ; GBATEK
   reste la source de vérité matérielle et l'appariement par rang
   d'instruction est inchangé.
+- [ADR-015 : ticket de cycles conditionnel](./015-ticket-cycles-conditionnel.md)
+  — la mesure ne suffit pas : une divergence structurée documentée et une
+  porte humaine dédiée sont requises avant tout correctif. GBATEK reste la
+  source de vérité matérielle et l'appariement par rang est inchangé.
