@@ -1,0 +1,19 @@
+Statut : mesure consignée
+
+## Provenance
+- chemin : /tmp/opencode/w18-sio-trace.jsonl
+- origine : GBA_SIO_TRACE (trace mGBA instrumentée hors dépôt)
+- empreinte : 37d070daf29ec3dec27cc07704d9daf0ea81571ee80b4b59a178704204c5ee07
+
+## Reproductibilité
+- passe 1 : rang=14 observe.pc=0x03000264 observe.mnemonic=swi observe.cycles=131206 reference.pc=0x03000264 reference.mnemonic=swi reference.cycles=3
+- passe 2 : rang=14 observe.pc=0x03000264 observe.mnemonic=swi observe.cycles=131206 reference.pc=0x03000264 reference.mnemonic=swi reference.cycles=3
+
+## Première divergence
+- rang : 14
+- observe.pc : 0x03000264
+- observe.mnemonic : swi
+- observe.cycles : 131206
+- reference.pc : 0x03000264
+- reference.mnemonic : swi
+- reference.cycles : 3

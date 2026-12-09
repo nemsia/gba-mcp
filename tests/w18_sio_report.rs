@@ -249,7 +249,6 @@ fn source_validateur() -> String {
 /// RED 1 — le rapport doit localiser la première divergence sous forme de
 /// champs nommés : rang et trois grandeurs matériels des deux côtés.
 #[test]
-#[ignore = "WIP"]
 fn rapport_structure_localise_la_premiere_divergence() {
     let rapport = lire(RAPPORT);
     assert!(
@@ -282,7 +281,6 @@ fn rapport_structure_localise_la_premiere_divergence() {
 /// RED 2 — la mesure n'est recevable que si sa trace est externe et si deux
 /// passes indépendantes donnent exactement le même résultat structuré.
 #[test]
-#[ignore = "WIP"]
 fn rapport_declare_provenance_externe_et_reproductibilite_x2() {
     let rapport = lire(RAPPORT);
     assert!(
@@ -330,7 +328,6 @@ fn rapport_declare_provenance_externe_et_reproductibilite_x2() {
 /// RED 3 — aucun score, oracle, colonne d'attendu, décalage plat, ancre ni
 /// special-casing ne peut se glisser dans le rapport.
 #[test]
-#[ignore = "WIP"]
 fn rapport_exclut_oracle_score_et_cas_particuliers() {
     let rapport = lire(RAPPORT);
     assert!(
