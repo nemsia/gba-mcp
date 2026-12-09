@@ -17,10 +17,9 @@
 //! `bus.read16(0x0400_0202)` : aucune constante d'oracle, aucune ancre de score,
 //! aucun cycle compté, aucune suite de référence lancée.
 //!
-//! Le contrat est `#[ignore = "WIP"]` : seul le retrait de l'attribut sera
-//! autorisé après implémentation ; aucune assertion ne doit être modifiée.
-//! Preuve RED attendue :
-//! `cargo test --test w16_if_mirror_real -- --ignored --nocapture` (code 101).
+//! Le contrat est désormais armé (attribut `#[ignore]` retiré après le
+//! correctif F1) ; aucune assertion n'a été modifiée.
+//! Preuve verte : `cargo test --test w16_if_mirror_real` (0 test ignoré).
 //! La garde verte vérifie que le relais `params` W15 reste accepté quand aucun
 //! machine n'est attachée au serveur.
 
@@ -88,7 +87,6 @@ fn irq_window_relaye(miroir: u16) -> Value {
 }
 
 #[test]
-#[ignore = "WIP"]
 fn if_mirror_consigne_l_if_materiel_reel_apres_lever_d_irq() {
     let mut bus = MemoryMap::new();
     bus.write16(DISPSTAT, (LIGNE_VCOUNT << 8) | IRQ_VCOUNT_ENABLE);
