@@ -47,7 +47,7 @@
 //!
 //! pub struct EntreeTrace {
 //!     pub pc: u32,
-//!     pub mnemonic: &'static str, // déjà ramené à la base lowercase
+//!     pub mnemonic: String, // déjà ramené à la base lowercase
 //!     pub cycles: u64,            // coût de l'instruction, jamais un absolu
 //!     pub provenance: ProvenanceTrace,
 //! }
@@ -268,7 +268,6 @@ fn source_validateur() -> String {
 /// une erreur explicite et `valider_ligne(ligne, …) -> Result<…>`. La
 /// provenance est une entrée externe, jamais un fichier encastré.
 #[test]
-#[ignore = "WIP"]
 fn validateur_format_existe_avec_interface_documentee() {
     let code = source_validateur();
     assert!(
@@ -314,7 +313,6 @@ fn validateur_format_existe_avec_interface_documentee() {
 /// RED 2 — chaque entrée porte `pc`, `mnemonic`, `cycles` et la provenance ;
 /// une entrée incomplète est refusée par une erreur explicite, sans panique.
 #[test]
-#[ignore = "WIP"]
 fn entree_incomplete_refusee_sans_paniquer() {
     let code = source_validateur();
     assert!(!code.trim().is_empty(), "W17-03 : RED 1, validateur absent");

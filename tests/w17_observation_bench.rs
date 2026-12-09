@@ -162,7 +162,6 @@ fn declarations_benches(manifeste: &str) -> Vec<(String, bool)> {
 /// motifs interdits sont testés dans la portion mesurée, pas dans les
 /// commentaires ni dans la pré-allocation (autorisée, hors mesure).
 #[test]
-#[ignore = "WIP"]
 fn banc_observation_present_et_sans_allocation_dans_iter() {
     let source = sans_commentaires(BENCH);
     let fonction = corps_apres_amorce(&source, "fn bench_observation_par_instruction", '{', '}');
@@ -227,7 +226,6 @@ fn banc_observation_present_et_sans_allocation_dans_iter() {
 /// RED — la fonction doit être enregistrée dans le groupe criterion existant,
 /// sans créer de nouvelle cible `[[bench]]` dans le manifeste.
 #[test]
-#[ignore = "WIP"]
 fn banc_observation_enregistre_dans_le_groupe_criterion() {
     let source = sans_commentaires(BENCH);
     let groupe = corps_apres_amorce(&source, "criterion_group!", '(', ')');
