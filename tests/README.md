@@ -277,6 +277,11 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w15_silent_audio.rs` | GREEN (3 passed, 0 ignored) |
 | `w15_sio_trace.rs` | GREEN (4 passed, 0 ignored) |
 | `w15_tt_producers.rs` | GREEN (3 passed, 0 ignored) |
+| `w16_audio_trace.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_no_calage.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_observation_guard.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_sio_diff.rs` | GREEN (4 passed, 0 ignored) |
+| `w16_tt_end_to_end.rs` | GREEN (4 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -299,6 +304,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6028/6998 | 6028/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 d139726cc1a509f641506dd258d85bdbda522836c90863267208a183b14b0fc2 -->
+<!-- VERDICT:SHA256 801c11fb87230c0aa2b89a87e3acf88cde982b772acc7f1db70b338ae40fbc76 -->
 
 <!-- LEDGER:END -->
