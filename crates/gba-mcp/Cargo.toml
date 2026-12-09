@@ -14,6 +14,7 @@ publish = false
 [dependencies]
 gba-core = { workspace = true }
 gba-cpu = { workspace = true } # décodeur uniquement (désassembleur live)
+gba-mem = { workspace = true } # machine attachée au producteur machine → MCP (pas de cycle)
 serde = { workspace = true }
 serde_json = { workspace = true } # réponses JSON-RPC
 # Sprint 4 : compression des snapshots du Ring-Buffer
