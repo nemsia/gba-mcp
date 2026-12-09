@@ -240,6 +240,32 @@ avant/après et le marqueur `VERDICT:SHA256` ont été générés une seule fois
 partir de ces deux journaux, dans la section LEDGER de `tests/README.md`
 (source unique), où le marqueur (`801c11fb…`) est présent.
 
+### Corrections post-audit
+
+L’audit final W16 avait rendu REQUEST CHANGES sur quatre constats, désormais
+corrigés et intégrés dans `integ/w16` :
+
+- **F1 (HIGH) — observation machine :** `consigner_machine` lisait le miroir BIOS
+  `0x03007FF8`, hors couverture de `raw_read16` ; il lit désormais le registre IF
+  matériel `0x04000202`. Contrat comportemental `tests/w16_if_mirror_real.rs`
+  armé et vert ; priorité de la machine sur le relais `params` documentée.
+- **F2 (HIGH) — audio hôte :** `consigner_audio_hote` n’est plus appelée à chaque
+  instruction, où elle allouait du JSON ; elle est appelée une seule fois en
+  frontière de trame, avec accumulation bornée des écritures. Contrat
+  `tests/w16_audio_frame.rs` armé et vert ; ordre ADR-007 conservé.
+- **F3 (MEDIUM) — harnais SIO :** `tests/tools/sio_diff.rs` n’était jamais
+  compilé ; le pilote `tests/w16_sio_pilot.rs` l’inclut par `#[path]` et ses
+  contrats sont verts, sans exiger `GBA_SIO_TRACE`.
+- **F4 (LOW) — priorité machine/params :** rendue explicite dans `gba-mcp` et
+  dans le contrat de garde, au lieu d’être implicite.
+
+Ces corrections changent le chemin d’observation, non la mesure : le verdict 14
+suites reste strictement inchangé et le LEDGER a été régénéré une seule fois
+depuis les deux journaux réels, marqueur `801c11fb…` inchangé (source unique en
+`tests/README.md`). Aucun ticket de cycles n’a été ouvert et aucun gain n’est
+annoncé ; aucun statut de ticket, compteur de gate, valeur de verdict ni mode de
+fusion n’a été modifié.
+
 ### Dettes et garde-fous
 
 - **SIO Normal :** dette ouverte conservée — W14-03 reste NO-GO / ESCALADE, sans
