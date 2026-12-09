@@ -227,8 +227,8 @@ partir de ces deux journaux, dans la section LEDGER de `tests/README.md`
   W15-01 et W15-05 ; les états Time-Travel consignables disposent d'un chemin de
   production réel et le finding 4 de l'audit est résolu côté producteur.
 - **Gardes :** quatre gardes initialement ignorées (trois Multiply, une audio)
-  sont en cours d'armement par deux agents QA avant la release ; leur résultat
-  n'est pas anticipé ici.
+  sont armées et intégrées dans `integ/w15` ; tous les contrats W15 sont verts
+  et ne portent plus `#[ignore]`.
 - **Invariant de cycles :** zéro ticket de cycles ; W15-02 ajoute un point
   d'observation public sans modifier le calcul des cycles (bloc de calcul au
   hash identique, aucune ligne supprimée dans `gba-cpu`). Aucun calage, aucun
