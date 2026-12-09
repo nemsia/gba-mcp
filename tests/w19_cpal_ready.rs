@@ -1,12 +1,14 @@
 //! Contrats TDD W19-02 — préparation d'un adaptateur `cpal` optionnel, sous porte humaine.
 //!
-//! Périmètre `@qa-reviewer`, branche `test/w19-cpal-contracts` : **ce seul
-//! fichier nouveau**. Aucun `crates/*`, aucun manifeste, aucun `Cargo.lock`,
-//! aucune CI, aucun paquet, aucun document, script ni LEDGER n'est touché.
-//! Aucune assertion existante n'est modifiée ni reformulée ; aucun `#[ignore]`
-//! n'est ajouté ailleurs. Aucune dépendance n'est ajoutée, aucun build `cpal`
-//! n'est lancé, aucun verdict de référence n'est rejoué ni recopié, aucune
-//! lecture de `roms/` n'est faite à l'exécution (ADR-003).
+//! Périmètre `@qa-reviewer` : **ce seul fichier**, révisé sous porte humaine
+//! G0 (findings F3/F4). Aucun `crates/*`, aucun manifeste, aucun `Cargo.lock`,
+//! aucune CI, aucun paquet, aucun document, script ni LEDGER n'est touché par
+//! cette révision. Les commentaires périmés ont été soldés (F3) et les gardes
+//! liées à l'alias de paquet ont été adaptées à la forme littérale (F4) :
+//! aucune invocation `assert!` / `assert_eq!` n'est supprimée ni affaiblie,
+//! aucun `#[ignore]` n'est ajouté ni retiré. Aucune dépendance n'est ajoutée,
+//! aucun build `cpal` n'est lancé, aucun verdict de référence n'est rejoué ni
+//! recopié, aucune lecture de `roms/` n'est faite à l'exécution (ADR-003).
 //!
 //! # Interface future (documentée ici, hors de ce commit)
 //!
@@ -31,18 +33,18 @@
 //! être sérialisé. L'état APU, lui, reste dans `RecepteurApuSilencieux`
 //! (`Serialize`/`Deserialize`) et le format de savestate reste inchangé.
 //!
-//! # Cause matérielle du Rouge
+//! # Journal RED historique (phase A — non rejoué ici)
 //!
-//! Rien de cette interface n'existe sur la base : le contrat C1 échoue par
-//! assertion sur l'absence du module, sans appeler une API inexistante et sans
-//! erreur de compilation. Les deux autres contrats sont des gardes vertes :
-//! aucun manifeste ne déclare `cpal` avant la porte, et le drain ADR-007 ainsi
-//! que la boucle `gba-cli` restent les références inchangées.
-//!
-//! # Preuve RED
+//! En phase A, avant la porte humaine, rien de cette interface n'existait : le
+//! contrat C1 échouait par assertion sur l'absence du module, sans appeler une
+//! API inexistante et sans erreur de compilation. Les deux autres contrats
+//! étaient des gardes vertes : aucun manifeste ne déclarait `cpal` avant la
+//! porte, et le drain ADR-007 ainsi que la boucle `gba-cli` restaient les
+//! références inchangées.
 //!
 //! `cargo test --test w19_cpal_ready -- --ignored --nocapture` → code 101
-//! attendu : module d'adaptateur absent (cause matérielle), compilation intacte.
+//! obtenu en phase A : module d'adaptateur absent (cause matérielle),
+//! compilation intacte. Ce journal est daté de la phase A, non rejoué ici.
 
 const MODULE: &str = "crates/gba-app/src/audio_sortie.rs";
 const LIB_APP: &str = "crates/gba-app/src/lib.rs";
@@ -225,24 +227,46 @@ fn aucun_manifeste_modifie_avant_la_porte_humaine() {
         }
     }
 
-    // Le nom de paquet est échappé : `sortie_audio` pointe sur `cpal`, optionnel,
-    // derrière la seule feature `audio`. Le manifeste racine reste sans `cpal`.
+    // Révision QA sous porte G0 (F4) : le paquet est déclaré en forme littérale
+    // `cpal = { version = "0.15.3", optional = true }`, derrière la seule
+    // feature `audio`. Le manifeste racine reste sans `cpal`.
     let app = sans_commentaires(&lire("crates/gba-app/Cargo.toml"));
     assert!(
-        declare_dependance(&app, "sortie_audio"),
-        "W19-02 : gba-app doit déclarer l'alias de paquet `sortie_audio`"
+        declare_dependance(&app, "cpal"),
+        "W19-02 : gba-app doit déclarer la dépendance littérale `cpal`"
     );
     assert!(
-        app.contains("package = \"cpal\""),
-        "W19-02 : l'alias `sortie_audio` doit pointer vers le paquet `cpal`"
+        app.contains("cpal = { version = \"0.15.3\", optional = true }"),
+        "W19-02 : `cpal` doit rester une dépendance optionnelle épinglée en version 0.15.3"
     );
     assert!(
         app.contains("optional = true"),
         "W19-02 : `cpal` doit rester une dépendance optionnelle"
     );
     assert!(
-        app.contains("audio = [\"dep:sortie_audio\"]"),
+        app.contains("audio = [\"dep:cpal\"]"),
         "W19-02 : `cpal` doit être déclaré derrière la feature `audio`"
+    );
+    assert_eq!(
+        u8::from(app.contains("sortie_audio")),
+        0,
+        "W19-02 : aucun alias de paquet résiduel `sortie_audio` ne doit rester dans gba-app"
+    );
+    assert_eq!(
+        u8::from(sans_commentaires(&lire("Cargo.toml")).contains("cpal")),
+        0,
+        "W19-02 : le manifeste racine ne doit pas déclarer `cpal`"
+    );
+
+    let module = sans_commentaires(&lire(MODULE));
+    assert!(
+        module.contains("use cpal::"),
+        "W19-02 : `{MODULE}` doit importer `cpal::` pour l'adaptateur natif"
+    );
+    assert_eq!(
+        u8::from(module.contains("use sortie_audio::") || module.contains("dep:sortie_audio")),
+        0,
+        "W19-02 : aucun alias de paquet résiduel ne doit subsister dans `{MODULE}`"
     );
 
     let verrou = lire("Cargo.lock");

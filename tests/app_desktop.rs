@@ -284,8 +284,8 @@ fn app_clavier_et_aller_retour_serde_preservent_letat() {
 /// audio reportée en W7). Le noyau reste déterministe et sans panique.
 #[test]
 fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
-    // Révision QA sous porte humaine G0 : `cpal` est admis uniquement dans
-    // `gba-app`, comme paquet optionnel derrière la feature `audio`.
+    // Révision QA sous porte humaine G0 (F4) : `cpal` est admis uniquement dans
+    // `gba-app`, comme dépendance optionnelle littérale derrière la feature `audio`.
     for chemin in ["Cargo.toml", "crates/gba-app/Cargo.toml"] {
         let manifeste = sans_commentaires_toml(&lire(chemin)).to_lowercase();
         for interdit in ["egui", "cpal"] {
@@ -298,15 +298,29 @@ fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
                 "aucune dépendance GUI différée ({interdit}) ne doit être activée dans {chemin}"
             );
         }
+        assert_eq!(
+            u8::from(manifeste.contains("eframe")),
+            1,
+            "eframe doit rester déclaré dans {chemin} (adaptateur GUI W6)"
+        );
         if chemin == "crates/gba-app/Cargo.toml" {
             assert_eq!(
                 u8::from(
-                    !(manifeste.contains("package = \"cpal\"")
-                        && manifeste.contains("optional = true")
-                        && manifeste.contains("audio = [\"dep:sortie_audio\"]"))
+                    !(manifeste.contains("cpal = { version = \"0.15.3\", optional = true }")
+                        && manifeste.contains("audio = [\"dep:cpal\"]"))
                 ),
                 0,
-                "gba-app n'admet cpal que comme paquet optionnel derrière la feature `audio`"
+                "gba-app n'admet cpal que comme dépendance optionnelle littérale derrière la feature `audio`"
+            );
+            assert_eq!(
+                u8::from(manifeste.contains("default = []")),
+                1,
+                "la feature `audio` ne doit pas être activée par défaut dans gba-app"
+            );
+            assert_eq!(
+                u8::from(manifeste.contains("sortie_audio")),
+                0,
+                "aucun alias de paquet résiduel `sortie_audio` ne doit rester dans gba-app"
             );
         }
     }

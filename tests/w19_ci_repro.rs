@@ -47,18 +47,19 @@
 //!
 //! # Nature des contrats
 //!
-//! Les deux contrats sont structurels et `#[ignore = "WIP"]`. Le premier est
-//! **rouge** sur la base : le document d'interface n'existe pas encore dans
-//! ce commit, l'échec est une cause matérielle (document absent), jamais une
-//! erreur de compilation ni une API inexistante appelée. Le second est une
-//! **garde verte** : `gate.sh` reste l'unique source des décomptes et aucun
-//! verdict n'est attaché à un job bench de la CI.
+//! Les deux contrats sont structurels, armés et verts depuis la livraison du
+//! document d'épinglage : aucun `#[ignore]` ne subsiste dans ce fichier. Le
+//! premier vérifie la forme de l'épinglage ; le second garantit que `gate.sh`
+//! reste l'unique source des décomptes et qu'aucun verdict n'est attaché à un
+//! job bench de la CI.
 //!
-//! # Journal RED attendu
+//! # Journal RED historique (phase A — non rejoué ici)
 //!
-//! `cargo test --test w19_ci_repro -- --ignored --nocapture` → code 101,
-//! compilation intacte, cause matérielle : document d'épinglage absent.
-//! Le verdict n'est pas lancé ici.
+//! En phase A, avant la livraison du document, `cargo test --test w19_ci_repro
+//! -- --ignored --nocapture` avait donné un code 101, compilation intacte,
+//! cause matérielle : document d'épinglage absent. Ce journal est une trace
+//! datée de la phase A, non rejoué ici ; le verdict n'est pas lancé dans ce
+//! harnais.
 
 use std::path::PathBuf;
 

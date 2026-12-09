@@ -51,19 +51,19 @@
 //! ```
 //!
 //! Aucune valeur numérique de coût n'est imposée par ces contrats : seules la
-//! présence des deux grandeurs et leur nature mesurée sont exigées. Les deux
-//! premiers contrats sont `#[ignore = "WIP"]` et **rouges** sur la base : le
-//! rapport n'existe pas encore dans ce commit. Le troisième est une garde verte
-//! `#[ignore = "WIP"]`, elle aussi réarmée par retrait de l'attribut après
-//! livraison du rapport.
+//! présence des deux grandeurs et leur nature mesurée sont exigées. Les trois
+//! contrats sont armés et verts depuis la livraison du rapport : aucun
+//! `#[ignore]` ne subsiste dans ce fichier. Leur état initial est consigné
+//! ci-dessous à titre historique seulement.
 //!
-//! # Preuve RED
+//! # Journal RED historique (phase A — non rejoué ici)
 //!
-//! `cargo test --test w19_hle_report -- --ignored --nocapture` : code 101,
-//! deux échecs sur l'absence de `tests/w19_hle_report/report.txt` (cause
-//! matérielle), garde verte intacte, compilation inchangée. Le verdict des
-//! suites de référence n'est ni relancé ni recopié ici : il appartient à
-//! l'orchestrateur seul.
+//! En phase A, avant la livraison du rapport, `cargo test --test w19_hle_report
+//! -- --ignored --nocapture` avait donné un code 101 : deux échecs sur
+//! l'absence de `tests/w19_hle_report/report.txt` (cause matérielle), garde
+//! verte intacte, compilation inchangée. Ce journal est une trace datée de la
+//! phase A, non rejoué ici. Le verdict des suites de référence n'est ni relancé
+//! ni recopié : il appartient à l'orchestrateur seul.
 
 const RAPPORT: &str = "tests/w19_hle_report/report.txt";
 const CONTRAT: &str = "tests/w19_hle_report.rs";
