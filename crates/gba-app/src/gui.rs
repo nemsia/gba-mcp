@@ -14,11 +14,11 @@
 
 use eframe::egui;
 use gba_core::constants::{MASTER_CLOCK_HZ, SCREEN_HEIGHT, SCREEN_WIDTH};
-use gba_core::{Event, Machine};
+use gba_core::{Bus, Event, Machine};
 use gba_cpu::Cpu;
 use gba_mem::MemoryMap;
 
-use crate::App;
+use crate::{App, RecepteurApuSilencieux};
 
 /// File d'observation pré-allouée des levées du bus (ADR-011).
 ///
@@ -67,6 +67,9 @@ fn rgb555_vers_rgba8(demi_mot: u16) -> egui::Color32 {
 struct Fenetre {
     /// Noyau émulé : état sérialisable et framebuffer pré-alloué.
     noyau: App,
+    /// Récepteur APU silencieux possédé par l'hôte (ADR-007) : drainé avant
+    /// que l'APU ne consomme les cycles déjà avancés par l'instruction.
+    recepteur_apu: RecepteurApuSilencieux,
     /// Machine réelle (CPU + bus partagé), absente en mode headless sans ROM.
     machine: Option<Cpu<MemoryMap>>,
     /// Accumulateur de cycles découplant l'horloge réelle de l'émulation.
@@ -94,6 +97,7 @@ impl Fenetre {
         });
         Self {
             noyau,
+            recepteur_apu: RecepteurApuSilencieux::new(),
             machine,
             budget: 0,
             evenements: [Event::SioComplete; CAPACITE_EVENEMENTS],
@@ -164,6 +168,15 @@ impl eframe::App for Fenetre {
                     break;
                 }
                 self.budget = self.budget.saturating_sub(consommes);
+
+                // ADR-007 §3 : le bus émet des miroirs d'écriture audio ; on
+                // les livre à l'APU possédé par l'hôte **avant** de faire
+                // consommer les cycles déjà avancés par l'instruction. Aucun
+                // cycle propre, aucun Scheduler avancé ici.
+                machine
+                    .bus_mut()
+                    .drain_audio_writes(&mut self.recepteur_apu);
+                self.recepteur_apu.step(consommes);
 
                 // Drainage FIFO sans allocation ni cycle propre : les levées
                 // sont déjà émises par l'ordonnanceur du bus (ADR-011).

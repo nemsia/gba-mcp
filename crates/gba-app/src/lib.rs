@@ -31,6 +31,8 @@
 //! `gba-core::constants` : 1232 cycles par scanline, 228 scanlines par frame,
 //! 160 lignes visibles.
 
+use gba_apu::Apu;
+use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};
 use gba_core::{Bus, Event};
 use gba_ppu::Ppu;
@@ -71,6 +73,64 @@ pub struct VideoLocale;
 impl SourceVideo for VideoLocale {
     fn composer(&self, ppu: &mut Ppu, y: u16) {
         let _ = ppu.render_scanline_local(y);
+    }
+}
+
+/// Récepteur silencieux des miroirs d'écriture audio du bus (ADR-007).
+///
+/// L'hôte de la boucle ROM possède ce récepteur : il draine les miroirs
+/// émis par le bus avec [`Bus::drain_audio_writes`] **avant** de faire
+/// consommer à l'APU les cycles déjà avancés par l'instruction
+/// ([`Self::step`]). Le pont reste déterministe : aucun périphérique
+/// (`cpal`/rodio/ALSA), aucune horloge système, aucun cycle propre et
+/// aucune allocation par échantillon. L'APU possédé est sérialisé avec
+/// le reste de l'état (ADR-001/ADR-012) ; le silence est la valeur par
+/// défaut du canal PSG tant qu'aucune écriture matérielle ne l'a
+/// redémarré (GBATEK NR14).
+// Récepteur de l'adaptateur graphique : inutilisé quand le noyau est inclus
+// comme module de test (`cfg(test)` n'y compile pas `gui.rs`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RecepteurApuSilencieux {
+    /// APU de l'hôte : registres miroir, FIFO Direct Sound et phase PSG.
+    /// Pré-alloué une seule fois à la construction, sans allocation ensuite.
+    apu: Apu,
+}
+
+impl Default for RecepteurApuSilencieux {
+    fn default() -> Self {
+        Self { apu: Apu::new() }
+    }
+}
+
+#[allow(dead_code)] // idem : API de l'adaptateur, absente du noyau de test.
+impl RecepteurApuSilencieux {
+    /// Construit un récepteur au silence : APU neutre, aucune FIFO remplie.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fait consommer à l'APU les cycles déjà avancés par l'instruction
+    /// (ADR-007 §3). Aucun cycle n'est créé ici : les cycles transmis sont
+    /// exactement ceux du CPU, comme dans la boucle de référence de la CLI.
+    pub fn step(&mut self, cycles: u64) {
+        self.apu.step(cycles);
+    }
+
+    /// Échantillon courant, sans périphérique audio : fonction pure de
+    /// l'état matériel sérialisé, sans allocation.
+    pub fn sample(&self) -> i16 {
+        self.apu.sample()
+    }
+}
+
+/// Pont ADR-007 : chaque miroir d'écriture du bus est délégué à
+/// [`Apu::write16`], seule cible du contrat. Aucune file propre, aucun
+/// cycle et aucune allocation : la délégation est statique.
+impl AudioWriteSink for RecepteurApuSilencieux {
+    fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.apu.write16(write.addr, write.value);
     }
 }
 
