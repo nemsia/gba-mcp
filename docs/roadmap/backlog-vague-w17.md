@@ -254,8 +254,10 @@ colonne n'est modifiée.
 
 - **W17-01 / W17-02 :** benches de la consignation audio par trame et du point
   d'observation par instruction dans les cibles existantes `cpu_bus` et
-  `scheduler` ; contrats armés, manifeste inchangé, aucun `Instant` direct ni
-  allocation dans la portion mesurée.
+  `scheduler` ; contrats armés, manifeste inchangé, aucun `Instant` direct ;
+  aucune allocation explicite dans le corps du banc ; la mesure inclut la
+  sérialisation et la copie internes à `consigner_audio_hote` (frontière de
+  trame).
 - **W17-03 :** validateur documenté `tests/tools/sio_trace_format.rs` et pilote
   compilable `tests/w17_sio_format_pilot.rs` ; une trace incomplète est refusée
   sans panique, aucune lecture de `roms/` à l'exécution.
