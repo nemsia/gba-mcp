@@ -35,6 +35,7 @@ use gba_apu::Apu;
 use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};
 use gba_core::{Bus, Event};
+use gba_mcp::{EtatRecepteurApu, FournirEtatRecepteurApu};
 use gba_ppu::Ppu;
 
 // Adaptateur graphique isolé du noyau déterministe : les contrats incluent
@@ -131,6 +132,35 @@ impl RecepteurApuSilencieux {
 impl AudioWriteSink for RecepteurApuSilencieux {
     fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
         self.apu.write16(write.addr, write.value);
+    }
+}
+
+/// Pont typé vers `gba-mcp` : l'état matériel de l'APU de l'hôte est exposé
+/// directement, sans blob JSON ni relais `params` (W16-04/W18-06). La
+/// conversion est un mappage champ par champ de l'accesseur plat de
+/// [`gba_apu::EtatApuPlat`] : dispatch statique, aucun `dyn`, aucun cycle
+/// propre, aucune horloge système et aucune allocation par échantillon.
+/// L'appel a lieu une seule fois par trame à la frontière de consignation.
+impl FournirEtatRecepteurApu for RecepteurApuSilencieux {
+    fn etat_recepteur_apu(&self) -> EtatRecepteurApu {
+        let plat = self.apu.etat_plat();
+        EtatRecepteurApu {
+            sound1cnt_l: plat.sound1cnt_l,
+            sound1cnt_h: plat.sound1cnt_h,
+            sound1cnt_x: plat.sound1cnt_x,
+            phase_abs: plat.phase_abs,
+            sound1_actif: plat.sound1_actif,
+            fifo_a: plat.fifo_a,
+            fifo_b: plat.fifo_b,
+            fifo_timers: plat.fifo_timers,
+            tm_cnt_l: plat.tm_cnt_l,
+            tm_cnt_h: plat.tm_cnt_h,
+            tm_counter: plat.tm_counter,
+            cycles_abs: plat.cycles_abs,
+            tm_partiel: plat.tm_partiel,
+            courant_a: plat.courant_a,
+            courant_b: plat.courant_b,
+        }
     }
 }
 
