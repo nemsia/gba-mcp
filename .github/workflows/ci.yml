@@ -29,3 +29,43 @@ jobs:
 
       - name: Dérive doc ↔ code (compteurs de gate et mode de fusion)
         run: ./scripts/check-doc-drift.sh
+
+  # Sonde optionnelle : dépendance audio native, sysroot ALSA provisionné hors
+  # dépôt. Non bloquante ; n'alimente ni gate.sh ni le verdict de référence.
+  audio-build:
+    name: Build audio optionnel (gba-app)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build avec la feature audio
+        run: |
+          export SYSROOT=/tmp/opencode/w18-alsa-tools/sysroot
+          export PATH="$SYSROOT/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$SYSROOT/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+          export PKG_CONFIG_PATH="$SYSROOT/usr/lib/x86_64-linux-gnu/pkgconfig:$SYSROOT/usr/share/pkgconfig"
+          export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+          cargo build -p gba-app --features audio --locked
+
+  # Compilation des benchmarks hors garde-fous : non bloquante, sans lien avec
+  # le verdict de référence.
+  bench-build:
+    name: Compilation des benchmarks
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Compilation des benchmarks
+        run: cargo bench --no-run
