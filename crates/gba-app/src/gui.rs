@@ -13,9 +13,11 @@
 //! les contrats : ce module est compilé seulement hors `cfg(test)`.
 
 use eframe::egui;
+use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::{MASTER_CLOCK_HZ, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gba_core::{Bus, Event, Machine};
 use gba_cpu::Cpu;
+use gba_mcp::McpServer;
 use gba_mem::MemoryMap;
 
 use crate::{App, RecepteurApuSilencieux};
@@ -26,6 +28,38 @@ use crate::{App, RecepteurApuSilencieux};
 /// 512 entrées couvrent cette borne avec marge, sans jamais d'allocation
 /// dans la boucle de production.
 const CAPACITE_EVENEMENTS: usize = 512;
+
+/// File pré-allouée des miroirs d'écriture audio observés (ADR-007).
+///
+/// Même borne que les événements : une instruction ne peut émettre plus
+/// d'écritures que de fronts matériels dans une frame. Le tampon est alloué
+/// une seule fois à l'ouverture, jamais par scanline ni par échantillon.
+const CAPACITE_ECRITURES: usize = 512;
+
+/// Sink de collecte ADR-007 : chaque miroir d'écriture du bus est livré au
+/// récepteur APU de l'hôte **et** enregistré tel quel dans le tampon, pour
+/// consignation typée ensuite. Aucune écriture n'est fabriquée : seules les
+/// notifications réellement émises par le bus traversent ce pont. Aucun cycle
+/// propre, aucune allocation : la structure vit sur la pile, les références
+/// pointent vers des champs pré-alloués de la fenêtre.
+struct CollecteurAudio<'a> {
+    /// Récepteur APU possédé par l'hôte, alimenté par délégation statique.
+    recepteur: &'a mut RecepteurApuSilencieux,
+    /// Tampon d'enregistrement pré-alloué, réutilisé à chaque instruction.
+    ecritures: &'a mut [AudioRegisterWrite; CAPACITE_ECRITURES],
+    /// Nombre d'entrées valides, remis à zéro avant chaque drain.
+    compte: &'a mut usize,
+}
+
+impl AudioWriteSink for CollecteurAudio<'_> {
+    fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.recepteur.accept_audio_write(write);
+        if *self.compte < self.ecritures.len() {
+            self.ecritures[*self.compte] = write;
+            *self.compte = self.compte.saturating_add(1);
+        }
+    }
+}
 
 /// Convertit un delta de temps en secondes en cycles de l'horloge maître.
 ///
@@ -70,14 +104,21 @@ struct Fenetre {
     /// Récepteur APU silencieux possédé par l'hôte (ADR-007) : drainé avant
     /// que l'APU ne consomme les cycles déjà avancés par l'instruction.
     recepteur_apu: RecepteurApuSilencieux,
-    /// Machine réelle (CPU + bus partagé), absente en mode headless sans ROM.
-    machine: Option<Cpu<MemoryMap>>,
+    /// Serveur MCP possédant la machine réelle (CPU + bus partagé). La
+    /// machine est attachée au serveur, jamais dupliquée dans la fenêtre :
+    /// tout accès passe par `machine_mut()`, l'hôte cadence et le serveur
+    /// observe la session consignable. Absente en mode headless sans ROM.
+    serveur: McpServer,
     /// Accumulateur de cycles découplant l'horloge réelle de l'émulation.
     budget: u64,
     /// File FIFO pré-allouée des événements du bus, réutilisée à chaque pas.
     evenements: [Event; CAPACITE_EVENEMENTS],
     /// Nombre d'entrées valides dans `evenements` pour le pas courant.
     compte_evenements: usize,
+    /// Miroirs d'écriture audio observés, pré-alloués une seule fois.
+    ecritures: [AudioRegisterWrite; CAPACITE_ECRITURES],
+    /// Nombre d'entrées valides dans `ecritures` pour le pas courant.
+    compte_ecritures: usize,
     /// Image RGBA8 pré-allouée à 240 × 160, réutilisée à chaque frame.
     image: egui::ColorImage,
     /// Texture GPU créée au premier rendu puis mise à jour sur place.
@@ -90,18 +131,21 @@ impl Fenetre {
     /// aussi unique : aucune allocation dans la boucle de scanline.
     fn nouveau(noyau: App, image: Option<&[u8]>) -> Self {
         let taille = [usize::from(SCREEN_WIDTH), usize::from(SCREEN_HEIGHT)];
-        let machine = image.map(|octets| {
+        let mut serveur = McpServer::new();
+        if let Some(octets) = image {
             let mut machine = Cpu::new(MemoryMap::new());
             let _ = machine.load_rom(octets);
-            machine
-        });
+            serveur.attacher_machine(machine);
+        }
         Self {
             noyau,
             recepteur_apu: RecepteurApuSilencieux::new(),
-            machine,
+            serveur,
             budget: 0,
             evenements: [Event::SioComplete; CAPACITE_EVENEMENTS],
             compte_evenements: 0,
+            ecritures: [AudioRegisterWrite::new(0, 0); CAPACITE_ECRITURES],
+            compte_ecritures: 0,
             image: egui::ColorImage::new(taille, egui::Color32::BLACK),
             texture: None,
         }
@@ -148,11 +192,11 @@ impl eframe::App for Fenetre {
         let masque = self.masque_clavier(ctx);
         self.noyau.set_keypad(masque);
 
-        if self.machine.is_some() {
+        if self.serveur.machine().is_some() {
             // GBATEK `KEYINPUT` : le registre matériel est actif à bas ; le
             // hook MCP stocke lui aussi un masque actif à bas, d'où la
             // conversion complémentaire sur 10 bits.
-            if let Some(machine) = self.machine.as_mut() {
+            if let Some(machine) = self.serveur.machine_mut() {
                 machine.bus_mut().set_keys((!masque) & 0x03FF);
             }
             self.budget = self.budget.saturating_add(cycles);
@@ -160,34 +204,59 @@ impl eframe::App for Fenetre {
             // Exclusivité des chemins : ici `advance_cycles` n'est jamais
             // appelé, sinon scanline/frame_count avanceraient deux fois.
             while self.budget > 0 {
-                let Some(machine) = self.machine.as_mut() else {
-                    break;
+                // La machine appartient au serveur MCP : l'hôte la cadence
+                // par emprunts successifs et le serveur observe la session.
+                let consommes = {
+                    let Some(machine) = self.serveur.machine_mut() else {
+                        break;
+                    };
+                    let consommes = machine.step_instruction();
+                    if consommes == 0 {
+                        break;
+                    }
+                    consommes
                 };
-                let consommes = machine.step_instruction();
-                if consommes == 0 {
-                    break;
-                }
                 self.budget = self.budget.saturating_sub(consommes);
 
-                // ADR-007 §3 : le bus émet des miroirs d'écriture audio ; on
-                // les livre à l'APU possédé par l'hôte **avant** de faire
-                // consommer les cycles déjà avancés par l'instruction. Aucun
-                // cycle propre, aucun Scheduler avancé ici.
-                machine
-                    .bus_mut()
-                    .drain_audio_writes(&mut self.recepteur_apu);
+                // ADR-007 §3 : le bus émet des miroirs d'écriture audio ; le
+                // collecteur les livre au récepteur de l'hôte et les enregistre
+                // tels quels. Aucun cycle propre, aucune écriture fabriquée.
+                self.compte_ecritures = 0;
+                {
+                    let Some(machine) = self.serveur.machine_mut() else {
+                        break;
+                    };
+                    machine.bus_mut().drain_audio_writes(&mut CollecteurAudio {
+                        recepteur: &mut self.recepteur_apu,
+                        ecritures: &mut self.ecritures,
+                        compte: &mut self.compte_ecritures,
+                    });
+                }
+
+                // Consignation typée APRÈS le drain et AVANT l'avance APU :
+                // le serveur reçoit l'état du récepteur et les seules écritures
+                // réellement observées, sans JSON ni `params` côté hôte.
+                let ecritures = &self.ecritures[..self.compte_ecritures];
+                let recepteur = &self.recepteur_apu;
+                let serveur = &mut self.serveur;
+                serveur.consigner_audio_hote(recepteur, ecritures);
                 self.recepteur_apu.step(consommes);
 
                 // Drainage FIFO sans allocation ni cycle propre : les levées
                 // sont déjà émises par l'ordonnanceur du bus (ADR-011).
-                machine.bus_mut().pour_chaque_evenement(|evenement| {
-                    if self.compte_evenements < CAPACITE_EVENEMENTS {
-                        self.evenements[self.compte_evenements] = evenement;
-                        self.compte_evenements = self.compte_evenements.saturating_add(1);
+                {
+                    let Some(machine) = self.serveur.machine_mut() else {
+                        break;
+                    };
+                    machine.bus_mut().pour_chaque_evenement(|evenement| {
+                        if self.compte_evenements < CAPACITE_EVENEMENTS {
+                            self.evenements[self.compte_evenements] = evenement;
+                            self.compte_evenements = self.compte_evenements.saturating_add(1);
+                        }
+                    });
+                    for evenement in self.evenements[..self.compte_evenements].iter().copied() {
+                        self.noyau.on_event(evenement, machine.bus());
                     }
-                });
-                for evenement in self.evenements[..self.compte_evenements].iter().copied() {
-                    self.noyau.on_event(evenement, machine.bus());
                 }
                 self.compte_evenements = 0;
             }
