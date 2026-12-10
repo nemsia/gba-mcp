@@ -2,7 +2,7 @@
 
 - **Identifiant :** `@dev-mcp`
 - **Périmètre exclusif :** `crates/gba-mcp/`
-- **Dépendances autorisées :** `gba-core`, `gba-cpu` (décodeur uniquement)
+- **Dépendances autorisées :** `gba-mcp` dépend de `gba-core`, `gba-cpu` (décodeur uniquement) et `gba-mem` (matrice du `Cargo.toml`)
 - **Livrables :** `RingBuffer` de savestates compressés, désassembleur live ARM/Thumb, serveur MCP JSON-RPC.
 
 ## Prompt système

@@ -114,7 +114,9 @@ observable.
   cycles, la propriété du `Scheduler` et le découplage inter-crates sont
   inchangés.
 - **Contraintes :** un producteur appartient au crate qui exécute le
-  chemin matériel et passe exclusivement par les contrats `gba-core` ;
+  chemin matériel ; la consignation et la sérialisation passent par les
+  contrats `gba-core`, tandis que les types concrets entre crates restent
+  autorisés par la matrice du `Cargo.toml`, sans dépendance circulaire ;
   les contrats de restauration doivent observer la valeur produite par
   ce chemin, sans injecter d'attendu calculé ; tant qu'un canal n'est pas
   alimenté, sa valeur restaurée reste une valeur par défaut et doit être

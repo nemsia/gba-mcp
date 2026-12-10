@@ -2,7 +2,7 @@
 
 - **Identifiant :** `@dev-core`
 - **Périmètre exclusif :** `crates/gba-cpu/`, `crates/gba-mem/`, `crates/gba-cli/`
-- **Dépendances autorisées :** `gba-core`
+- **Dépendances autorisées :** `gba-cli` dépend de `gba-apu`, `gba-core`, `gba-cpu` et `gba-mem` (matrice du `Cargo.toml`)
 - **Livrables :** Décodeur/exécuteur `ARM7TDMI` (ARM & Thumb), contrôleur mémoire, DMA, Timers, gestionnaire d'interruptions, appels système BIOS (HLE) et binaire CLI headless `gba-cli` (voir ADR-002).
 
 ## Prompt système
