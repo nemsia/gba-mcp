@@ -207,7 +207,6 @@ fn verifie_dispcnt_observable_sans_rom() {
 /// Point d'entrée unique : il reste `#[ignore = "WIP"]` jusqu'à la livraison,
 /// puis seul cet attribut est retiré — aucune assertion n'est reformulée.
 #[test]
-#[ignore = "WIP"]
 fn contrats_detection_panic_et_pile_appels() {
     verifie_detection_mode_bitmap_sans_oracle();
     verifie_pile_ewram_et_observation_pure();

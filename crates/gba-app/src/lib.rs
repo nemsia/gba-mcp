@@ -341,6 +341,22 @@ impl App {
         self.ppu.framebuffer()
     }
 
+    /// Accès typé au framebuffer RGB555 natif pour la couche hôte du serveur
+    /// MCP (`gba-mcp-server` dans ce crate).
+    ///
+    /// GBATEK : 240×160 demi-mots, soit 76 800 octets bruts, déjà pré-alloués
+    /// dans le PPU. C'est le point d'entrée de `capture_screen`/`screenshot` :
+    /// l'hôte lit ces demi-mots sans copie, sans cycle supplémentaire et sans
+    /// dépendance `png` ni `gba-ppu` dans `gba-mcp` (la capture reste hébergée
+    /// ici, conformément à l'Option B). Aucune allocation : la tranche est
+    /// empruntée au tampon possédé par [`App`].
+    // API de l'adaptateur serveur : inutilisée quand le noyau est inclus comme
+    // module de test (`cfg(test)`), comme les autres hooks d'hôte ci-dessous.
+    #[allow(dead_code)]
+    pub fn framebuffer_rgb555(&self) -> &[u16] {
+        self.framebuffer()
+    }
+
     /// Nombre de frames complètes avancées.
     pub fn frame_count(&self) -> u64 {
         self.frame_count
