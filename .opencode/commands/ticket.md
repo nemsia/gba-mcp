@@ -60,10 +60,13 @@ ou **`@dev-mcp`**. Le protocole complet est dans `docs/AGENTS.md`
   git -C <worktree> switch -c feat/<crate>-<sujet> origin/main
   ```
 
-  Fallback si l'outil natif échoue ou si le chemin ne convient pas :
+  Fallback si l'outil natif échoue ou si le chemin ne convient pas : **fetcher
+  d'abord** dans le dépôt principal, puis matérialiser la branche depuis
+  `origin/main` à jour (jamais depuis un `main` local périmé) :
 
   ```bash
-  git worktree add -b feat/<crate>-<sujet> <worktree> main
+  git fetch origin
+  git worktree add -b feat/<crate>-<sujet> <chemin-du-worktree> origin/main
   ```
 
 ### 3.1.1. Preflight avant le dispatch

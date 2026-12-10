@@ -12,9 +12,10 @@ d'écritures audio), ADR-012 (observation matérielle consignable), ADR-013
 reproductible de mesure) et ADR-015 (ticket de cycles conditionnel, ticket
 W18-08).
 
-Cette vague est une phase **TDD/cadrage et mesure sous provisionnement
-contrôlé** : aucun contrat n'est armé définitivement hors correction ciblée
-W18-05, aucune implémentation métier n'est écrite dans `gba-cpu`, `gba-mem`,
+**Au cadrage**, cette vague était une phase **TDD/cadrage et mesure sous
+provisionnement contrôlé** : aucun contrat n'était encore armé définitivement
+hors correction ciblée W18-05, aucune implémentation métier n'était écrite dans
+`gba-cpu`, `gba-mem`,
 `gba-ppu`, `gba-apu`, `gba-app`, `gba-cli` ni `gba-mcp`. Le mode de fusion
 retenu reste **Pull request / merge-commit**, avec deux portes humaines ; aucun
 sous-agent ne pousse, n'ouvre de PR et ne fusionne. Chaque agent s'arrête avant
@@ -308,6 +309,12 @@ fois par l'orchestrateur depuis ces deux journaux réels ; marqueur
 `VERDICT:SHA256` `42fe902d…`, sans édition manuelle de la zone générée. Le
 contrôle de provenance du LEDGER et la gate de release ont été rejoués sans
 échec par l'orchestrateur.
+
+Les coûts en cycles mentionnés dans cette section sont une **grandeur de mesure
+historique** et le fragment `VERDICT:SHA256` un **marqueur de provenance** du
+LEDGER généré, non des valeurs de verdict recopiées : la section LEDGER de
+`tests/README.md` reste la référence canonique, sans nouvelle valeur ni
+compteur de contrôle ajouté ici.
 
 ### Mesure et escalade NO-GO
 

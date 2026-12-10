@@ -44,6 +44,8 @@ serde_json = "1"
 
 # Outils de vérification de performance (périmètre @qa-reviewer).
 criterion = "0.5"
+
+# Interface GUI desktop du crate gba-app (périmètre @dev-media).
 eframe = "0.29"
 
 # Dépendances inter-crates (chemins relatifs, aucune publication sur crates.io).

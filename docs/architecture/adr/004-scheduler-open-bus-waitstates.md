@@ -10,7 +10,7 @@
 Le [backlog Sprint 2](../../roadmap/backlog-sprint2.md) ouvre trois questions
 structurantes avant les tickets S2-02 à S2-08 :
 
-1. **Qui possède le `Scheduler` ?** `workspace-and-rules.md` dit « le bus
+1. **Qui possède le `Scheduler` ?** `../workspace-and-rules.md` dit « le bus
    (`gba-mem`) porte le `Scheduler` » — à verrouiller en contrat.
 2. **Open bus** : que lisent les adresses non mappées ? (Les *I/O read tests*
    de `mgba-emu/suite`, 123 tests, ciblent précisément ce comportement.)

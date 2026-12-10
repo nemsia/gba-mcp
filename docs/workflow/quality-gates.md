@@ -43,7 +43,7 @@ Ce document ne fige aucun libellé numéroté : la dénomination des contrôles 
 > 14 suites, dont les valeurs sont consignées dans les journaux historiques et
 > dans la section LEDGER générée dans `tests/README.md`. L'orchestrateur lance
 > donc aussi ce verdict à l'étape 4, et l'audit exige son tableau avant/après
-> (voir `git-workflow.md` §3.4).
+> (voir `git-workflow.md` §3 étape 4).
 
 ---
 
@@ -62,7 +62,7 @@ Pour empêcher qu'une branche `feat/*`, `fix/*` ou `integ/*` ne modifie les cont
 > `#[ignore = "WIP"]` des tests ciblés sur sa propre branche `feat/*` : c'est
 > ce qui prouve que l'implémentation les fait passer. Le garde-fou empêche
 > l'inverse — cacher un test qui échoue. La revue finale de `@qa-reviewer`
-> (checklist de `agents/qa-reviewer.md`) vérifie en dernier ressort que seuls
+> (checklist de `../agents/qa-reviewer.md`) vérifie en dernier ressort que seuls
 > les `#[ignore]` des tests livrés ont été retirés.
 
 ### 3.1 Intégrité des branches `feat/*` / `fix/*`

@@ -57,7 +57,7 @@ cargo bench --workspace
 | [`AGENTS.md`](./AGENTS.md) | Symlink vers `docs/AGENTS.md` : point d'entrée des règles pour tous les agents. | ✅ |
 | [`.opencode/agents/`](./.opencode/agents/) | Agents OpenCode des 5 rôles (`@architect`, `@dev-core`, `@dev-media`, `@dev-mcp`, `@qa-reviewer`) : prompt système + périmètre appliqué par l'outil — `@architect`. | ✅ |
 | [`.opencode/commands/`](./.opencode/commands/) | Commande **`/ticket <id>`** : orchestre les 5 étapes du pipeline (profile `build`, fusion humaine) — `@architect`. | ✅ |
-| `opencode.json` | Config projet OpenCode (schéma `$schema`, aucune permission projet — l'orchestrateur n'appelle plus l'API) — `@architect`. | ✅ |
+| `opencode.json` | Config projet OpenCode (schéma `$schema`, **cinq règles de permissions shell** en `opencode.json:5-11` : `git push`, `gh pr create`, `gh pr comment` autorisés ; push vers `main` et `--delete` refusés — l'orchestrateur n'appelle plus l'API) — `@architect`. | ✅ |
 | `Cargo.toml` | Racine du workspace : lints, dépendances partagées, membres — `@architect`. | ✅ |
 | `src/` | Crate racine `gba-emu` : conteneur de `tests/` et `benches/`, aucune logique d'émulation — `@qa-reviewer`, ADR-002. | ✅ |
 | `clippy.toml`, `rust-toolchain.toml` | Verrouillage du toolchain et des lints (voir [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md)) — `@architect`. | ✅ |

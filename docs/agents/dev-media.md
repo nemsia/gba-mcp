@@ -16,17 +16,20 @@ Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 
 Agent `mode: all` : sélectionnable comme agent principal d'une session
 (« je travaille comme `@dev-media` »), ou lancé en *subagent* **par `build`** — un rôle sélectionné comme agent
-principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`).
+principal ne peut **pas** déléguer à un autre rôle (`subagent * → deny`). La
+règle suivante `subagent explore → allow` garde **`explore` autorisé en lecture
+seule** pour les recherches, sans délégation à un rôle d'agent.
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
 périmètre est **refusée par l'outil**.
 
 > **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
-> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
-> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
-> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
-> discipline des agents et sur la revue humaine — voir
-> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+> commande shell (`sed -i`) les contourne. En CI, `scripts/check-perimeter.sh`
+> applique le périmètre déclaré via `perimeter:` sur `feat/*`/`fix/*`, les
+> contrôles globaux sur `integ/*` et les deux contraintes historiques
+> (`crates/gba-core/` intouchable, aucun `#[ignore]` ajouté). La source unique
+> est [`../workflow/quality-gates.md`](../workflow/quality-gates.md) §3, sans
+> duplication ici.
 
 > `tests/**` reste éditable **uniquement** pour retirer un `#[ignore]` après
 > livraison (`../workflow/git-workflow.md` §3, étape 3) ; l'**ajout** d'un

@@ -11,8 +11,9 @@ d'écritures audio), ADR-012 (observation matérielle consignable), ADR-013
 (mesure différentielle instruction par instruction) et ADR-014 (environnement
 reproductible de mesure, ticket W17-07).
 
-Cette vague est une phase **TDD/cadrage** : aucun contrat n'est armé
-définitivement, aucune implémentation métier n'est écrite dans `gba-cpu`,
+**Au cadrage**, cette vague était une phase **TDD/cadrage** : aucun contrat
+n'était encore armé définitivement, aucune implémentation métier n'était écrite
+dans `gba-cpu`,
 `gba-mem`, `gba-ppu`, `gba-apu`, `gba-app`, `gba-cli` ni `gba-mcp`. Le mode de
 fusion retenu reste **Pull request / merge-commit**, avec deux portes humaines ;
 aucun sous-agent ne pousse, n'ouvre de PR et ne fusionne. Chaque agent s'arrête

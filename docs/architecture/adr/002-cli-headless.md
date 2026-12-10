@@ -7,7 +7,7 @@
 
 ## Contexte
 
-La *Definition of Done* du Sprint 1 (`../roadmap/sprints.md`) impose l'exécution
+La *Definition of Done* du Sprint 1 (`../../roadmap/sprints.md`) impose l'exécution
 de la suite `armwrestler-gba` **en CLI headless**. Trois emplacements étaient
 candidates (question ouverte n°1 du backlog Sprint 1) :
 

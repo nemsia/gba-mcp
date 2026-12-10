@@ -90,7 +90,13 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
 | **S2-28** | W12 | **Facturation de l'étape manquante** : faire exécuter et facturer l'étape dérivée dans le chemin de retour de la fenêtre IRQ, sans offset plat ni valeur d'oracle | `@dev-core` | `feat/cpu-irq-epilogue` depuis `integ/w12` (branch abandonnée, non fusionnée) | `tests/w12_sio_normal.rs` | S9-04, S5-05 | ⛔ **ARRÊTÉ / ESCALADE** — aucun code ; hypothèse infirmée |
 | **S9-06** | W12 | **Re-dérivation du déficit SIO Normal** : repartir des sources matérielles épinglées pour identifier la cause du déficit uniforme, sans présumer `IntrRet` ni imputer un coût au chemin `no_handler` | `@qa-reviewer` (sous-agent neuf) | `test/w12-extra-contracts` depuis `origin/main` | `tests/w12_sio_rederive.rs` (nouveau, distinct de `tests/w12_sio_normal.rs`) | infirmation S2-28, trace SIO, sonde SRAM, table immuable | ✅ **Livré** — infirmation verrouillée par 2 contrats verts ; aucun `+22`, déficit toujours ouvert |
 | **S5-06** | W12 | **Garde-fous fail-open, ancres et documentation** : corriger la détection des motifs interdits dans les scripts de contrôle et documenter la limite des ancres sans recopier de libellé de gate | `@architect` | `arch/w12-guard-fix` depuis `integ/w12` | `tests/vague_workflow.rs` (contrat RED de l'A2, devenu vert) | contrats A2 fusionnés par l'humain | ✅ **Livré** — plus de SIGPIPE, contrat RED→vert, aucun cycle |
-| **S4-01** | W12 | **Rewind MCP complet** : restaurer l'état complet de la session et garantir la désérialisation des snapshots antérieurs | `@dev-mcp` | `feat/mcp-rewind` depuis `integ/w12` | `tests/mcp_rewind_state.rs` (PR A2) | contrats A2 fusionnés par l'humain | ✅ **Livré** — snapshots complets et compatibles, aucun cycle |
+| **S4-01-R** | W12 | **Rewind MCP complet** : restaurer l'état complet de la session et garantir la désérialisation des snapshots antérieurs | `@dev-mcp` | `feat/mcp-rewind` depuis `integ/w12` | `tests/mcp_rewind_state.rs` (PR A2) | contrats A2 fusionnés par l'humain | ✅ **Livré** — snapshots complets et compatibles, aucun cycle |
+
+> **Numérotation :** `S4-01` reste l'identifiant du ticket RingBuffer de
+> `docs/roadmap/backlog-vague-w1.md`. Le rewind complet de cette vague porte
+> désormais `S4-01-R` (suffixe `-R` pour *rewind*) : cette distinction lève la
+> duplication d'identifiant sans modifier le contenu ni le statut du ticket
+> livré.
 
 ## Surfaces d'API
 
@@ -163,7 +169,7 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
   `tests/vague_workflow.rs` (RED sur le fail-open des scripts), preuves RED
   journalisées ; aucune assertion existante modifiée ;
 - fusion par le Chef de Projet **avant** toute implémentation de S5-06 et
-  S4-01 ; `gate.sh` vert et aucun compteur de gate recopié dans la prose.
+  S4-01-R ; `gate.sh` vert et aucun compteur de gate recopié dans la prose.
 
 ### `scripts/` + documentation des garde-fous (S5-06) — `@architect` — après A2
 
@@ -179,7 +185,7 @@ modifie le modèle de cycles » reste intégral (ADR-006 amendée).
 - aucun changement au modèle de cycles, aucun `tests/` hors retrait autorisé
   après livraison, aucun `gba-core`.
 
-### `gba-mcp` (S4-01) — `@dev-mcp` — après A2
+### `gba-mcp` (S4-01-R) — `@dev-mcp` — après A2
 
 - `rewind_frames(count)` doit restaurer la Session complète (mémoire, clavier,
   compteurs `frames`/`instructions`, PC) et non le seul `session.pc` ; les
