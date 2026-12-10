@@ -283,12 +283,15 @@ fn app_clavier_et_aller_retour_serde_preservent_letat() {
 /// C4 — garde de non-régression : W6 autorise `eframe` au workspace et dans
 /// `gba-app` (S3-06) ; `egui` direct reste interdit. `cpal` est admis
 /// uniquement dans `gba-app`, comme paquet optionnel derrière la feature
-/// `audio` (révision QA sous porte humaine G0). Le noyau reste déterministe
+/// `audio` (révision QA sous porte humaine G0, amendée en révision QA sous
+/// porte humaine G1 : feature activée par défaut). Le noyau reste déterministe
 /// et sans panique.
 #[test]
 fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
-    // Révision QA sous porte humaine G0 (F4) : `cpal` est admis uniquement dans
-    // `gba-app`, comme dépendance optionnelle littérale derrière la feature `audio`.
+    // Révision QA sous porte humaine G0 (F4), amendée en révision QA sous
+    // porte humaine G1 : `cpal` est admis uniquement dans `gba-app`, comme
+    // dépendance optionnelle littérale derrière la feature `audio`, désormais
+    // activée par défaut (`default = ["audio"]`).
     for chemin in ["Cargo.toml", "crates/gba-app/Cargo.toml"] {
         let manifeste = sans_commentaires_toml(&lire(chemin)).to_lowercase();
         for interdit in ["egui", "cpal"] {
@@ -316,9 +319,9 @@ fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
                 "gba-app n'admet cpal que comme dépendance optionnelle littérale derrière la feature `audio`"
             );
             assert_eq!(
-                u8::from(manifeste.contains("default = []")),
+                u8::from(manifeste.contains("default = [\"audio\"]")),
                 1,
-                "la feature `audio` ne doit pas être activée par défaut dans gba-app"
+                "révision QA sous porte humaine G1 : la feature `audio` est activée par défaut dans gba-app"
             );
             assert_eq!(
                 u8::from(manifeste.contains("sortie_audio")),

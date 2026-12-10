@@ -21,6 +21,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # La feature `audio` étant active par défaut depuis la porte G1,
+      # les tests du workspace lancés par gate.sh compilent `cpal` : le runner
+      # doit disposer des en-têtes et de la bibliothèque ALSA avant l'appel.
+      - name: Provisionnement ALSA pour les garde-fous
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+
       - name: Garde-fous (fmt, clippy, check, test, intégrité branches)
         run: ./scripts/gate.sh
 

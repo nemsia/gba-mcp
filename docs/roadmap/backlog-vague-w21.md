@@ -66,10 +66,12 @@ de PR et ne fusionne. Chaque agent s'arrête avant la porte humaine.
   de `main`, pas d'un worktree ni d'un commit de W20.
 - **Dettes conservées telles quelles, comme entrées de cadrage et non comme
   valeurs :** déficit SIO Normal (NO-GO / ESCALADE, sans dérive ni contrat),
-  divergence HLE `unclassified`, et `cpal` livré en dépendance optionnelle
-  derrière la feature `audio`, **non activé par défaut**, avec repli silencieux
-  déterministe. Ce sont des diagnostics : aucune valeur d'oracle, ancre de
-  score, ancre de cycles, offset plat ni gain n'en est déduit ici.
+  divergence HLE `unclassified`. Avant la porte G1, désormais ouverte et
+  consignée dans la synthèse finale, `cpal` était livré en dépendance
+  optionnelle derrière la feature `audio`, **non activé par défaut**, avec
+  repli silencieux déterministe. Ce sont des diagnostics : aucune valeur
+  d'oracle, ancre de score, ancre de cycles, offset plat ni gain n'en est déduit
+  ici.
 - **Invariant de cycles — zéro ticket de cycles dans W21 :** aucun des dix
   tickets n'est habilité à modifier le modèle de cycles de `gba-cpu`/`gba-mem`
   ni un modèle de waitstates. `crates/gba-cpu/` et `crates/gba-mem/` sont
@@ -104,7 +106,7 @@ de PR et ne fusionne. Chaque agent s'arrête avant la porte humaine.
 
 | ID | Ticket | Agent | Branche · worktree | Périmètre d'écriture exclusif | Dépendances / entrées | Livrable attendu et preuve | Statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **W21-01** | **Cadrage normatif de la vague** : tableau des dix tickets, agents, branches, worktrees, périmètres, dépendances, portes et mode de fusion | `@architect` | `arch/w21-cadrage` · `.worktree/arch-w21-cadrage` | `docs/roadmap/backlog-vague-w21.md` (ce document) | Brief W21-01 et numérotation normative, base `main = 5fbb71f`, état W20 en lecture seule, ADR-003/006/013/014/015/016/017 | Backlog livré avant la PR A, diff strictement limité à ce fichier : dix tickets dont zéro ticket de cycles, un seul écrivain par fichier, NO-GO maintenu, quatre preuves cumulatives et porte humaine dédiée rappelées, état de release nominal sans masquage, deux portes humaines de vague, dettes conservées, `cpal` optionnel non activé par défaut. Aucune valeur de verdict, ancre, offset ni gain ; portes du brief vertes | ✅ LIVRÉ — backlog normatif livré avant la PR A, diff strictement limité à ce fichier |
+| **W21-01** | **Cadrage normatif de la vague** : tableau des dix tickets, agents, branches, worktrees, périmètres, dépendances, portes et mode de fusion | `@architect` | `arch/w21-cadrage` · `.worktree/arch-w21-cadrage` | `docs/roadmap/backlog-vague-w21.md` (ce document) | Brief W21-01 et numérotation normative, base `main = 5fbb71f`, état W20 en lecture seule, ADR-003/006/013/014/015/016/017 | Backlog livré avant la PR A, diff strictement limité à ce fichier : dix tickets dont zéro ticket de cycles, un seul écrivain par fichier, NO-GO maintenu, quatre preuves cumulatives et porte humaine dédiée rappelées, état de release nominal sans masquage, deux portes humaines de vague, dettes conservées, `cpal` optionnel non activé par défaut avant la porte G1, désormais ouverte et consignée dans la synthèse finale. Aucune valeur de verdict, ancre, offset ni gain ; portes du brief vertes | ✅ LIVRÉ — backlog normatif livré avant la PR A, diff strictement limité à ce fichier |
 | **W21-02** | **ADR-018 — appariement par événements matériels datés** : définir le niveau L3 sans fabriquer d'instruction ni de cycle | `@architect` | `arch/w21-adr-018` · `.worktree/arch-w21-adr-018` | `docs/architecture/adr/018-appariement-evenements-materiels.md` (nouveau) | W20 : quatre frontières appariées, `08h` et `HALTCNT` non appariables, décorateur prouvé sans effet matériel ; ADR-013/014/015/016/017 en lecture seule ; GBATEK comme source de vérité | ADR datée du 2026-12-10, statut **Accepté**, auteur `@architect` : identité d'événement partagée (écriture `0x04000301`, levée `IF`, entrée vecteur `08h`, entrée IRQ `18h`, `movs pc, lr`, retour applicatif) journalisée des deux côtés sans instruction fabriquée ; appariement par identité et temps relatif reconstruit, jamais par index, `cycles_cumulative` ni décalage recherché ; rejeu deux fois identique, divergence de hash = `mesure invalide` ; qualification d'une cause toujours régie par l'ADR-017, preuves 3 et 4 absentes et NO-GO maintenu ; invariants `Scheduler`, table `1S+nI`, verdict par l'orchestrateur, zéro `.unwrap()`/`.expect()`/`panic!`/`unsafe` dans `crates/*`. Aucune cause annoncée, aucun cycle ni PC imposé, aucun score, verdict, compteur ni gain, aucune suggestion de correctif ; diff limité à l'ADR | ✅ LIVRÉ — ADR-018 acceptée : appariement par événements matériels datés, sans instruction ni cycle fabriqué |
 | **W21-03** | **Croisement ADR-017 ↔ ADR-018** : renvoyer au niveau L3 sans déplacer la qualification ni la porte | `@architect` | `arch/w21-crossrefs` · `.worktree/arch-w21-crossrefs` | `docs/architecture/adr/017-qualification-cause-materielle.md` uniquement | ADR-018 (W21-02) livrée puis fusionnée avant W21-03 ; ADR-015/016 et ce backlog en lecture seule | Croisement court vers `./018-appariement-evenements-materiels.md` dans la section « Croisements » et phrase brève en « Conséquences » indiquant que la mesure L3 relève de l'ADR-018, sans modifier le statut, les critères de qualification, la porte humaine dédiée ni le NO-GO de l'ADR-017. Aucune valeur numérique, PC, score, verdict, compteur ni gain ajouté ; ADR-018 non créée ici ; diff limité à l'ADR-017 | ✅ LIVRÉ — croisement ADR-017 ↔ ADR-018 livré, décision et porte inchangées |
 | **W21-04** | **Contrat QA RED d'investigation par événements** : exiger l'appariement L3 sans fabriquer d'événement ni de cause | `@qa-reviewer` | `test/w21-events-contract` · `.worktree/test-w21-events` | `tests/w21_evenements_hle.rs` (nouveau) et son répertoire, **sans créer le rapport** | ADR-018 (W21-02), ADR-015 §1 preuves 3 et 4, ADR-017, rapports et artefacts W20 hors dépôt en lecture seule ; table `1S+nI` immuable | Trois contrats `#[ignore = "WIP"]` — `evenements_materiels_apparies_sans_invention`, `reproductibilite_deux_rejeux_sans_valeur_attendue`, `contrat_red_porte_la_cause_avant_armement` — et une garde verte `contrat_sans_oracle_score_offset_ni_lecture_de_rom`. Rapport attendu `tests/w21_evenements_hle/report.txt` : `## Evenements` (`evenement`, `cote.emulateur`, `cote.reference`, `frontiere.partagee`), `## Reproductibilite` (`rejeu.1` = `rejeu.2`, sans valeur figée), `## Contrat` (`contrat.red`, `etat: WIP`). Lecture des fichiers avec échec doux, jamais `include_str!` ; motifs interdits assemblés à l'exécution (oracle, `+22`, offset plat, ancre, special-casing suite/PC/touche, `roms/`). Journal `cargo test --test w21_evenements_hle -- --ignored --nocapture` → code 101 par cause matérielle (rapport absent), compilation intacte. Le RED n'est ni la preuve de cause sourcée ni le contrat RED de l'ADR-015 et ne lève pas le NO-GO ; aucune assertion existante modifiée, aucun `#[ignore]` ajouté hors WIP, verdict non lancé, zéro ticket de cycles | ✅ LIVRÉ — contrat RED livré et maintenu `#[ignore = "WIP"]` par construction, sans rapport fabriqué |
@@ -146,7 +148,8 @@ livraison n'est implicite dans les autres colonnes.
   si un trait manquant bloque un producteur ; `crates/gba-cpu/` et
   `crates/gba-mem/` restent à `@dev-core` mais aucun ticket de cycles n'est
   ouvert ; `.github/`, `Cargo.toml` et `Cargo.lock` restent gelés dans cette
-  vague, `cpal` demeurant optionnel et non activé par défaut ; le verdict et le
+  vague, `cpal` demeurant optionnel et non activé par défaut avant la porte G1,
+  désormais ouverte et consignée dans la synthèse finale ; le verdict et le
   LEDGER appartiennent à l'orchestrateur. Aucun `dyn Bus` dans les boucles
   critiques, aucun `Arc<Mutex<...>>` croisé, dispatch statique `<B: Bus>` et
   ordonnanceur central conservés.
@@ -248,7 +251,8 @@ livraison n'est implicite dans les autres colonnes.
   `tests/cpu_halt_irq.rs` immuables. L'état de release nominal — sept contrôles
   verts et un rouge sur la sonde WIP W20 — est documenté sans être masqué.
 - Aucun changement de `crates/gba-core/`, de manifeste, de `Cargo.lock`, de
-  script, de CI, de ROM, de verdict ni de LEDGER ; `cpal` reste optionnel et non
+  script, de CI, de ROM, de verdict ni de LEDGER ; avant la porte G1, désormais
+  ouverte et consignée dans la synthèse finale, `cpal` restait optionnel et non
   activé par défaut ; aucune lecture de `roms/` à l'exécution des tests ou des
   benches.
 - Portes du brief rejouées par l'orchestrateur sur chaque branche ; verdict
@@ -262,7 +266,8 @@ livraison n'est implicite dans les autres colonnes.
   statique et ordonnanceur central conservés ; GBATEK reste la source de
   vérité matérielle.
 - Dettes conservées : SIO Normal reste NO-GO / ESCALADE et la divergence HLE
-  reste `unclassified` ; `cpal` demeure optionnel derrière la feature `audio`,
+  reste `unclassified` ; avant la porte G1, désormais ouverte et consignée dans
+  la synthèse finale, `cpal` demeurait optionnel derrière la feature `audio`,
   non activé par défaut, avec repli silencieux déterministe. Aucune dette n'est
   soldée par une valeur de score, un calage implicite ou un changement de
   manifeste sans porte humaine.
@@ -287,6 +292,6 @@ n'est annoncé.
 - **Contrat d'événements maintenu WIP par construction :** `tests/w21_evenements_hle.rs` reste `#[ignore = "WIP"]` ; aucun rapport d'événements ni de cause n'est fabriqué pour le faire passer. Sa couleur rouge attendue n'est ni la preuve de cause sourcée de l'ADR-015 ni le contrat RED exigé par cette ADR et ne lève pas le NO-GO.
 - **État de release nominal arbitré conservé :** l'arbitrage humain du 2026-12-09 est consigné au §4.1 de [`docs/workflow/quality-gates.md`](../workflow/quality-gates.md). Le contrôle des sondes WIP de `scripts/release_check.sh` reste rouge, désormais six sondes couvrant W20 et W21 ; la release n'est pas déclarée prête. Aucun assouplissement de script, aucune liste d'exceptions ni retrait d'`#[ignore]` n'est admis pour masquer ce point. La sortie de cet état reste subordonnée à une cause sourcée qualifiée au sens de l'ADR-017, à son rapport, au contrat RED armé sur cette cause puis à une porte humaine dédiée, distincte des deux portes de la vague.
 - **Immuabilité et verdict :** aucun changement de `crates/gba-core/`, de manifeste, de `Cargo.lock`, de script, de CI, de ROM, de verdict ni de LEDGER ; le verdict n'est pas lancé par ce rôle et l'orchestrateur seul le mesure et le consigne. Aucun gain, valeur de verdict, score, PC, ancre, offset ni compteur de contrôle n'est recopié dans la prose ; GBATEK reste la source de vérité matérielle.
-- **Dettes conservées :** SIO Normal reste NO-GO / ESCALADE, la divergence HLE reste `unclassified` et `cpal` demeure optionnel derrière la feature `audio`, non activé par défaut, avec repli silencieux déterministe. Aucune dette n'est soldée par un calage ni un gain annoncé.
+- **Dettes conservées :** SIO Normal reste NO-GO / ESCALADE, la divergence HLE reste `unclassified` et, avant la porte G1, désormais ouverte et consignée dans la synthèse finale, `cpal` demeurait optionnel derrière la feature `audio`, non activé par défaut, avec repli silencieux déterministe. Aucune dette n'est soldée par un calage ni un gain annoncé.
 - **Portes du brief :** `./scripts/gate.sh`, `./scripts/check-doc-drift.sh` et `git diff --check` verts ; les libellés et décomptes des contrôles appartiennent aux scripts.
 - **Mode de fusion conservé :** **Pull request / merge-commit** avec les deux portes humaines ; aucun `push`, aucune ouverture de PR et aucun merge depuis un sous-agent. La porte dédiée de l'ADR-015 pour un ticket de cycles n'est pas activée par W21.
