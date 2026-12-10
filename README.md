@@ -27,6 +27,10 @@ Détail et critères d'acceptation : [`docs/roadmap/sprints.md`](./docs/roadmap/
 
 ```bash
 # Prérequis : Rust stable + clippy + rustfmt (voir rust-toolchain.toml)
+# Prérequis système : pkg-config + en-têtes/bibliothèque de développement ALSA
+#   (libasound2-dev sur Debian/Ubuntu), ou sysroot isolé documenté dans
+#   docs/ci/w19-reproducibilite.md : gate.sh compile cpal (feature audio active
+#   par défaut depuis G1).
 
 # 1. Valider l'état du dépôt (commandes et décompte définis par gate.sh) — 0 exigé avant toute PR
 ./scripts/gate.sh

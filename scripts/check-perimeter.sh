@@ -16,8 +16,10 @@
 # rôle n'a pas de sens : les contrôles globaux s'appliquent et le périmètre par
 # crate est vérifié localement sur chaque branche de ticket avant sa fusion.
 # `tests/` est déclaré chez les rôles @dev-* uniquement pour le retrait autorisé
-# des #[ignore] : l'ajout d'ignore et toute assertion modifiée sont déjà bloqués
-# par scripts/check-branch-integrity.sh, qui n'est pas dupliqué ici.
+# des #[ignore] : l'ajout d'ignore est bloqué ici (contrainte historique) ET par
+# scripts/check-branch-integrity.sh — duplication volontaire, défense en
+# profondeur ; les assertions modifiées sont bloquées par ce dernier script.
+# Aucun des deux contrôles ne doit être retiré ni affaibli.
 #
 # GBA_DIFF_BASE (défaut origin/main) est la base du diff : l'orchestrateur la
 # positionne à integ/<vague> pour contrôler une branche de ticket, sinon le

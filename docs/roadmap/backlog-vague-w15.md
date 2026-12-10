@@ -72,9 +72,8 @@ avant la porte humaine.
 | **W15-09** | W15 | **Plan des producteurs Time-Travel** : points d'injection de l'état réel, hors dépôt | `@dev-core` | `fix/w15-tt-producers-plan` · `.worktree/devcore-w15-tt-plan` | `/tmp/opencode/w15-tt-producers-plan.md` (**hors dépôt**, worktree laissé propre) | W15-01 en lecture seule, ADR-001, ADR-004, ADR-007, ADR-009 et ADR-011, `crates/gba-mcp/src/lib.rs`, `crates/gba-cpu/src/`, `crates/gba-mem/src/` et contrats W14 en lecture seule | Plan : capturer `IrqWindow`, dernière observation `raw_read16` et écritures en attente sans cycle, sans détourner `Bus::tick`/`read16` ; séquence TDD, garde-fous de verdict, risques de sérialisation, critères de non-calage ; aucun fichier du dépôt modifié ; escalade `@architect` si un trait `gba-core` est nécessaire | ✅ LIVRÉ — plan des producteurs Time-Travel livré hors dépôt au cadrage |
 | **W15-10** | W15 | **Plan de la sortie audio silencieuse** : récepteur isolé dans `gba-app`, hors dépôt | `@dev-media` | `fix/w15-silent-audio-plan` · `.worktree/devmedia-w15-silent-plan` | `/tmp/opencode/w15-silent-audio-plan.md` (**hors dépôt**, worktree laissé propre) | W15-05 en lecture seule, ADR-007, `docs/roadmap/w14-cpal-provision.md`, `crates/gba-app/src/`, `crates/gba-cli/src/lib.rs`, `crates/gba-apu/src/` en lecture seule | Plan : même chemin de drain avant `Apu::step(cycles)`, zéro allocation par échantillon, aucun `Instant`/aléatoire/cycle propre/dépendance native, boucle `gba-cli` inchangée ; séquence TDD, risques, critères de non-régression et go/no-go ; aucun fichier du dépôt modifié | ✅ LIVRÉ — plan de la sortie audio silencieuse livré hors dépôt au cadrage |
 
-Les livrables sont saisis comme **attendus** au cadrage ; leur état réel est
-consolidé par l'orchestrateur aux portes. Aucun statut de livraison n'est
-implicite dans ce tableau.
+Les statuts du tableau sont explicites : saisis au cadrage comme livrables
+**attendus**, puis consolidés par l'orchestrateur aux portes.
 
 ## Propriété des écritures
 

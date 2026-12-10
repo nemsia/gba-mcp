@@ -99,9 +99,8 @@ la porte humaine.
 | **W18-09** | **Croisements et note de suite** : renvoyer vers ADR-015 sans déplacer de décision | `@architect` | `arch/w18-crossrefs` · `.worktree/arch-w18-crossrefs` | `docs/architecture/adr/003-roms-et-bus.md`, `docs/architecture/adr/013-mesure-differentielle-instruction.md`, `docs/architecture/adr/014-environnement-reproductible-de-mesure.md`, `docs/roadmap/backlog-vague-w17.md` | ADR-015 (W18-08) pour le titre et le statut normatif ; dettes W17 ; ce backlog en lecture seule | Croisement court vers ADR-015 dans les trois ADR : la mesure ne suffit pas à autoriser un correctif, la divergence structurée et la porte humaine sont requises, source de vérité GBATEK et méthode par rang inchangées. Note de suite W18 dans le backlog W17 : provisionnement bac à sable, mesure SIO, zéro ticket de cycles, dettes conservées, aucun statut, verdict ni gain modifié. Ni ADR-015 ni ce backlog ne sont touchés ; diff limité aux quatre fichiers | ✅ LIVRÉ — croisements ADR-003/013/014 et note de suite du backlog W17 livrés sans déplacer de décision |
 | **W18-10** | **Plan hors dépôt de consignation typée** : préparer une API sans blob JSON | `@dev-mcp` | `fix/mcp-w18-typed-plan` · `.worktree/devmcp-w18-typed-plan` | `/tmp/opencode/w18-typed-consignation-plan.md` (**hors dépôt**, worktree laissé propre) | `crates/gba-mcp/src/lib.rs` (`consigner_audio_hote`), `crates/gba-app/src/gui.rs`, contrat W18-06 et ADR-007 en lecture seule | Plan d'API de consignation typée remplaçant `serde_json::to_value(recepteur)` et `ecritures.to_vec()` par un état sérialisable direct, sans cycle, sans `dyn`, sans dépendance circulaire (`gba-app` dépend déjà de `gba-mcp`), avec compatibilité des savestates (`#[serde(default)]`). Séquence TDD, risques, critères de non-régression du verdict et go/no-go. Aucun code, test, manifeste ni valeur d'oracle ; rapport du chemin du plan et résumé en cinq lignes | ✅ LIVRÉ — plan hors dépôt de consignation typée livré ; aucun code, manifeste ni valeur d'oracle |
 
-Les livrables sont saisis comme **attendus** au cadrage ; leur état réel est
-consolidé par l'orchestrateur aux portes. Aucun statut de livraison n'est
-implicite dans ce tableau.
+Les statuts du tableau sont explicites : saisis au cadrage comme livrables
+**attendus**, puis consolidés par l'orchestrateur aux portes.
 
 ## Propriété des écritures
 

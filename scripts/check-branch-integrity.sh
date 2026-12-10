@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Contrôle d'intégrité des branches feat/*, fix/* et integ/* (docs/AGENTS.md §Implémentation).
 #
-# Ce garde-fou complète `check-perimeter.sh` sur les deux angles morts
+# Ce garde-fou complète `check-perimeter.sh` sur les trois angles morts
 # révélés par le pilote S2-17 :
 #   1. un ajustement empirique destiné à reconstituer un score peut être
 #      commité avec un `gate.sh` vert (`calibre_ldm_interne`, commit 8b5d56a) ;

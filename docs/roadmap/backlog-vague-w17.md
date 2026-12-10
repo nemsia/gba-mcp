@@ -87,9 +87,8 @@ avant la porte humaine.
 | **W17-09** | **Plan hors dépôt de construction mGBA instrumentée** : protocole de trace SIO reproductible | `@dev-core` | `fix/w17-mgba-instrumentation-plan` · `.worktree/devcore-w17-mgba-plan` | `/tmp/opencode/w17-mgba-instrumentation-plan.md` (**hors dépôt**, worktree laissé propre) | Plan W16-09 (`/tmp/opencode/w16-sio-instrumentation-plan.md`) et W17-03 en lecture seule ; `roms/mgba-suite/src/` en lecture seule ; ADR-014 | Plan : provisionner `DEVKITARM`/`mgba` dans un bac à sable CI ou local (commandes non exécutées), construire une ROM instrumentée **hors du dépôt**, émettre la trace SIO `(PC, mnémonique, cycles)` au format validé par W17-03 et l'alimenter via `GBA_SIO_TRACE` dans `tests/tools/sio_diff.rs` ; sonde de présence des outils, go/no-go pour un futur ticket de cycles unique sur divergence prouvée, critères d'absence de calage et de non-régression du verdict. Aucun paquet installé, aucun `roms/` modifié, aucun code ni test touché, aucune valeur d'oracle ; rapport du chemin du plan et résumé en cinq lignes | ✅ LIVRÉ |
 | **W17-10** | **Plan hors dépôt de provisionnement ALSA/`cpal`** : rendre une future compilation native reproductible | `@dev-media` | `fix/w17-alsa-provision-plan` · `.worktree/devmedia-w17-alsa-plan` | `/tmp/opencode/w17-alsa-provision-plan.md` (**hors dépôt**, worktree laissé propre) | `docs/roadmap/w14-cpal-provision.md` et ADR-014 en lecture seule ; dette `cpal` | Plan : provisionnement reproductible de `pkg-config` + en-têtes ALSA de développement pour une future compilation `cpal`, sonde de présence, étape d'installation **proposée mais non exécutée**, politique de repli sur `RecepteurApuSilencieux`, absence de changement de manifeste sans porte humaine, absence de dépendance au verdict (chemin headless) ; séquence TDD, risques, go/no-go et critères de non-calage. Aucun code, test, manifeste ni paquet touché, aucune valeur d'oracle ; rapport du chemin du plan et résumé en cinq lignes | ✅ LIVRÉ |
 
-Les livrables sont saisis comme **attendus** au cadrage ; leur état réel est
-consolidé par l'orchestrateur aux portes. Aucun statut de livraison n'est
-implicite dans ce tableau.
+Les statuts du tableau sont explicites : saisis au cadrage comme livrables
+**attendus**, puis consolidés par l'orchestrateur aux portes.
 
 ## Propriété des écritures
 
