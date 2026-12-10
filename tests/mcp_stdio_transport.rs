@@ -443,7 +443,6 @@ fn verifie_run_io_expose_entree_sortie_et_erreur_injectees() {
 /// `#[ignore = "WIP"]` jusqu’à la livraison des API attendues, puis le retrait
 /// de cet attribut active l’ensemble des vérifications sans rien modifier.
 #[test]
-#[ignore = "WIP"]
 fn contrats_transport_mcp_stdio() {
     verifie_initialize_annonce_le_protocole_sans_reinitialiser_la_session();
     verifie_notification_initialized_ne_produit_aucune_reponse();

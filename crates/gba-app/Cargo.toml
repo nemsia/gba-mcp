@@ -11,6 +11,13 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# Lot T1-b : binaire hôte du serveur MCP stdio. Enveloppe mince autour de
+# `gba_mcp::run_io` ; le bureau eframe/egui reste dans la bibliothèque
+# (livraison séparée, lot T3).
+[[bin]]
+name = "gba-mcp-server"
+path = "src/main.rs"
+
 [dependencies]
 serde = { workspace = true } # sérialisation de l'état (Time-Travel) — amorce S3-05
 gba-core = { workspace = true }
