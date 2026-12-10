@@ -300,6 +300,12 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w19_cpal_ready.rs` | GREEN (3 passed, 0 ignored) |
 | `w19_hle_report.rs` | GREEN (3 passed, 0 ignored) |
 | `w19_no_cycle_lock.rs` | GREEN (4 passed, 0 ignored) |
+| `w20_cause_sourcee.rs` | GREEN (1 passed, 3 ignored) |
+| `w20_doc_consistency.rs` | GREEN (3 passed, 0 ignored) |
+| `w20_no_cycle_lock.rs` | GREEN (4 passed, 0 ignored) |
+| `w21_doc_consistency.rs` | GREEN (3 passed, 0 ignored) |
+| `w21_evenements_hle.rs` | GREEN (1 passed, 3 ignored) |
+| `w21_no_cycle_lock.rs` | GREEN (6 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
