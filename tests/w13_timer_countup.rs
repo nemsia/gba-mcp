@@ -119,8 +119,9 @@ fn machine_desarmement() -> Cpu<FlatBus> {
 /// comptés. Le préambule prouve que le Timer tournait juste avant, pour que
 /// l'égalité ne soit pas vacue. Aucun coût d'instruction n'est supposé.
 ///
-/// RED visé sur l'état actuel : le front descendant est mémorisé et le chunk
-/// entier est recompté avec l'ancien contrôle, donc `apres > avant`.
+/// RED visé à la rédaction, avant le correctif : le front descendant était
+/// mémorisé et le chunk entier recompté avec l'ancien contrôle, donc
+/// `apres > avant`.
 #[test]
 fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
     let mut cpu = machine_desarmement();
@@ -176,7 +177,8 @@ fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
 /// `STRH` via les écritures hors instruction du harnais, de sorte que tout
 /// débordement observé appartienne au chunk critique.
 ///
-/// RED visé sur l'état actuel : le chunk recompté déborde et pose `IF`3.
+/// RED visé à la rédaction, avant le correctif : le chunk recompté débordait
+/// et posait `IF`3.
 #[test]
 fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
     let mut cpu = machine_desarmement();
@@ -234,8 +236,8 @@ fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
 /// ayant été maintenu au rebord pendant le préambule, l'enfant y a bien
 /// avancé : l'égalité après la `STRH` n'est pas vacue.
 ///
-/// RED visé sur l'état actuel : les débordements du chunk recompté
-/// incrémentent l'enfant.
+/// RED visé à la rédaction, avant le correctif : les débordements du chunk
+/// recompté incrémentaient l'enfant.
 #[test]
 fn le_desarmement_du_parent_ne_propage_pas_d_increment_en_cascade() {
     let mut cpu = machine_desarmement();

@@ -3,9 +3,10 @@
 //! Périmètre `@qa-reviewer` : ce fichier est le **seul** livrable (`tests/`
 //! nouveau). Aucun `crates/*`, aucun autre test, aucun `docs/`, script,
 //! manifeste ou LEDGER n'est touché. Aucune instruction exécutée ici : les
-//! trois contrats armés inspectent les sources comme preuve de traçabilité et
-//! sont rouges sur l'absence du harnais, jamais sur une erreur de compilation
-//! ni sur une fixture absente. La quatrième fonction est une garde verte.
+//! trois contrats armés inspectent les sources comme preuve de traçabilité ;
+//! ils étaient rouges sur l'absence du harnais, jamais sur une erreur de
+//! compilation ni sur une fixture absente. Le harnais est livré et les contrats
+//! sont armés et verts. La quatrième fonction est une garde verte.
 //!
 //! # Source de vérité et chaîne de mesure
 //!
@@ -56,7 +57,7 @@
 //!   cycles modifié, aucun gain annoncé ; le verdict 14 suites appartient à
 //!   l'orchestrateur et n'est ni relancé ni recopié ici.
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w16_sio_diff -- --ignored --nocapture` :
 //! code 101 attendu, trois échecs sur l'absence de

@@ -4,7 +4,8 @@
 //! Périmètre `@qa-reviewer`, branche `test/w13-ppu-contracts`. Fichier ajouté
 //! AVANT l'implémentation : ses contrats sont `#[ignore = "WIP"]` et doivent
 //! être Rouges pour la raison matérielle attendue, jamais pour une erreur de
-//! compilation ou une fixture absente.
+//! compilation ou une fixture absente (état à la rédaction). Les contrats sont
+//! armés et verts depuis la livraison.
 //!
 //! # Dérivation matérielle (GBATEK, aucune valeur d'oracle ni ancre de score)
 //!
@@ -18,14 +19,15 @@
 //! sont des nibbles (bas à gauche) indexant 16 couleurs RGB555 little-endian
 //! dans la banque OBJ `05000200h + 32 × banque`.
 //!
-//! # Fait constaté (audit W12)
+//! # Fait constaté à l'audit W12 (depuis corrigé)
 //!
-//! `MemoryMap` possède bien les trois régions (les écritures CPU y arrivent) ;
-//! mais `Ppu` détient ses **propres** `vram`, `palette` et `oam` (vecteurs
-//! privés) et `render_scanline`, `composer_sprites` et `rendre_mode0` lisent
-//! ces copies. Aucune écriture CPU ne traverse donc la frontière jusqu'au
-//! framebuffer : le rendu peut être correct en boucle fermée
-//! (`tests/ppu_sprites.rs`) et complètement faux sur une ROM réelle.
+//! À l'audit W12, `MemoryMap` possédait bien les trois régions (les écritures
+//! CPU y arrivaient) ; mais `Ppu` détenait ses **propres** `vram`, `palette` et
+//! `oam` (vecteurs privés) et `render_scanline`, `composer_sprites` et
+//! `rendre_mode0` lisaient ces copies. Aucune écriture CPU ne traversait donc
+//! la frontière jusqu'au framebuffer : le rendu pouvait être correct en boucle
+//! fermée (`tests/ppu_sprites.rs`) et complètement faux sur une ROM réelle. Le
+//! PPU consomme désormais le bus partagé et le contrat est armé et vert.
 //!
 //! # Forme des contrats
 //!

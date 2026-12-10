@@ -3,9 +3,10 @@
 //! Périmètre `@qa-reviewer` : ce fichier est le **seul** livrable (`tests/`
 //! nouveau). Aucun `crates/*`, aucun autre test, aucun document, script,
 //! manifeste ni LEDGER n'est touché. Les deux contrats armés inspectent les
-//! sources comme preuve de traçabilité : ils sont rouges sur l'absence du
+//! sources comme preuve de traçabilité : ils étaient rouges sur l'absence du
 //! validateur, jamais sur une erreur de compilation ni sur une fixture absente.
-//! La troisième fonction est une garde verte.
+//! Le validateur est livré et les contrats sont armés et verts. La troisième
+//! fonction est une garde verte.
 //!
 //! # Pourquoi un validateur
 //!
@@ -63,7 +64,7 @@
 //! un autre agent, une fois ces contrats fusionnés sur `main`. Le verdict 14
 //! suites appartient à l'orchestrateur et n'est ni relancé ni recopié ici.
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w17_sio_format -- --ignored --nocapture` :
 //! code 101 attendu, deux échecs sur l'absence de

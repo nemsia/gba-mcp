@@ -314,11 +314,14 @@ fn chemins_multiply_sans_ancre_de_verdict_ni_special_casing() {
     }
 }
 
-/// Contrat RED : la non-dérivabilité doit être nommée. Un jeu de cas GBATEK
-/// (`Rs = 0`, `Rs = 1`, signé/non signé sur `Rs = 0xFFFFFFFF`) doit exister
+/// Spécification initiale (contrat RED à la rédaction) : la non-dérivabilité
+/// devait être nommée. Un jeu de cas GBATEK
+/// (`Rs = 0`, `Rs = 1`, signé/non signé sur `Rs = 0xFFFFFFFF`) devait exister
 /// dans un contrat dont le nom cite GBATEK et Multiply/MULL avant toute
-/// re-dérivation. Ce fichier s'exclut lui-même du balayage : il ne peut pas
-/// satisfaire son propre contrat. Aucune valeur d'oracle de score n'est lue.
+/// re-dérivation. Le contrat nominatif est désormais porté par
+/// `tests/gbatek_multiply_cases.rs`, armé et vert. Ce fichier s'exclut lui-même
+/// du balayage : il ne peut pas satisfaire son propre contrat. Aucune valeur
+/// d'oracle de score n'est lue.
 #[test]
 fn cas_gbatek_multiply_long_est_verrouille_par_un_contrat_nomme() {
     let dossier = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

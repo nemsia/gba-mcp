@@ -8,10 +8,11 @@
 //!
 //! W15-01 livre un **relais hôte** : la machine est observée par l'appelant,
 //! puis les valeurs sont passées dans les `params` de `step_instruction`.
-//! L'audit W15 (finding F2) constate qu'aucun chemin **automatique** n'existe :
-//! `McpServer` ne possède ni `Cpu` ni `MemoryMap`, et
-//! `consigner_observations` ne fait que désérialiser des valeurs déjà
-//! produites. Le présent contrat exige le producteur machine → MCP.
+//! Finding F2 de l'audit W15, depuis corrigé : aucun chemin **automatique**
+//! n'existait alors : `McpServer` ne possédait ni `Cpu` ni `MemoryMap`, et
+//! `consigner_observations` ne faisait que désérialiser des valeurs déjà
+//! produites. Le présent contrat a exigé le producteur machine → MCP, désormais
+//! livré et couvert par des contrats armés et verts.
 //!
 //! # Interface attendue (documentée, jamais appelée ici)
 //!
@@ -35,7 +36,8 @@
 //! compilation. Aucune valeur d'oracle, aucun cycle compté, aucune suite de
 //! référence lancée, aucune assertion existante modifiée.
 //!
-//! Preuve RED : `cargo test --test w16_tt_end_to_end -- --ignored --nocapture`
+//! Journal RED historique (non rejoué) :
+//! `cargo test --test w16_tt_end_to_end -- --ignored --nocapture`
 //! (code 101 : trois échecs sur l'absence de chemin machine → MCP).
 
 use std::fs;
@@ -224,8 +226,9 @@ fn bras_step_instruction(sources: &[(String, String)]) -> Vec<&str> {
     branches
 }
 
-/// RED 1 — la racine du finding F2 : `gba-mcp` ne possède ni ne reçoit de
-/// machine, donc aucune observation réelle ne peut atteindre `Session`.
+/// RED 1 (à la rédaction) — la racine du finding F2 : `gba-mcp` ne possédait ni
+/// ne recevait de machine, donc aucune observation réelle ne pouvait atteindre
+/// `Session`. Le producteur est depuis livré et le contrat est armé et vert.
 #[test]
 fn producteur_machine_vers_session_sans_params_existe_dans_gba_mcp() {
     let sources = code_mcp();
@@ -239,9 +242,9 @@ fn producteur_machine_vers_session_sans_params_existe_dans_gba_mcp() {
     );
 }
 
-/// RED 2 — même avec un producteur, le chemin doit être câblé dans
-/// `step_instruction` **avant** la capture du snapshot ; sinon le rembobinage
-/// restitue l'état antérieur à la divergence.
+/// RED 2 (à la rédaction) — même avec un producteur, le chemin devait être
+/// câblé dans `step_instruction` **avant** la capture du snapshot ; sinon le
+/// rembobinage restituait l'état antérieur à la divergence. Le câblage est livré.
 #[test]
 fn step_instruction_capture_la_machine_avant_le_snapshot() {
     let sources = code_mcp();
@@ -274,8 +277,9 @@ fn step_instruction_capture_la_machine_avant_le_snapshot() {
     );
 }
 
-/// RED 3 — le producteur doit être atteignable sans aucun `params` : un relais
-/// de valeurs fournies par l'appelant ne constitue pas un chemin automatique.
+/// RED 3 (à la rédaction) — le producteur devait être atteignable sans aucun
+/// `params` : un relais de valeurs fournies par l'appelant ne constituait pas un
+/// chemin automatique. Le chemin sans relais est livré.
 #[test]
 fn serveur_mcp_peut_capturer_sans_injection_par_params() {
     let sources = code_mcp();

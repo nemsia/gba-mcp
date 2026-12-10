@@ -21,10 +21,12 @@
 //! - `040000A0h`/`040000A4h`, y compris par DMA → miroir → `Apu::write_fifo`
 //!   (échantillons), sans cycle ajouté ni valeur d'oracle.
 //!
-//! Aucun scénario n'appelle `Apu::write_fifo` directement : c'est précisément
-//! l'appel de production absent que ces contrats doivent rendre observable.
+//! Aucun scénario n'appelle `Apu::write_fifo` directement : c'était précisément
+//! l'appel de production absent que ces contrats devaient rendre observable
+//! (état à la rédaction).
 //! Les tests restent `#[ignore = "WIP"]` jusqu'à la branche `feat/*` qui
-//! livrera le pont étendu ; seul le retrait de l'attribut sera alors autorisé.
+//! livrait le pont étendu ; cette étape est franchie : l'appel de production est
+//! câblé et les contrats sont armés et verts depuis la livraison.
 
 use gba_apu::Apu;
 use gba_core::Bus;

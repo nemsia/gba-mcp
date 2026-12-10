@@ -9,12 +9,14 @@
 //!
 //! # Finding F2 : allocation dans la boucle chaude
 //!
-//! W16-04 a livré le chemin typé `consigner_audio_hote` : la boucle ROM de
-//! `crates/gba-app/src/gui.rs` draine les miroirs ADR-007, puis consigne
-//! l'état du récepteur et les écritures observées. Le point de consignation
-//! est appelé **dans le corps de `while self.budget > 0`**, donc une fois par
-//! instruction : `gba-mcp` y sérialise le récepteur et copie les écritures,
-//! ce qui alloue à chaque pas tandis que le budget de trame tourne.
+//! État avant le correctif de frontière de trame : W16-04 avait livré le chemin
+//! typé `consigner_audio_hote` : la boucle ROM de `crates/gba-app/src/gui.rs`
+//! drainait les miroirs ADR-007, puis consignait l'état du récepteur et les
+//! écritures observées. Le point de consignation était appelé **dans le corps
+//! de `while self.budget > 0`**, donc une fois par instruction : `gba-mcp` y
+//! sérialisait le récepteur et copiait les écritures, ce qui allouait à chaque
+//! pas tandis que le budget de trame tournait. Le correctif est livré et les
+//! contrats sont armés et verts.
 //!
 //! # Interface attendue (contrat, à implémenter hors de ce commit)
 //!

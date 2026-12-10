@@ -22,7 +22,7 @@
 //!   existantes sont immuables ;
 //! - aucune lecture de `roms/` (ADR-003).
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant ajout du banc, non rejoué)
 //!
 //! `cargo test --test w17_observation_bench -- --ignored --nocapture`
 //! (code 101 attendu sur la base : fonction de banc absente, puis absence
