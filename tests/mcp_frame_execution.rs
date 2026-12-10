@@ -283,7 +283,6 @@ fn verifie_masque_clavier_actif_a_haut() {
 /// Point d'entrée unique : il reste `#[ignore = "WIP"]` jusqu'à la livraison,
 /// puis seul cet attribut est retiré — aucune assertion n'est reformulée.
 #[test]
-#[ignore = "WIP"]
 fn contrats_step_frames_cycles_et_clavier() {
     verifie_surface_de_step_frames();
     verifie_set_keys_une_fois_par_frame();

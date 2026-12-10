@@ -285,7 +285,6 @@ fn verifie_limite_raw_read16_sur_les_ram() {
 /// Point d'entrée unique : il reste `#[ignore = "WIP"]` jusqu'à la livraison,
 /// puis seul cet attribut est retiré — aucune assertion n'est reformulée.
 #[test]
-#[ignore = "WIP"]
 fn contrats_observation_memoire_video_et_capture() {
     verifie_read_memory_couvre_toutes_les_regions();
     verifie_acces_generique_en_largeur();
