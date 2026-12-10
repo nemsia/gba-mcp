@@ -2,10 +2,12 @@
 
 Émulateur **Game Boy Advance** en Rust (`ARM7TDMI`, horloge maître 16,78 MHz, 240×160), conçu autour d'un moteur de **Time-Travel** (rembobinage déterministe) et d'un serveur **MCP** (Model Context Protocol).
 
-> **État :** le cœur d'exécution (CPU, bus, CLI headless) est livré ; le moteur
-> Time-Travel et le serveur MCP ne sont pour l'instant qu'un **squelette**
-> (`crates/gba-mcp/`), à implémenter au **Sprint 4**. Idem pour le rendu
-> (`gba-ppu`, `gba-app`) au Sprint 3 et l'audio (`gba-apu`) au Sprint 4.
+> **État :** le cœur d'exécution (CPU, bus, CLI headless), le rendu PPU,
+> l'APU, le moteur Time-Travel, le serveur MCP et l'application desktop sont
+> **livrés**. Les vagues W1–W21 sont closes ; voir la
+> [synthèse finale du programme](./docs/roadmap/synthese-programme.md).
+> Les dettes conservées et l'état de la release sont précisés
+> [plus bas](#état-de-la-release).
 
 Le projet est conçu pour un développement collaboratif piloté par une équipe d'agents IA : chaque agent dispose d'un périmètre de fichiers exclusif et d'un ensemble de garde-fous automatiques.
 
@@ -14,11 +16,12 @@ Le projet est conçu pour un développement collaboratif piloté par une équipe
 | Sprint | Contenu | Statut |
 | :--- | :--- | :--- |
 | **1. Fondation & CPU** | Workspace, contrats `gba-core`, exécution ARM/Thumb, CLI headless | ✅ livré |
-| **2. Bus, DMA & BIOS** | Carte mémoire, IRQ, DMA, Timers, HLE BIOS, suites de référence | ✅ livré (S2-11 ⬜) |
-| **3. PPU & Affichage** | Rendu par scanline, fenêtre desktop | ⬜ à venir |
-| **4. Audio, Time-Travel & MCP** | APU/FIFO, ring-buffer de *savestates*, serveur MCP | ⬜ à venir |
+| **2. Bus, DMA & BIOS** | Carte mémoire, IRQ, DMA, Timers, HLE BIOS, suites de référence | ✅ livré |
+| **3. PPU & Affichage** | Rendu par scanline, fenêtre desktop | ✅ livré |
+| **4. Audio, Time-Travel & MCP** | APU/FIFO, ring-buffer de *savestates*, serveur MCP | ✅ livré |
+| **Vagues W5–W21** | Finition matérielle, observation, mesure et clôture du programme | ✅ livré — dettes conservées (SIO Normal en NO-GO, HLE `unclassified`) |
 
-Détail et critères d'acceptation : [`docs/roadmap/sprints.md`](./docs/roadmap/sprints.md), backlog : [`docs/roadmap/backlog-sprint2.md`](./docs/roadmap/backlog-sprint2.md).
+Détail et critères d'acceptation : [`docs/roadmap/sprints.md`](./docs/roadmap/sprints.md), backlog : [`docs/roadmap/backlog-sprint2.md`](./docs/roadmap/backlog-sprint2.md), synthèse finale : [`docs/roadmap/synthese-programme.md`](./docs/roadmap/synthese-programme.md), dernière vague : [`docs/roadmap/backlog-vague-w21.md`](./docs/roadmap/backlog-vague-w21.md).
 
 ## Démarrage rapide
 
@@ -40,6 +43,12 @@ cargo run -p gba-cli -- --rom roms/suite.gba --frames 60 --trace
 cargo bench --workspace
 ```
 
+> `./scripts/gate.sh` ne lance pas la suite de référence : l'orchestrateur la
+> rejoue séparément avec `GBA_REF_ROMS=1` et la consigne dans la section LEDGER
+> générée dans `tests/README.md`. Avant la porte humaine, la release est
+> consignée par `./scripts/release_check.sh`, sans résultat ni compteur recopié
+> ici.
+
 ## Structure du dépôt
 
 | Chemin | Contenu | État |
@@ -56,14 +65,14 @@ cargo bench --workspace
 | `crates/gba-cpu/` | Cœur `ARM7TDMI` : décodage/exécution ARM & Thumb, pipeline, HLE BIOS, comptage des cycles. | ✅ Sprint 1-2 |
 | `crates/gba-mem/` | Carte mémoire, miroirs, waitstates, *open bus*, IRQ, DMA, Timers. | ✅ Sprint 2 |
 | `crates/gba-cli/` | Binaire headless (`--rom`/`--frames`/`--trace`) — ADR-002. | ✅ Sprint 1 |
-| `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. | ⬜ squelette (Sprint 3) |
-| `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. | ⬜ squelette (Sprint 4) |
-| `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). | ⬜ squelette (Sprint 4) |
-| `crates/gba-app/` | Application desktop (boucle, fenêtre, audio, vues de debug). | ⬜ squelette (Sprint 3) |
+| `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. | ✅ livré |
+| `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. | ✅ livré |
+| `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). | ✅ livré |
+| `crates/gba-app/` | Application desktop (boucle, fenêtre, sortie audio hôte sous feature `audio` activée par défaut sous G1 — `cpal` restant optionnel au sens Cargo — avec repli strict sur `RecepteurApuSilencieux` si la sonde échoue et chemin headless conservé avec `--no-default-features`, vues de debug). | ✅ livré |
 | `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. | ✅ |
 | `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées — `roms/checksums.txt` → `@qa-reviewer`) — ADR-003. | ⚙ local |
 | `scripts/` | `gate.sh` (contrôles pré-PR : source unique des commandes et du décompte), `check-perimeter.sh` et `check-branch-integrity.sh` (CI), `check-doc-drift.sh` (dérive doc ↔ code), `fetch-roms.sh` (ROMs) — `@architect`. | ✅ |
-| `.github/workflows/ci.yml` | CI : `gate.sh` puis contrôle des périmètres de branches — `@architect`. | ✅ |
+| `.github/workflows/ci.yml` | CI : job Quality gates (provisionnement ALSA avant l'unique appel à `gate.sh`, garde-fous, contrôle des périmètres de branches, dérive doc ↔ code) ; jobs `audio-build` (audio optionnel) et `bench-build` (benchmarks) non bloquants — `@architect`. | ✅ |
 
 ## Workflow en 5 étapes
 
@@ -71,8 +80,16 @@ Cadrage → spécification exécutable (tests TDD sur `main`) → implémentatio
 
 Aux étapes 3-4, l'orchestrateur `/ticket` crée le worktree puis lance le sous-agent `@dev-*` avec un **brief prescriptif** jusqu'à `gate.sh` = 0 ; les portes de merge restent humaines. La boucle `/goal` a été essayée puis **rejetée** (surcoût mesuré, voir [ADR-005](./docs/architecture/adr/005-goal-workflow.md)).
 
+Les vagues W1–W21 ont suivi le même mode : une PR de contrats TDD puis une PR d'intégration, fusionnées en *merge-commit* par l'humain ; le NO-GO HLE est maintenu. Synthèse : [`docs/roadmap/synthese-programme.md`](./docs/roadmap/synthese-programme.md).
+
 Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et [`docs/workflow/quality-gates.md`](./docs/workflow/quality-gates.md).
 
 > **Point d'entrée :** la commande **`/ticket <id>`** (`.opencode/commands/ticket.md`)
 > déroule ces 5 étapes en orchestrant les sous-agents — elle ouvre la PR,
 > mais **ne fusionne jamais** (la merge reste humaine).
+
+## État de la release
+
+La gate de release est dans son état nominal : `scripts/release_check.sh` consolide les preuves avant la porte humaine, mais la release **n'est pas déclarée prête**. Les sondes WIP maintenues par construction sont documentées par l'[arbitrage humain daté du 2026-12-09](./docs/workflow/quality-gates.md) (§4.1) ; un contrôle vert, même répété, ne vaut pas autorisation de fusion.
+
+Les dettes restent conservées : chemin SIO Normal en NO-GO, divergence HLE close en `unclassified` sans cause revendiquée, sortie audio `cpal` activée par défaut sous G1 via la feature `audio`, avec repli silencieux conservé sur `RecepteurApuSilencieux` si la sonde échoue. Aucune valeur de verdict n'est recopiée ici : la section LEDGER générée dans `tests/README.md` reste l'artefact canonique.
