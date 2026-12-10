@@ -272,7 +272,6 @@ fn verifie_consigner_machine_precede_la_capture_du_snapshot() {
 /// `#[ignore = "WIP"]` jusqu’à la livraison des API attendues, puis le retrait
 /// de cet attribut active l’ensemble des vérifications sans rien modifier.
 #[test]
-#[ignore = "WIP"]
 fn contrats_execution_reelle_et_observation() {
     verifie_step_instruction_execute_la_machine_attachee();
     verifie_compteurs_de_l_outil_refletent_la_machine_attachee();

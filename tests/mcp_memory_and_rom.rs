@@ -218,7 +218,6 @@ fn verifie_load_rom_avec_un_octet_est_une_erreur_sans_panique() {
 /// `#[ignore = "WIP"]` jusqu’à la livraison des API attendues, puis le retrait
 /// de cet attribut active l’ensemble des vérifications sans rien modifier.
 #[test]
-#[ignore = "WIP"]
 fn contrats_memoire_et_frontiere_rom() {
     verifie_write_memory_ecrit_sur_le_bus_avec_repli_session();
     verifie_plage_rom_protegee_ou_marquee_non_persistante();
