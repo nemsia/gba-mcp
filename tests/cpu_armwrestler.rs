@@ -24,9 +24,9 @@
 //! ## Constat de la première exécution
 //!
 //! La ROM n'atteint jamais un PC **identique** d'un pas au suivant : sa zone
-//! chaude est une routine de copie ROM→VRAM de **13 instructions** dont le PC
-//! revient toutes les 13 instructions, jamais deux fois consécutivement. Le
-//! critère antérieur (« PC identique pendant N instructions ») était donc
+//! chaude est une routine de copie ROM→VRAM **à boucles imbriquées**, si bien
+//! que le PC n'y est jamais identique deux pas consécutifs. Le critère
+//! antérieur (« PC identique pendant N instructions ») était donc
 //! structurellement inatteignable, alors que l'exécution est saine : cycles
 //! toujours strictement positifs, `DISPSTAT`/`VCOUNT`/`IME`/`KEYINPUT` dans
 //! leurs valeurs nominales, `r7` progresse dans la VRAM. Aucun blocage matériel.
