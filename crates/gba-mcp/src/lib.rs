@@ -16,6 +16,7 @@
 //! | Introspection graphique | `inspect_oam_sprites` |
 //! | Contrôle temporel | `step_instruction`, `step_frame`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
 //! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
+//! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
 //!
 //! # Invariants techniques
 //!
@@ -37,9 +38,13 @@
 //! enveloppe autour de cette bibliothèque.
 //!
 //! Les outils annoncés par `tools/list` mais non encore exécutables
-//! (`write_memory`, `capture_screen`, points d'arrêt, `continue`, …) sont
+//! (`capture_screen`, `step_frames`, `get_video_state`, `detect_panic`) sont
 //! volontairement documentés comme tels : `tools/call` leur répond `-32601`
 //! **sans aucun effet de bord**. Annoncer un outil ne le fait pas exécuter.
+//! Les outils du lot T2 (`write_memory`, points d'arrêt et `continue`) sont
+//! désormais exécutables. Le chargement d'une image ROM reste une affaire
+//! d'hôte : la bibliothèque ne reçoit que des octets, par
+//! [`McpServer::charger_rom`], et n'effectue aucune entrée/sortie fichier.
 //!
 //! # État d'avancement
 //!
@@ -47,12 +52,14 @@
 //! capacité, rembobinage non destructif et aller-retour `serde`. Le
 //! désassembleur (S4-02, vague W3) délègue au décodeur pur de `gba-cpu` ;
 //! le serveur MCP (S4-04, vague W4) traite les requêtes comme une fonction
-//! pure, sans socket ni horloge.
+//! pure, sans socket ni horloge. Le pas d'instruction (lot T2) cadence la
+//! machine attachée avant de consigner la frontière déterministe ; le repli
+//! sans machine conserve le `pc += 4` historique.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 
-use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow, Machine as _};
+use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow, Machine as _, RomError};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
     AluOp, ArmKind, BlockMode, Condition, Cpu, HalfAccess, HalfOffset, HiOp, Instruction,
@@ -270,6 +277,12 @@ struct Snapshot {
     /// Observation de la dernière instruction exécutée par la machine.
     #[serde(default)]
     derniere_observation: InstructionObservationState,
+    /// Points d'arrêt actifs au point de consignation (Time-Travel).
+    #[serde(default)]
+    breakpoints: Vec<u32>,
+    /// Cycle matériel courant (zéro pour le repli sans machine).
+    #[serde(default)]
+    cycles: u64,
 }
 
 impl Snapshot {
@@ -287,6 +300,8 @@ impl Snapshot {
             pending_audio_writes: session.pending_audio_writes.clone(),
             etat_recepteur_apu: session.etat_recepteur_apu.clone(),
             derniere_observation: session.derniere_observation.clone(),
+            breakpoints: session.breakpoints.clone(),
+            cycles: session.cycles,
         }
     }
 
@@ -305,6 +320,8 @@ impl Snapshot {
             .clone_from(&self.pending_audio_writes);
         session.etat_recepteur_apu = self.etat_recepteur_apu.clone();
         session.derniere_observation = self.derniere_observation.clone();
+        session.breakpoints.clone_from(&self.breakpoints);
+        session.cycles = self.cycles;
     }
 }
 
@@ -918,6 +935,14 @@ const ADRESSE_RENDU_VRAM: u32 = 0x0601_0000;
 /// couvertes par `Bus::raw_read16` et renverrait toujours `0` : le registre I/O
 /// en est la source matérielle, sans valeur d'oracle ni écriture fabriquée.
 const ADRESSE_REGISTRE_IF: u32 = 0x0400_0202;
+/// Début de la fenêtre cartouche (GBATEK `08000000h`) : une écriture visant
+/// cette fenêtre n'est pas persistante (GBATEK : écriture ROM « - »).
+const ROM_START: u32 = 0x0800_0000;
+/// Fin exclusive de la fenêtre cartouche (GBATEK `0E000000h`).
+const ROM_END: u32 = 0x0E00_0000;
+/// Borne de sécurité d'un `continue` : une commande d'agent ne peut jamais
+/// demander un nombre illimité d'instructions.
+const MAX_CONTINUE_INSTRUCTIONS: u64 = 100_000;
 
 /// État d'une session d'émulation exposée au serveur MCP.
 ///
@@ -985,6 +1010,16 @@ pub struct Session {
     /// antérieures à W16.
     #[serde(default)]
     derniere_observation: InstructionObservationState,
+    /// Points d'arrêt auxquels l'exécution doit s'arrêter **avant**
+    /// l'instruction. Sérialisés, jamais exclus : le rembobinage les restaure.
+    /// Défaut pour les sessions antérieures au lot T2.
+    #[serde(default)]
+    breakpoints: Vec<u32>,
+    /// Cycle matériel courant, aligné sur le `Scheduler` de la machine
+    /// attachée. Zéro tant qu'aucune machine réelle n'est attachée : aucun
+    /// cycle n'est fabriqué pour le repli. Défaut pour les sessions antérieures.
+    #[serde(default)]
+    cycles: u64,
 }
 
 impl Session {
@@ -1007,12 +1042,52 @@ impl Session {
             pending_audio_writes: Vec::new(),
             etat_recepteur_apu: None,
             derniere_observation: InstructionObservationState::default(),
+            breakpoints: Vec::new(),
+            cycles: 0,
         }
     }
 
     /// Fixe le compteur de programme.
     pub fn set_pc(&mut self, pc: u32) {
         self.pc = pc;
+    }
+
+    /// Consigne le pas réellement exécuté par la machine attachée : PC, cycle
+    /// matériel et compteur d'instructions viennent de l'exécuteur, jamais
+    /// d'une largeur supposée ni d'une valeur injectée.
+    fn note_instruction(&mut self, pc: u32, cycles: u64) {
+        self.pc = pc;
+        self.cycles = cycles;
+        self.instructions = self.instructions.wrapping_add(1);
+        self.derniere_instruction = Some(Snapshot::capturer(self));
+    }
+
+    /// Ajoute un point d'arrêt ; renvoie `false` s'il était déjà posé.
+    fn ajouter_breakpoint(&mut self, adresse: u32) -> bool {
+        if self.breakpoints.contains(&adresse) {
+            return false;
+        }
+        self.breakpoints.push(adresse);
+        true
+    }
+
+    /// Retire un point d'arrêt ; renvoie `false` s'il était absent.
+    fn retirer_breakpoint(&mut self, adresse: u32) -> bool {
+        let avant = self.breakpoints.len();
+        self.breakpoints.retain(|pc| *pc != adresse);
+        avant != self.breakpoints.len()
+    }
+
+    /// Vrai si le PC courant est un point d'arrêt actif.
+    fn a_breakpoint(&self, pc: u32) -> bool {
+        self.breakpoints.contains(&pc)
+    }
+
+    /// Liste triée des points d'arrêt : ordre déterministe, réponse concise.
+    fn liste_breakpoints(&self) -> Vec<u32> {
+        let mut liste = self.breakpoints.clone();
+        liste.sort_unstable();
+        liste
     }
 
     /// Écrit des octets en mémoire, avec repli circulaire au-delà de 64 Ko.
@@ -1356,9 +1431,9 @@ fn outil_a_venir(nom: &str, role: &str, champs: &[(&str, &str)]) -> Value {
     entree_catalogue(nom, &description, champs)
 }
 
-/// Catalogue complet publié par `tools/list` : les dix outils exécutables et
-/// les outils cibles du poste de développement. Chaque entrée porte un nom,
-/// une description non vide et un `inputSchema` de type `object`.
+/// Catalogue complet publié par `tools/list` : les outils exécutables et les
+/// outils cibles du poste de développement encore en attente. Chaque entrée
+/// porte un nom, une description non vide et un `inputSchema` de type `object`.
 fn catalogue_outils() -> Vec<Value> {
     vec![
         entree_catalogue(
@@ -1411,28 +1486,40 @@ fn catalogue_outils() -> Vec<Value> {
             "Restaure une session enregistrée sous un identifiant.",
             &[("id", "string")],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "write_memory",
-            "Écriture mémoire pilotée par l'agent",
-            &[("address", "integer"), ("bytes", "array")],
+            "Écrit des octets sur le bus de la machine attachée (repli sur la session) ; la fenêtre ROM est refusée.",
+            &[
+                ("address", "integer"),
+                ("bytes", "array"),
+                ("width", "integer"),
+            ],
         ),
         outil_a_venir(
             "capture_screen",
             "Capture de l'image vidéo native 240x160",
             &[],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "set_breakpoint",
-            "Pose d'un point d'arrêt",
+            "Pose un point d'arrêt sur un PC ; l'exécution s'arrête avant l'instruction visée.",
             &[("address", "integer")],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "clear_breakpoint",
-            "Retrait d'un point d'arrêt",
+            "Retire un point d'arrêt précédemment posé.",
             &[("address", "integer")],
         ),
-        outil_a_venir("list_breakpoints", "Liste des points d'arrêt", &[]),
-        outil_a_venir("continue", "Reprise de l'exécution", &[]),
+        entree_catalogue(
+            "list_breakpoints",
+            "Liste les points d'arrêt de la session.",
+            &[],
+        ),
+        entree_catalogue(
+            "continue",
+            "Exécute au plus max_instructions et s'arrête sur un point d'arrêt.",
+            &[("max_instructions", "integer")],
+        ),
         outil_a_venir(
             "step_frames",
             "Avancée de plusieurs frames",
@@ -1520,6 +1607,33 @@ impl McpServer {
         self.machine.as_mut()
     }
 
+    /// PC courant : celui de la machine attachée lorsqu'elle existe, sinon le
+    /// miroir de la session (repli historique). Aucune valeur n'est fabriquée.
+    fn pc_courant(&self) -> u32 {
+        self.machine
+            .as_ref()
+            .map_or(self.session.pc, |machine| machine.registers().pc())
+    }
+
+    /// Attache une machine reconstruite à partir d'une image ROM déjà lue par
+    /// l'hôte. Aucune entrée/sortie ici : les octets sont le seul entrant.
+    ///
+    /// Une image invalide est refusée par l'erreur typée [`RomError`], sans
+    /// panique et sans modifier le serveur. Un chargement réussi remet la
+    /// session à neuf — points d'arrêt inclus — puis synchronise son PC et son
+    /// cycle avec l'amorçage matériel de la machine.
+    pub fn charger_rom(&mut self, rom: &[u8]) -> Result<(), RomError> {
+        let mut machine = Cpu::new(MemoryMap::new());
+        machine.load_rom(rom)?;
+        let pc = machine.registers().pc();
+        let cycle = machine.cycle();
+        self.session = Session::new();
+        self.session.set_pc(pc);
+        self.session.cycles = cycle;
+        self.machine = Some(machine);
+        Ok(())
+    }
+
     /// Consigne l'état typé du récepteur APU de l'hôte et les écritures audio
     /// réellement observées, sans conversion JSON, sans `params` et sans cycle
     /// ajouté.
@@ -1579,7 +1693,88 @@ impl McpServer {
                 };
                 Ok(json!({"address": adresse, "thumb": thumb, "mnemonic": mnemonic}))
             }
+            "write_memory" => {
+                let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
+                let octets: Vec<u8> = parametres
+                    .get("bytes")
+                    .and_then(Value::as_array)
+                    .map(|tableau| {
+                        tableau
+                            .iter()
+                            .map(|valeur| {
+                                u8::try_from(valeur.as_u64().unwrap_or(0)).unwrap_or(u8::MAX)
+                            })
+                            .collect()
+                    })
+                    .ok_or((-32602, "Invalid params"))?;
+                let largeur = entier(parametres, "width").unwrap_or(8);
+                let debut = u32::try_from(adresse).unwrap_or(u32::MAX);
+                let fin = debut.saturating_add(u32::try_from(octets.len()).unwrap_or(u32::MAX));
+                // GBATEK : la fenêtre cartouche est en lecture seule. Refus
+                // explicite, sans effet de bord, même pour un relais de session.
+                if debut < ROM_END && fin > ROM_START {
+                    return Err((-32602, "ROM writes are not persistent"));
+                }
+                let pas = match largeur {
+                    8 => 1_u32,
+                    16 => 2,
+                    32 => 4,
+                    _ => return Err((-32602, "Invalid params")),
+                };
+                if let Some(machine) = self.machine.as_mut() {
+                    let bus = machine.bus_mut();
+                    let mut cible = debut;
+                    match largeur {
+                        8 => {
+                            for octet in &octets {
+                                bus.write8(cible, *octet);
+                                cible = cible.wrapping_add(pas);
+                            }
+                        }
+                        16 => {
+                            for paire in octets.chunks(2) {
+                                let faible = paire.first().copied().unwrap_or(0);
+                                let fort = paire.get(1).copied().unwrap_or(0);
+                                bus.write16(cible, u16::from_le_bytes([faible, fort]));
+                                cible = cible.wrapping_add(pas);
+                            }
+                        }
+                        32 => {
+                            for groupe in octets.chunks(4) {
+                                let mot = [
+                                    groupe.first().copied().unwrap_or(0),
+                                    groupe.get(1).copied().unwrap_or(0),
+                                    groupe.get(2).copied().unwrap_or(0),
+                                    groupe.get(3).copied().unwrap_or(0),
+                                ];
+                                bus.write32(cible, u32::from_le_bytes(mot));
+                                cible = cible.wrapping_add(pas);
+                            }
+                        }
+                        _ => return Err((-32602, "Invalid params")),
+                    }
+                } else {
+                    self.session.write_memory(debut, &octets);
+                }
+                Ok(json!({
+                    "address": adresse,
+                    "width": largeur,
+                    "bytes": octets.len(),
+                    "persistent": true,
+                }))
+            }
             "step_instruction" => {
+                let pc_avant = self.pc_courant();
+                // Un point d'arrêt sur le PC courant interdit tout effet de
+                // bord : on rapporte l'arrêt **avant** d'exécuter l'instruction.
+                if self.session.a_breakpoint(pc_avant) {
+                    return Ok(json!({
+                        "halted": true,
+                        "reason": "breakpoint",
+                        "pc": u64::from(pc_avant),
+                        "instructions": self.session.instructions,
+                    }));
+                }
                 // ADR-012 : l'observation doit être renseignée **avant** la
                 // capture de la frontière d'instruction, sinon le snapshot
                 // consignerait l'état antérieur à la divergence.
@@ -1594,12 +1789,34 @@ impl McpServer {
                 if let Some(machine) = self.machine.as_mut() {
                     let mut sink = SinkAudioNeutre;
                     consigner_machine(&mut self.session, machine, &mut sink);
+                    let _ = machine.step_instruction();
+                    let pc = machine.registers().pc();
+                    // L'observation post-pas vient du décodeur exécuté, pas
+                    // d'une valeur fabriquée : cohérence disassembleur / exécution.
+                    self.session.derniere_observation =
+                        InstructionObservationState::from(machine.last_observation());
+                    let cycles = machine.cycle();
+                    self.session.note_instruction(pc, cycles);
+                    Ok(json!({
+                        "pc": u64::from(pc),
+                        "instructions": self.session.instructions,
+                        "cycles": cycles,
+                        "halted": false,
+                        "reason": "executed",
+                    }))
+                } else {
+                    // Repli documenté : serveur nu, sans machine attachée. Le
+                    // PC avance d'une largeur ARM et le compteur croît, sans
+                    // cycle supposé ni panique.
+                    self.session.step_instruction();
+                    Ok(json!({
+                        "pc": u64::from(self.session.pc),
+                        "instructions": self.session.instructions,
+                        "cycles": self.session.cycles,
+                        "halted": false,
+                        "reason": "executed",
+                    }))
                 }
-                self.session.step_instruction();
-                Ok(json!({
-                    "pc": u64::from(self.session.pc),
-                    "instructions": self.session.instructions,
-                }))
             }
             "step_frame" => {
                 self.session.step_frame();
@@ -1649,6 +1866,52 @@ impl McpServer {
             "inspect_oam_sprites" => {
                 let sprites = self.session.sprites_oam();
                 Ok(json!({"count": sprites.len(), "sprites": sprites}))
+            }
+            "set_breakpoint" => {
+                let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
+                let pc = u32::try_from(adresse).unwrap_or(u32::MAX);
+                let ajoute = self.session.ajouter_breakpoint(pc);
+                Ok(json!({
+                    "address": u64::from(pc),
+                    "added": ajoute,
+                    "breakpoints": self.session.liste_breakpoints(),
+                }))
+            }
+            "clear_breakpoint" => {
+                let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
+                let pc = u32::try_from(adresse).unwrap_or(u32::MAX);
+                let retire = self.session.retirer_breakpoint(pc);
+                Ok(json!({
+                    "address": u64::from(pc),
+                    "removed": retire,
+                    "breakpoints": self.session.liste_breakpoints(),
+                }))
+            }
+            "list_breakpoints" => {
+                let liste = self.session.liste_breakpoints();
+                Ok(json!({"count": liste.len(), "breakpoints": liste}))
+            }
+            "continue" => {
+                let max_instructions =
+                    entier(parametres, "max_instructions").ok_or((-32602, "Invalid params"))?;
+                let limite = usize::try_from(max_instructions.min(MAX_CONTINUE_INSTRUCTIONS))
+                    .unwrap_or(usize::MAX);
+                let mut executees = 0_usize;
+                let mut raison = "limit";
+                for _ in 0..limite {
+                    if self.session.a_breakpoint(self.pc_courant()) {
+                        raison = "breakpoint";
+                        break;
+                    }
+                    let _ = self.outil("step_instruction", &Value::Object(Map::new()))?;
+                    executees = executees.saturating_add(1);
+                }
+                Ok(json!({
+                    "halted": raison == "breakpoint",
+                    "reason": raison,
+                    "pc": u64::from(self.pc_courant()),
+                    "instructions": executees,
+                }))
             }
             _ => Err((-32601, "Method not found")),
         }
@@ -1759,14 +2022,11 @@ pub fn run_io(
     err: &mut dyn Write,
     rom: &[u8],
 ) -> i32 {
-    let mut machine = Cpu::new(MemoryMap::new());
-    if let Err(cause) = machine.load_rom(rom) {
+    let mut serveur = McpServer::new();
+    if let Err(cause) = serveur.charger_rom(rom) {
         let _ = writeln!(err, "ERREUR : image ROM invalide : {cause}");
         return 1;
     }
-
-    let mut serveur = McpServer::new();
-    serveur.attacher_machine(machine);
 
     let lecteur = BufReader::new(entree);
     for ligne in lecteur.lines() {

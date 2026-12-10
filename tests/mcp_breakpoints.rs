@@ -240,7 +240,6 @@ fn verifie_session_sans_cle_defaut_reste_deserialisable() {
 /// `#[ignore = "WIP"]` jusqu’à la livraison des API attendues, puis le retrait
 /// de cet attribut active l’ensemble des vérifications sans rien modifier.
 #[test]
-#[ignore = "WIP"]
 fn contrats_breakpoints_et_continue_borne() {
     verifie_outils_de_breakpoint_sont_exposes();
     verifie_breakpoints_de_la_session_sont_serialises_avec_defaut();
