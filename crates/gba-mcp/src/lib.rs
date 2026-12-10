@@ -25,6 +25,22 @@
 //! 3. Dépendances : `gba-core` (contrats), `gba-cpu` (décodeur et CPU attaché)
 //!    et `gba-mem` (machine attachée) — aucun cycle inter-crates.
 //!
+//! # Protocole MCP et transport stdio
+//!
+//! En plus des outils, `McpServer::handle` prend en charge `initialize`,
+//! `ping`, `tools/list` et `tools/call`. La notification
+//! `notifications/initialized` ne reçoit aucune réponse. Ces méthodes sont
+//! pures : `initialize` annonce les capacités sans réinitialiser la session.
+//! [`run_io`] est le point d'entrée testable : il lit l'entrée standard
+//! (`stdin`) **un objet JSON par ligne**, réserve `sortie` aux réponses du
+//! protocole et envoie ses diagnostics sur `err`. Le binaire hôte n'est qu'une
+//! enveloppe autour de cette bibliothèque.
+//!
+//! Les outils annoncés par `tools/list` mais non encore exécutables
+//! (`write_memory`, `capture_screen`, points d'arrêt, `continue`, …) sont
+//! volontairement documentés comme tels : `tools/call` leur répond `-32601`
+//! **sans aucun effet de bord**. Annoncer un outil ne le fait pas exécuter.
+//!
 //! # État d'avancement
 //!
 //! `RingBuffer` est opérationnel (vague W1) : historique borné par une
@@ -34,8 +50,9 @@
 //! pure, sans socket ni horloge.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::io::{BufRead, BufReader, Read, Write};
 
-use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow};
+use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow, Machine as _};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
     AluOp, ArmKind, BlockMode, Condition, Cpu, HalfAccess, HalfOffset, HiOp, Instruction,
@@ -1283,8 +1300,159 @@ fn identifiant(parametres: &Value) -> String {
     }
 }
 
+/// Version MCP annoncée par défaut, utilisée quand le client n'en propose pas.
+const VERSION_PROTOCOLE: &str = "2024-11-05";
+
+/// Rappel joint à chaque outil annoncé mais non encore exécutable. Une annonce
+/// dans `tools/list` n'autorise aucune exécution : `tools/call` renvoie
+/// `-32601` sans toucher à la session ni à la machine.
+const OUTIL_NON_IMPLEMENTE: &str = "Outil annoncé pour le poste de développement, non encore implémenté : tools/call répond -32601 sans effet de bord.";
+
+/// Méthodes de protocole, distinctes des outils : `tools/call` ne les relaie
+/// pas, ce qui interdit toute réentrance dans la boucle de délégation.
+const METHODES_PROTOCOLE: [&str; 5] = [
+    "initialize",
+    "ping",
+    "tools/list",
+    "tools/call",
+    "notifications/initialized",
+];
+
+/// Réponse de `initialize` : version, capacités et identification du serveur.
+///
+/// Fonction pure : aucune lecture ni écriture de session. Une seconde
+/// initialisation laisse l'état observable par `get_cpu_state` inchangé.
+fn protocole_initialise(parametres: &Value) -> Value {
+    let version = parametres
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .filter(|texte| !texte.is_empty())
+        .unwrap_or(VERSION_PROTOCOLE);
+    json!({
+        "protocolVersion": version,
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "gba-mcp", "version": env!("CARGO_PKG_VERSION")},
+    })
+}
+
+/// Construit l'`inputSchema` d'un outil : un objet avec ses seules propriétés
+/// typées, sans contrainte annexe, pour rester concis dans la fenêtre du client.
+fn entree_catalogue(nom: &str, description: &str, champs: &[(&str, &str)]) -> Value {
+    let mut proprietes = Map::new();
+    for (cle, type_champ) in champs {
+        proprietes.insert(String::from(*cle), json!({"type": *type_champ}));
+    }
+    json!({
+        "name": nom,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": proprietes},
+    })
+}
+
+/// Entrée d'un outil annoncé mais non encore exécutable (voir
+/// [`OUTIL_NON_IMPLEMENTE`]).
+fn outil_a_venir(nom: &str, role: &str, champs: &[(&str, &str)]) -> Value {
+    let description = format!("{role}. {OUTIL_NON_IMPLEMENTE}");
+    entree_catalogue(nom, &description, champs)
+}
+
+/// Catalogue complet publié par `tools/list` : les dix outils exécutables et
+/// les outils cibles du poste de développement. Chaque entrée porte un nom,
+/// une description non vide et un `inputSchema` de type `object`.
+fn catalogue_outils() -> Vec<Value> {
+    vec![
+        entree_catalogue(
+            "get_cpu_state",
+            "Lit le compteur de programme et le nombre d'instructions exécutées.",
+            &[],
+        ),
+        entree_catalogue(
+            "read_memory",
+            "Lit des octets en mémoire à partir d'une adresse (repli circulaire au-delà de 64 Ko).",
+            &[("address", "integer"), ("length", "integer")],
+        ),
+        entree_catalogue(
+            "disassemble_at",
+            "Désassemble une instruction au moyen du décodeur de gba-cpu.",
+            &[("address", "integer"), ("thumb", "boolean")],
+        ),
+        entree_catalogue(
+            "inspect_oam_sprites",
+            "Inspecte les entrées OAM visibles (GBATEK 07000000h).",
+            &[],
+        ),
+        entree_catalogue(
+            "step_instruction",
+            "Avance d'une instruction et consigne l'état à cette frontière déterministe.",
+            &[],
+        ),
+        entree_catalogue(
+            "step_frame",
+            "Avance d'une frame et consigne l'état matériel complet.",
+            &[],
+        ),
+        entree_catalogue(
+            "rewind_frames",
+            "Rembobine sans consommer l'historique des snapshots.",
+            &[("frames", "integer")],
+        ),
+        entree_catalogue(
+            "set_keypad_state",
+            "Fixe le masque KEYINPUT et le nombre de frames de maintien.",
+            &[("buttons", "integer"), ("frames", "integer")],
+        ),
+        entree_catalogue(
+            "save_snapshot",
+            "Enregistre la session courante sous un identifiant.",
+            &[("id", "string"), ("label", "string")],
+        ),
+        entree_catalogue(
+            "load_snapshot",
+            "Restaure une session enregistrée sous un identifiant.",
+            &[("id", "string")],
+        ),
+        outil_a_venir(
+            "write_memory",
+            "Écriture mémoire pilotée par l'agent",
+            &[("address", "integer"), ("bytes", "array")],
+        ),
+        outil_a_venir(
+            "capture_screen",
+            "Capture de l'image vidéo native 240x160",
+            &[],
+        ),
+        outil_a_venir(
+            "set_breakpoint",
+            "Pose d'un point d'arrêt",
+            &[("address", "integer")],
+        ),
+        outil_a_venir(
+            "clear_breakpoint",
+            "Retrait d'un point d'arrêt",
+            &[("address", "integer")],
+        ),
+        outil_a_venir("list_breakpoints", "Liste des points d'arrêt", &[]),
+        outil_a_venir("continue", "Reprise de l'exécution", &[]),
+        outil_a_venir(
+            "step_frames",
+            "Avancée de plusieurs frames",
+            &[("frames", "integer")],
+        ),
+        outil_a_venir(
+            "get_video_state",
+            "Lecture de l'état vidéo (registres et couches)",
+            &[],
+        ),
+        outil_a_venir(
+            "detect_panic",
+            "Détection d'un état de panique de la ROM",
+            &[],
+        ),
+    ]
+}
+
 /// Construit une enveloppe JSON-RPC 2.0 : `result` ou `error`, jamais les deux.
-fn enveloppe(id: Value, resultat: Option<Value>, erreur: Option<(i64, &'static str)>) -> String {
+fn enveloppe(id: Value, resultat: Option<Value>, erreur: Option<(i64, &str)>) -> String {
     let mut objet = Map::new();
     objet.insert(String::from("jsonrpc"), Value::from("2.0"));
     objet.insert(String::from("id"), id);
@@ -1486,12 +1654,60 @@ impl McpServer {
         }
     }
 
+    /// Traite un appel `tools/call` : `params.name` désigne l'outil et
+    /// `params.arguments` lui est transmis. La donnée produite par `handle`
+    /// est enveloppée dans un unique bloc de contenu textuel MCP ; les codes
+    /// d'erreur JSON-RPC sont reconduits sans réécriture.
+    fn appel_outil(&mut self, id: Value, parametres: &Value) -> String {
+        let Some(nom) = parametres.get("name").and_then(Value::as_str) else {
+            return enveloppe(id, None, Some((-32602, "Invalid params")));
+        };
+        if METHODES_PROTOCOLE.contains(&nom) {
+            return enveloppe(id, None, Some((-32601, "Method not found")));
+        }
+        let arguments = match parametres.get("arguments") {
+            None | Some(Value::Null) => Value::Object(Map::new()),
+            Some(args @ Value::Object(_)) => args.clone(),
+            Some(_) => return enveloppe(id, None, Some((-32602, "Invalid params"))),
+        };
+
+        // Délégation au même processeur JSON-RPC que l'appel direct : aucun
+        // comportement d'outil ne peut diverger entre les deux voies.
+        let demande = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "method": nom,
+            "params": arguments,
+        }))
+        .unwrap_or_else(|_| String::from(r#"{"jsonrpc":"2.0"}"#));
+        let brut = self.handle(&demande);
+        let Ok(reponse) = serde_json::from_str::<Value>(&brut) else {
+            return enveloppe(id, None, Some((-32603, "Internal error")));
+        };
+        if let Some(erreur) = reponse.get("error") {
+            let code = erreur.get("code").and_then(Value::as_i64).unwrap_or(-32603);
+            let message = erreur
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Internal error");
+            return enveloppe(id, None, Some((code, message)));
+        }
+        let donnees = reponse.get("result").cloned().unwrap_or(Value::Null);
+        enveloppe(
+            id,
+            Some(json!({
+                "content": [{"type": "text", "text": donnees.to_string()}],
+            })),
+            None,
+        )
+    }
+
     /// Traite une requête JSON-RPC 2.0 et renvoie une réponse déterministe.
     ///
     /// La réponse conserve `jsonrpc` et l'id de transport de la requête pour
     /// tous les outils, snapshots inclus : `params.id` est un paramètre
     /// applicatif qui ne se substitue jamais à l'id de l'enveloppe (§4.2).
-    /// Une méthode inconnue donne `-32601`, sans effet sur l'état.
+    /// Une méthode inconnue donne `-32601`, sans effet sur l'état. Les
+    /// notifications n'ont pas de réponse : `handle` renvoie alors `""`.
     #[must_use]
     pub fn handle(&mut self, request: &str) -> String {
         let Ok(valeur) = serde_json::from_str::<Value>(request) else {
@@ -1506,9 +1722,16 @@ impl McpServer {
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
 
-        match self.outil(methode, &parametres) {
-            Ok(donnees) => enveloppe(id, Some(donnees), None),
-            Err((code, message)) => enveloppe(id, None, Some((code, message))),
+        match methode {
+            "notifications/initialized" => String::new(),
+            "initialize" => enveloppe(id, Some(protocole_initialise(&parametres)), None),
+            "ping" => enveloppe(id, Some(json!({})), None),
+            "tools/list" => enveloppe(id, Some(json!({"tools": catalogue_outils()})), None),
+            "tools/call" => self.appel_outil(id, &parametres),
+            _ => match self.outil(methode, &parametres) {
+                Ok(donnees) => enveloppe(id, Some(donnees), None),
+                Err((code, message)) => enveloppe(id, None, Some((code, message))),
+            },
         }
     }
 }
@@ -1517,4 +1740,55 @@ impl Default for McpServer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Boucle MCP sur flux injectés : point d'entrée testable de l'hôte stdio.
+///
+/// L'entrée standard (`stdin`) est lue **une ligne JSON par requête** ; une
+/// seule réponse JSON, terminée par `\n`, est écrite sur `sortie`. Les
+/// notifications n'écrivent rien. Tous les diagnostics vont sur `err`, jamais
+/// sur `sortie` : le protocole seul occupe la sortie standard. L'état du
+/// serveur est créé une fois et conservé pour toute la durée du processus :
+/// `initialize` ne le réinitialise pas.
+///
+/// Une ROM invalide est signalée sur `err` et donne un code de sortie non nul,
+/// sans panique. Retourne `0` lorsque toutes les lignes ont été traitées.
+pub fn run_io(
+    entree: &mut dyn Read,
+    sortie: &mut dyn Write,
+    err: &mut dyn Write,
+    rom: &[u8],
+) -> i32 {
+    let mut machine = Cpu::new(MemoryMap::new());
+    if let Err(cause) = machine.load_rom(rom) {
+        let _ = writeln!(err, "ERREUR : image ROM invalide : {cause}");
+        return 1;
+    }
+
+    let mut serveur = McpServer::new();
+    serveur.attacher_machine(machine);
+
+    let lecteur = BufReader::new(entree);
+    for ligne in lecteur.lines() {
+        let texte = match ligne {
+            Ok(texte) => texte,
+            Err(cause) => {
+                let _ = writeln!(err, "ERREUR : lecture de l'entrée standard : {cause}");
+                let erreur = enveloppe(Value::Null, None, Some((-32700, "Parse error")));
+                if writeln!(sortie, "{erreur}").is_err() {
+                    return 1;
+                }
+                continue;
+            }
+        };
+        let reponse = serveur.handle(&texte);
+        if reponse.is_empty() {
+            continue;
+        }
+        if writeln!(sortie, "{reponse}").is_err() {
+            let _ = writeln!(err, "ERREUR : écriture de la réponse impossible");
+            return 1;
+        }
+    }
+    0
 }
