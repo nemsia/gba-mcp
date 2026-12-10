@@ -1,8 +1,9 @@
 #![cfg(feature = "audio")]
-//! Sortie audio hôte optionnelle (W19-02, porte G0) — adaptateur natif et sonde.
+//! Sortie audio hôte optionnelle (W19-02 / G1) — adaptateur natif et sonde.
 //!
-//! Ce module n'est compilé que sous la feature `audio`, désactivée par défaut.
-//! Le repli du chemin headless reste [`RecepteurApuSilencieux`] : aucune carte
+//! Ce module n'est compilé que sous la feature `audio`, activée par défaut
+//! depuis G1 (désactivable par `--no-default-features`). Le repli d'exécution
+//! reste [`RecepteurApuSilencieux`] : aucune carte
 //! son, aucun outillage système et aucune erreur d'ouverture ne doivent
 //! provoquer de panique ni modifier l'état matériel sérialisé.
 //!

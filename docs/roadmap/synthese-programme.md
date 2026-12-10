@@ -90,10 +90,12 @@ rouverte ni amendée par ce document.
   à des crates et un déterminisme **CONFORMES**, et à une documentation soldée
   pour les findings D1–D3, sans effet sur les contrôles, les contrats ni la
   release.
-- Les dettes sont conservées : le chemin SIO Normal reste en NO-GO, la
-  divergence HLE reste close en `unclassified` sans cause revendiquée, `cpal`
-  reste optionnel et non activé par défaut au profit du récepteur silencieux,
-  et les six sondes WIP restent maintenues par construction.
+- Les dettes SIO et HLE sont conservées : le chemin SIO Normal reste en NO-GO
+  et la divergence HLE reste close en `unclassified` sans cause revendiquée ;
+  les six sondes WIP restent maintenues par construction. La porte G1,
+  désormais ouverte et consignée dans cette synthèse finale, active par défaut
+  la dépendance optionnelle `cpal` derrière la feature `audio`, avec repli
+  strict sur `RecepteurApuSilencieux` si la sonde ALSA échoue.
 
 ## 5. Critères de réouverture HLE
 
