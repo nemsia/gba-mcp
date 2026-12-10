@@ -1,12 +1,13 @@
 //! Contrats de cohérence documentaire de la vague W14 — périmètre `@qa-reviewer`.
 //!
-//! Quatre contrats `#[ignore = "WIP"]` (RED sur la base) verrouillent que la
-//! documentation normative et le contrat `gba-core` ne décrivent plus comme
-//! « à livrer » des mécanismes déjà intégrés : fenêtre d'IRQ (ADR-009),
-//! échantillonnage des compteurs I/O (ADR-010) et lecture mémoire pure
-//! PPU/APU (ADR-011).
-//! (état à la rédaction) : ces contrats sont armés et verts depuis la livraison,
-//! l'ancien attribut ayant été retiré.
+//! Quatre contrats sont restés `#[ignore = "WIP"]` (RED sur la base à la
+//! rédaction) et verrouillaient que la documentation normative et le contrat
+//! `gba-core` ne décrivent plus comme « à livrer » des mécanismes déjà intégrés
+//! : fenêtre d'IRQ (ADR-009), échantillonnage des compteurs I/O (ADR-010) et
+//! lecture mémoire pure PPU/APU (ADR-011).
+//!
+//! Depuis la livraison, ces contrats sont armés et verts : l'ancien attribut a
+//! été retiré, sans modifier la moindre vérification.
 //!
 //! # Source et périmètre
 //!

@@ -2,9 +2,12 @@
 //! (W14 #1, dette F1 de l'audit final W13).
 //!
 //! Périmètre `@qa-reviewer`, branche `test/w14-host-render-contracts`. Fichier
-//! ajouté **avant** l'implémentation : ses contrats sont `#[ignore = "WIP"]`
-//! et leur état Rouge a été journalisé dans `/tmp/opencode/w14-host-render-red.log`.
-//! Les contrats sont armés et verts depuis la livraison ; ce journal est historique.
+//! ajouté **avant** l'implémentation : ses contrats sont restés
+//! `#[ignore = "WIP"]` et leur état Rouge a été journalisé dans
+//! `/tmp/opencode/w14-host-render-red.log`. Ce journal est historique.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 //! Aucune assertion existante n'est modifiée, aucun `#[ignore]` n'est ajouté
 //! ailleurs, aucune valeur de la suite de référence n'est recopiée.
 //!
