@@ -29,9 +29,11 @@
 //! aucun ne modifie la boucle de `gba-cli` : `tests/cli_audio_loop.rs` reste
 //! inchangé et vert. Les deux premiers contrats échouent par assertion sur
 //! l'absence du récepteur dans `gba-app` (jamais par erreur de compilation) ;
-//! le troisième verrouille la séquence matérielle sur le bus et l'APU réels.
-//! (état à la rédaction) : les trois contrats sont armés et verts depuis la
-//! livraison.
+//! le troisième verrouillait la séquence matérielle sur le bus et l'APU réels
+//! (état à la rédaction).
+//!
+//! Depuis la livraison, les trois contrats sont armés et verts : l'attribut a
+//! déjà été retiré, sans modifier la moindre vérification.
 
 use gba_apu::Apu;
 use gba_core::Bus;

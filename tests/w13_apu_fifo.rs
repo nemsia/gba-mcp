@@ -13,20 +13,22 @@
 //!
 //! ADR-007 : `gba-mem` notifie les écritures I/O par des `AudioRegisterWrite`
 //! sérialisables, l'hôte les draine dans l'APU avant `Apu::step(cycles)`, et
-//! `gba-apu` consomme le miroir. Audit W12 : **seul le pont timer est notifié**
-//! (`04000100h..0400010Fh`) ; `Apu::write_fifo` n'a aucun appelant de
-//! production. Ces contrats verrouillent le chaînage manquant :
+//! `gba-apu` consomme le miroir. Audit W12 : **seul le pont timer était notifié**
+//! (`04000100h..0400010Fh`) ; `Apu::write_fifo` n'avait aucun appelant de
+//! production. Ces contrats verrouillaient le chaînage manquant :
 //!
 //! - `SOUND1CNT_*` → miroir → `Apu::write16` (phase PSG) ;
 //! - `040000A0h`/`040000A4h`, y compris par DMA → miroir → `Apu::write_fifo`
 //!   (échantillons), sans cycle ajouté ni valeur d'oracle.
 //!
-//! Aucun scénario n'appelle `Apu::write_fifo` directement : c'était précisément
+//! Aucun scénario n'appelait `Apu::write_fifo` directement : c'était précisément
 //! l'appel de production absent que ces contrats devaient rendre observable
-//! (état à la rédaction).
-//! Les tests restent `#[ignore = "WIP"]` jusqu'à la branche `feat/*` qui
-//! livrait le pont étendu ; cette étape est franchie : l'appel de production est
-//! câblé et les contrats sont armés et verts depuis la livraison.
+//! (état à la rédaction). Les tests sont restés `#[ignore = "WIP"]` jusqu'à la
+//! branche `feat/*` qui livrait le pont étendu.
+//!
+//! Depuis la livraison, cette étape est franchie : l'appel de production est
+//! câblé et les contrats sont armés et verts : l'attribut a déjà été retiré,
+//! sans modifier la moindre vérification.
 
 use gba_apu::Apu;
 use gba_core::Bus;

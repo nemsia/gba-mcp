@@ -2,12 +2,15 @@
 //!
 //! Périmètre `@qa-reviewer`, fichier nouveau et disjoint de tous les autres
 //! tests : aucun `crates/*`, aucun `docs/`, aucun script, aucun manifeste,
-//! aucun LEDGER. Les trois contrats ci-dessous sont `#[ignore = "WIP"]` et
-//! **rouges sur la base** : ils échouaient sur l'absence matérielle d'un point
-//! d'observation public dans `gba-cpu`, jamais sur une erreur de compilation
-//! (ils n'appellent aucune API inexistante : ils inspectent les sources).
-//! La quatrième fonction est une garde verte de non-régression. Les trois
-//! contrats sont armés et verts depuis la livraison (état à la rédaction).
+//! aucun LEDGER. Les trois contrats ci-dessous sont restés `#[ignore = "WIP"]`
+//! et **rouges sur la base** : ils échouaient sur l'absence matérielle d'un
+//! point d'observation public dans `gba-cpu`, jamais sur une erreur de
+//! compilation (ils n'appellent aucune API inexistante : ils inspectent les
+//! sources) — état à la rédaction. La quatrième fonction est une garde verte
+//! de non-régression.
+//!
+//! Depuis la livraison, les trois contrats sont armés et verts : l'attribut a
+//! déjà été retiré, sans modifier la moindre vérification.
 //!
 //! # Ce que le point d'observation doit fournir
 //!

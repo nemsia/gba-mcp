@@ -1,9 +1,12 @@
 //! Contrats TDD — `RingBuffer` de snapshots *Time-Travel* (S4-01, vague W1).
 //!
-//! Périmètre `@qa-reviewer`. Ces contrats sont rédigés **avant** toute
-//! implémentation et restent `#[ignore = "WIP"]` jusqu'à la PR
-//! `feat/mcp-ring-buffer` : seul le retrait de l'attribut est autorisé,
+//! Périmètre `@qa-reviewer`. Ces contrats ont été rédigés **avant** toute
+//! implémentation et sont restés `#[ignore = "WIP"]` jusqu'à la PR
+//! `feat/mcp-ring-buffer` : seul le retrait de l'attribut était alors autorisé,
 //! aucune assertion n'est à modifier.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 //!
 //! `Frame` est un état local de test : il porte les dérives imposées à toute
 //! structure d'état matériel (`Serialize` + `Deserialize`, plus `Debug` et

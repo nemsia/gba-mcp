@@ -1,12 +1,13 @@
 //! Contrats TDD — frontière d'échantillonnage des lectures `TMxCNT_L` (W11 / S9-03).
 //!
-//! Périmètre `@qa-reviewer`. Ce fichier est ajouté **avant** l'implémentation
-//! S2-27 : ses quatre contrats sont `#[ignore = "WIP"]` et doivent être Rouges
-//! pour la raison matérielle attendue — le temps était avancé au point de
-//! lecture, et l'état IRQ pouvait être modifié par la lecture — jamais pour une
-//! erreur de compilation ou une fixture absente (état à la rédaction). Les
-//! contrats sont armés et verts depuis la livraison ; l'ancien attribut a déjà
-//! été retiré.
+//! Périmètre `@qa-reviewer`. Ce fichier a été ajouté **avant** l'implémentation
+//! S2-27 : ses quatre contrats sont restés `#[ignore = "WIP"]` et devaient être
+//! Rouges pour la raison matérielle attendue — le temps était avancé au point
+//! de lecture, et l'état IRQ pouvait être modifié par la lecture — jamais pour
+//! une erreur de compilation ou une fixture absente (état à la rédaction).
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'ancien attribut a
+//! déjà été retiré, sans modifier la moindre vérification.
 //!
 //! Dérivation (aucune valeur d'oracle, aucune ancre de score, aucun offset
 //! plat) :

@@ -2,10 +2,12 @@
 //! (W13 / cadrage, suite de l'audit W12).
 //!
 //! Périmètre `@qa-reviewer`, branche `test/w13-ppu-contracts`. Fichier ajouté
-//! AVANT l'implémentation : ses contrats sont `#[ignore = "WIP"]` et doivent
-//! être Rouges pour la raison matérielle attendue, jamais pour une erreur de
-//! compilation ou une fixture absente (état à la rédaction). Les contrats sont
-//! armés et verts depuis la livraison.
+//! AVANT l'implémentation : ses contrats sont restés `#[ignore = "WIP"]` et
+//! devaient être Rouges pour la raison matérielle attendue, jamais pour une
+//! erreur de compilation ou une fixture absente (état à la rédaction).
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 //!
 //! # Dérivation matérielle (GBATEK, aucune valeur d'oracle ni ancre de score)
 //!

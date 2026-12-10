@@ -20,11 +20,13 @@
 //! (`crates/gba-cpu/src/cpu.rs::observation_suit_pc_et_cycles_a_chaque_pas`)
 //! contrôlait l'état initial après `load_rom` sur un CPU neuf puis des valeurs
 //! **non nulles** après un pas — jamais un retour à `default()` après un pas.
-//! Le premier contrat ci-dessous est donc `#[ignore = "WIP"]` et **rouge** sur
-//! la base : il exigeait l'existence d'un tel test nominatif (cause matérielle,
-//! jamais une erreur de compilation ni une fixture absente). La couverture
-//! nominative existe désormais et le contrat est armé et vert ; les trois autres
-//! contrats restent des gardes vertes de non-régression.
+//! Le premier contrat ci-dessous est donc resté `#[ignore = "WIP"]` et **rouge**
+//! sur la base : il exigeait l'existence d'un tel test nominatif (cause
+//! matérielle, jamais une erreur de compilation ni une fixture absente).
+//!
+//! Depuis la livraison, la couverture nominative existe et le contrat est armé
+//! et vert : l'attribut a déjà été retiré ; les trois autres contrats restent
+//! des gardes vertes de non-régression.
 //!
 //! # Ce que ce fichier ne fait pas
 //!
