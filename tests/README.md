@@ -140,7 +140,7 @@ patch `crates/` de `08e8405` appliqué sur un worktree jetable (fichiers QA
 recopiés par-dessus) ; `cargo fmt --all -- --check` et `gate.sh` verts. Aucune
 assertion d'une autre suite n'a été modifiée.
 
-### Reste à livrer au Sprint 2
+### Suivi du Sprint 2
 
 | Ticket | Statut |
 | :--- | :--- |
