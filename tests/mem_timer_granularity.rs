@@ -220,10 +220,10 @@ fn la_lecture_du_compteur_reflete_les_cycles_de_l_instruction_en_cours() {
 /// (50) et **< 55**. Une régression vers `fin de chunk + 7` laisserait donc
 /// le prédicat faux à 54, ce que la branche `else` de la boucle refuse
 /// (`!dispatchable ⇒ avant < échéance`). C'est cette borne qui matérialise
-/// le RED sur l'ancienne sémantique. Marge **1 cycle** (54 vs 55) : si le
-/// coût de l'instruction suivant le débordement évolue (S2-15b, prefetch),
-/// re-vérifier ce RED sur `main` au lieu de supposer la discrimination
-/// acquise.
+/// le RED constaté à la rédaction sur l'ancienne sémantique. Marge **1 cycle**
+/// (54 vs 55) : la vérification a eu lieu et la marge est verrouillée, même
+/// si le coût de l'instruction suivant le débordement évolue (S2-15b,
+/// prefetch) — sans supposer la discrimination acquise par défaut.
 #[test]
 fn le_debordement_pendant_une_instruction_leve_if_sans_latence() {
     let mut cpu = machine(&[

@@ -9,9 +9,12 @@
 //! habituelle de la GBA. Aucune mesure murale : tout est dérivé de
 //! `MASTER_CLOCK_HZ` et de la recharge GBATEK.
 //!
-//! Rédigés avant toute implémentation, ces contrats restent
-//! `#[ignore = "WIP"]` jusqu'à la branche `feat/apu-fifo` : seul le retrait
+//! Rédigés avant toute implémentation, ces contrats sont restés sous attribut
+//! `WIP` jusqu'à la branche `feat/apu-fifo` : seul le retrait
 //! de l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a été
+//! retiré, sans modifier la moindre vérification.
 
 use gba_apu::Apu;
 use gba_core::constants::MASTER_CLOCK_HZ;

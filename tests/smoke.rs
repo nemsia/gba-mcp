@@ -4,8 +4,9 @@
 //! `gba-core` et doivent passer **dès aujourd'hui** (Sprint 1).
 //!
 //! Les suites d'acceptation TDD (`armwrestler-gba`, `gba-tests` de Jsmolka,
-//! démos TONC) sont ajoutées ici, marquées `#[ignore = "WIP"]` tant que
-//! l'implémentation ciblée n'est pas livrée (voir `docs/workflow/git-workflow.md`).
+//! démos TONC) ont leurs harnais dédiés dans `tests/`, avec des attributs
+//! d'ignoration délibérés (`roms`, `probe`) — aucun ne relève du WIP
+//! (voir `docs/workflow/git-workflow.md`).
 
 use gba_core::{
     CycleCount, Event, MASTER_CLOCK_HZ, SCANLINES_PER_FRAME, SCREEN_HEIGHT, SCREEN_WIDTH, Scheduler,

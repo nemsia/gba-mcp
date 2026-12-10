@@ -161,8 +161,9 @@ fn cout_premiere_instruction(cpu: &mut Cpu<FlatBus>) -> u64 {
 /// un `ldr` + un `mov` dans les deux cas, le Δ isole le stall) :
 /// « BIOS Division » **398** − « Division 2 » **138** = 260 ✓.
 ///
-/// **RED** : aujourd'hui `exec_swi` rend `1 + refill(08h)` quel que soit le
-/// diviseur → les deux séquences coûtent identique (Δ mesuré 0).
+/// **RED constaté à la rédaction, avant la livraison** : `exec_swi` rendait
+/// `1 + refill(08h)` quel que soit le diviseur → les deux séquences coûtaient
+/// identique (Δ mesuré 0).
 #[test]
 fn div_couts_sont_lineaires_en_13_fois_le_nombre_de_boucles() {
     // ldr r0, [pc, #8] ; ldr r1, [pc, #8] ; swi 0x060000 ; boucle ; pool.
@@ -224,7 +225,8 @@ fn div_couts_sont_lineaires_en_13_fois_le_nombre_de_boucles() {
 ///    « Sqrt 3 » 1192 − « Sqrt » 150 = 1042 = 1031 + 11, le `ldr r0, =…`
 ///    du harnais valant 17 cycles contre 6 pour `mov r0, #0`).
 ///
-/// **RED** : coût constant aujourd'hui → Δ du point 2 mesuré à 0.
+/// **RED constaté à la rédaction, avant la livraison** : coût constant →
+/// Δ du point 2 mesuré à 0.
 #[test]
 fn sqrt_et_arctan_partagent_leur_cout_mais_pas_de_constante() {
     // Sqrt(0) : retour immédiat, stall = 53 (mGBA `_Sqrt`).
@@ -305,8 +307,9 @@ fn cpuset_couts_sont_independants_du_bit_prefetch() {
 /// exactement `Δ[45 + N16 + N32 + S32 + fetch S]` des tables WAITCNT=0 de
 /// `gba-mem` (`(4+7+5) + 5 = 21`, `(2+5+5) + 5 = 17`, `21 − 17 = 4`).
 ///
-/// **RED** aujourd'hui : Δ ROM−IWRAM mesuré 7 (corps constant + pénalité
-/// `N − S` de la région programme au lieu d'un contexte BIOS).
+/// **RED constaté à la rédaction, avant la livraison** : Δ ROM−IWRAM mesuré 7
+/// (corps constant + pénalité `N − S` de la région programme au lieu d'un
+/// contexte BIOS).
 #[test]
 fn cpuset_couts_varient_par_region() {
     let mut rom = machine_copie(ROM_BASE, SWI_CPUFASTSET_ARM, 0x100, 0x0000);
@@ -351,9 +354,9 @@ fn cpuset_couts_varient_par_region() {
 /// de 0x100 demi-mots » (cadrage). Le déficit de 73/71/59 du cadrage est
 /// donc un **surcoût fixe**, pas un surcoût proportionnel.
 ///
-/// **RED** aujourd'hui : la pénalité `N − S` de la région programme est
-/// ajoutée **une fois** dès qu'il y a accès → la marge du premier bloc
-/// (1794) excède celle du second (1792) de 2 cycles.
+/// **RED constaté à la rédaction, avant la livraison** : la pénalité `N − S`
+/// de la région programme était ajoutée **une fois** dès qu'il y a accès →
+/// la marge du premier bloc (1794) excédait celle du second (1792) de 2 cycles.
 #[test]
 fn cpuset_couts_sont_lineaires_en_la_longueur() {
     let mut nul = machine_copie(ROM_BASE, SWI_CPUSET_ARM, 0, 0x0000);

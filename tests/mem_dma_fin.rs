@@ -4,7 +4,8 @@
 //! Périmètre `@qa-reviewer` — spec exécutable (étape 2 du pipeline) rédigée
 //! **avant** tout code d'émulation, sur la branche `test/mem-dma-fin-perimee`
 //! (base `origin/main = 9d36302`, S2-19c livrée). Les cinq contrats portent
-//! `#[ignore = "WIP"]` : seuls retirés par la PR d'implémentation `feat/*`.
+//! sous attribut `WIP` à la rédaction : retirés par la PR d'implémentation
+//! `feat/*`. Les contrats sont armés et verts depuis la livraison.
 //! Aucun fichier de `crates/` n'est modifié, aucune assertion d'une autre
 //! suite n'est touchée.
 //!
@@ -58,7 +59,8 @@
 //! le contrat ; le correctif est commun aux deux timings
 //! (`GBADMARunHblank` / `GBADMARunVblank`).
 //!
-//! # RED vérifié (base `9d36302`, `tick` d'un cycle à la fois)
+//! # Journal RED historique (non rejoué) — vérifié à la rédaction
+//! (base `9d36302`, `tick` d'un cycle à la fois)
 //!
 //! `cargo test --test mem_dma_fin -- --ignored --nocapture` : **4 échecs**,
 //! R5 (garde de non-régression) vert. Valeurs relevées :

@@ -1,9 +1,9 @@
 //! Tests d'acceptation du contrat `Machine` (ADR-001, Sprint 1).
 //!
 //! Périmètre `@qa-reviewer`. L'implémentation réelle (`gba_cpu::Cpu<B: Bus>`,
-//! ticket S1-02) n'existe pas encore : ces tests valident le **contrat** livré
-//! par `@architect` en l'implémentant sur une doublure à mémoire plate, exactement
-//! comme le fera le harnais `armwrestler-gba`.
+//! ticket S1-02) est désormais livrée. Ces tests valident le **contrat** livré
+//! par `@architect` en l'implémentant sur une doublure à mémoire plate, qui
+//! reste le montage de test — exactement comme le harnais `armwrestler-gba`.
 
 use gba_core::{GBA_HEADER_SIZE, Machine, RomError};
 use serde::{Deserialize, Serialize};

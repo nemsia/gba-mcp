@@ -21,8 +21,9 @@
 //! de mode pour `SIOCNT`/`RCNT`, `0xFFFF` sinon). Le contrat reproduit cette
 //! séquence pour rester strictement équivalent à l'oracle.
 //!
-//! Tous les tests sont `#[ignore = "WIP"]` : ils compilent aujourd'hui et
-//! deviennent rouges dès qu'ils sont réarmés, avant l'implémentation S2-22.
+//! Tous les tests étaient sous attribut `WIP` à la rédaction : ils compilaient
+//! et devenaient rouges dès leur réarmement, avant l'implémentation S2-22.
+//! Le réarmement a eu lieu : la suite est armée et verte depuis la livraison.
 
 use gba_core::Bus;
 use gba_mem::MemoryMap;

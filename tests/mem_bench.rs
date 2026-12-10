@@ -4,8 +4,9 @@
 //! interdit l'horloge système dans les crates d'émulation et exige le
 //! déterminisme. Les contrats suivent le style de `tests/vague_workflow.rs` :
 //! lecture des sources à l'exécution via `std::fs::read_to_string`, pour que
-//! les tests compilent avant l'implémentation et échouent (RED) une fois
-//! activés.
+//! les tests compilent avant l'implémentation et échouent (RED) à la phase de
+//! cadrage. L'activation a eu lieu : la suite est armée et verte depuis la
+//! livraison.
 //!
 //! La métrique annoncée est le **coût par appel mémoire**, mesuré sur un
 //! nombre fixe d'appels à une API publique de `gba-mem`, sans ROM externe et

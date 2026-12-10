@@ -2,14 +2,15 @@
 //! S2-count-up — ADR-004 §3, paire `enter/exit_nested_execution` PR #41).
 //!
 //! Périmètre `@qa-reviewer`. Spec exécutable (étape 2 du pipeline, branche
-//! `test/mem-timer-countup`) écrite **avant** le code : en l'état, `exec_swi`
-//! (S2-07, PR #38-40) fait le fast-forward de réveil puis **réplique seul**
-//! les effets réseau du dispatcher (`simule_dispatch_irq`) — le handler
-//! utilisateur n'est jamais exécuté **au sein** du SWI. La suite « Timer
-//! count-up » (265/936) reste donc bloquée : `IntrWait(1, 8)` répare la
-//! barrière du drapeau mais `testIrq` (qui **désarme** le timer) ne tourne
-//! pas. Ces contrats verrouillent le comportement observable de
-//! l'implémentation `feat/*` (fenêtre imbriquée ouverte après le réveil,
+//! `test/mem-timer-countup`) écrite **avant** le code. Fait constaté à la
+//! rédaction : `exec_swi` (S2-07, PR #38-40) faisait le fast-forward de réveil
+//! puis **répliquait seul** les effets réseau du dispatcher
+//! (`simule_dispatch_irq`) — le handler utilisateur n'était jamais exécuté
+//! **au sein** du SWI. La suite « Timer count-up » (265/936) était donc
+//! bloquée : `IntrWait(1, 8)` réparait la barrière du drapeau mais `testIrq`
+//! (qui **désarme** le timer) ne tournait pas. Ces contrats sont armés et
+//! verts depuis la livraison ; ils verrouillent le comportement observable
+//! de l'implémentation `feat/*` (fenêtre imbriquée ouverte après le réveil,
 //! puis `exit_nested_execution` — V4a `note_swi` en fin d'`exec_swi` reste
 //! non exigé, ADR-004 §3) :
 //!
