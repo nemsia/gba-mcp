@@ -1,0 +1,130 @@
+# Synthèse finale du programme — vagues W1–W21
+
+Ce document clôt formellement le programme des vagues W1–W21. Il ne modifie
+aucun contrôle, aucun contrat et aucune décision : il consigne l'état livré et
+les invariants conservés. GBATEK reste la source de vérité matérielle. Aucune
+valeur de verdict, de score, de PC ni d'ancre n'est recopiée ici ; la section
+LEDGER générée dans `tests/README.md` est l'unique artefact canonique du
+verdict des suites de référence.
+
+## 1. Vue d'ensemble
+
+Les vagues W1–W21 sont livrées. Le mode de fusion retenu est le même du début
+à la fin du programme : une **Pull request** fusionnée en **merge-commit**.
+Chaque vague comporte deux portes humaines — la validation et la fusion des
+contrats TDD sur `main`, puis la fusion de la PR d'intégration — et aucune
+d'elles n'est franchie par un sous-agent. Aucun sous-agent n'a poussé, ouvert
+de PR ni fusionné : chacun s'arrête avant la porte humaine. Les tickets de
+périmètres disjoints ont pu avancer en parallèle, avec un sous-agent propre et
+un brief prescriptif par ticket, et un seul écrivain par fichier ou par crate.
+
+## 2. Tableau des vagues
+
+| Vague | Thème court | Statut |
+| :--- | :--- | :--- |
+| W1 | Rendu PPU mode 3 et RingBuffer MCP | Livré |
+| W2 | Prefetch `S = 1` et benchmarks mémoire | Livré |
+| W3 | Mode 0 PPU, désassembleur MCP et PSG APU | Livré |
+| W4 | Serveur MCP, sprites OAM et FIFO Direct Sound | Livré |
+| W5 | Corrections MCP/PPU et noyau applicatif déterministe | Livré |
+| W6 | Fenêtre desktop et lectures/écritures SIO | Livré |
+| W7 | Câblage APU, finition GUI et carry ADC/SBC/RSC | Livré |
+| W8 | Boucle audio hôte, timing SIO et hygiène QA | Livré |
+| W9 | Événement SIO, achèvement matériel et hygiène QA | Livré |
+| W10 | Fenêtre IRQ `Halt` et timing SIO par voie matérielle | Livré |
+| W11 | Attribution du cycle de lecture I/O et chemin SIO Normal | Livré |
+| W12 | Chemin SIO Normal, infirmation `IntrRet` et contrats de support | Livré |
+| W13 | Bus mémoire partagé, dettes ciblées et contrats de support | Livré |
+| W14 | Contrats de support, dettes W13 et préparation SIO Normal | Livré |
+| W15 | Observation et traçabilité | Livré |
+| W16 | Mesure différentielle et traçabilité bout en bout | Livré |
+| W17 | Environnement de mesure et garde-fous de performance | Livré |
+| W18 | Boucle de mesure SIO sous provisionnement contrôlé | Livré |
+| W19 | Investigation BIOS HLE et traçabilité de la divergence SIO | Livré |
+| W20 | Qualification d'une cause matérielle sourcée et cohérence documentaire | Livré |
+| W21 | Appariement L3 par événements matériels datés | Livré |
+
+## 3. Décisions structurantes
+
+Les décisions ci-dessous sont rappelées à titre de synthèse ; aucune n'est
+rouverte ni amendée par ce document.
+
+- **GBATEK** : source de vérité matérielle. Aucune valeur d'oracle ni aucun
+  ajustement empirique ne la remplace.
+- **ADR-001** : contrat d'entrée unique `Machine: Savestate`, état matériel
+  sérialisable pour le Time-Travel et généricité statique plutôt que dispatch
+  dynamique.
+- **ADR-003** : ROM de référence non versionnées, harnais local et verdict non
+  recopié dans la prose.
+- **ADR-005** : boucle `/goal` rejetée par décision explicite ; le mécanisme de
+  référence reste le sous-agent propre avec brief prescriptif.
+- **ADR-006** : vagues sur branche `integ/<vague>`, périmètres disjoints, un
+  seul écrivain par fichier ou crate et au plus un ticket de cycles par vague.
+- **ADR-007** : pont d'écritures audio du bus vers l'APU sous forme de valeur
+  sérialisable, sans horloge propre et sans cycle ajouté.
+- **ADR-013** : mesure différentielle par rang d'instruction, première
+  divergence structurée, jamais écart agrégé ni score.
+- **ADR-014** : environnement de mesure reproductible, sources épinglées et
+  outillage provisionné hors dépôt ; un outil absent est un état consigné, non
+  une cause matérielle.
+- **ADR-015** : ouverture conditionnelle d'un ticket de cycles après quatre
+  preuves cumulatives et une porte humaine dédiée.
+- **ADR-016** : divergence structurelle du modèle BIOS HLE classée
+  `unclassified`, investigation distincte sans droit de correctif.
+- **ADR-017** : qualification d'une cause matérielle sourcée par rubrique
+  GBATEK et source épinglée avec ligne, portée par un contrat QA RED ; défaut
+  de qualification maintenu à `unclassified`.
+- **ADR-018** : appariement L3 par identité d'événement matériel daté et temps
+  relatif reconstruit, sans instruction fabriquée ni cycle inventé.
+
+## 4. État final
+
+- Le verdict des suites de référence est rejoué par l'orchestrateur et
+  consigné uniquement dans la section LEDGER générée dans `tests/README.md`.
+  Aucune valeur n'est recopiée dans la prose ni dans ce document.
+- `scripts/release_check.sh` est dans son état nominal arbitré : le contrôle
+  rouge porte sur les sondes WIP résiduelles des contrats RED W20 et W21, sans
+  assouplissement ni liste d'exceptions. La release **n'est pas déclarée
+  prête** ; un contrôle vert, même répété, ne vaut pas autorisation de fusion.
+- L'audit global de convergence conclut à des tests et contrats **CONFORMES**,
+  à des crates et un déterminisme **CONFORMES**, et à une documentation soldée
+  pour les findings D1–D3, sans effet sur les contrôles, les contrats ni la
+  release.
+- Les dettes sont conservées : le chemin SIO Normal reste en NO-GO, la
+  divergence HLE reste close en `unclassified` sans cause revendiquée, `cpal`
+  reste optionnel et non activé par défaut au profit du récepteur silencieux,
+  et les six sondes WIP restent maintenues par construction.
+
+## 5. Critères de réouverture HLE
+
+La levée du NO-GO HLE exige, dans l'ordre, sans raccourci ni substitution :
+
+1. une cause matérielle localisée par source : une rubrique GBATEK précise et
+   un fichier source épinglé avec ligne décrivant le chemin réellement exécuté
+   (ADR-017) ;
+2. un contrat QA RED portant cette cause, avec une preuve d'échec sur la cause
+   elle-même, compilation intacte et aucune assertion existante modifiée ;
+3. les quatre preuves cumulatives de l'ADR-015 réunies et présentées ensemble :
+   rejeux reproductibles, première divergence structurée, cause sourcée et
+   contrat RED ;
+4. une porte humaine dédiée, distincte des deux portes de fusion de la vague,
+   prise avant tout code dans `gba-cpu` ou `gba-mem`.
+
+Aucun ajustement empirique, aucune ancre, aucun offset plat, aucun calage,
+aucun special-casing de suite, de PC ou de touche, aucune modification de la
+table `1S+nI` ni recopiage de verdict ne constituent une preuve. Ce document
+ne rouvre pas l'investigation HLE et ne modifie aucune décision.
+
+## 6. Invariants conservés
+
+- Aucun ticket de cycles n'est ouvert dans l'état final ; les vagues de mesure
+  et de clôture n'écrivent aucun code dans `gba-cpu` ni `gba-mem`.
+- Aucune assertion n'est supprimée ni reformulée ; aucun `#[ignore]` n'est
+  ajouté hors des sondes RED délibérées.
+- `gba-core` est intact ; les échanges entre crates restent des contrats
+  publics, sans dépendance circulaire.
+- Déterminisme strict : le `Scheduler` demeure l'unique horloge, sans accès à
+  l'horloge système ni génération aléatoire, avec dispatch statique dans les
+  boucles critiques.
+- Le mode de fusion Pull request / merge-commit et les deux portes humaines
+  par vague restent inchangés.
