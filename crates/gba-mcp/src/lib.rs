@@ -2070,9 +2070,13 @@ impl McpServer {
                 let mut raison = "complete";
                 let mut sink = SinkCollecte::default();
                 let mut apu = HorlogeAudioNeutre::default();
+                // Même capacité que le tampon de l'hôte GUI
+                // (`gba-app/src/gui.rs` : `CAPACITE_EVENEMENTS = 512`) : aucune
+                // levée n'est perdue si une file dépasse un pas d'instruction.
+                const CAPACITE_EVENEMENTS: usize = 512;
                 // Tampon pré-alloué : aucun événement fabriqué, seules les
                 // levées déjà émises par l'ordonnanceur du bus sont relayées.
-                let mut lots = [Event::SioComplete; 16];
+                let mut lots = [Event::SioComplete; CAPACITE_EVENEMENTS];
                 let mut compte = 0_usize;
 
                 for _frame in 0..frames {
