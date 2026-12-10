@@ -1199,7 +1199,6 @@ impl<B: Bus> Cpu<B> {
                         self.set_flags_result(result, carry, overflow);
                     }
                     HiOp::Mov => {
-                        self.set_flags_result(right, None, None);
                         if rd == 15 {
                             self.set_pc(right & !1);
                         } else {

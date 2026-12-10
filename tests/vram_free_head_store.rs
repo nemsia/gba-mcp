@@ -48,7 +48,6 @@ const FRAGMENT: [u16; 9] = [
 ];
 
 #[test]
-#[ignore = "WIP"]
 fn free_list_head_store_is_emitted_and_read_back() {
     let mut cpu = Cpu::new(MemoryMap::new());
 
