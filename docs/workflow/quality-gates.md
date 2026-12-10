@@ -52,7 +52,7 @@ Ce document ne fige aucun libellé numéroté : la dénomination des contrôles 
 Pour empêcher qu'une branche `feat/*`, `fix/*` ou `integ/*` ne modifie les contrats de `gba-core`, n'**affaiblisse** les tests de `@qa-reviewer` ou sorte du périmètre de son rôle, la CI exécute `scripts/check-perimeter.sh` — **source unique** (ce document ne recopie pas son code). Sur ces branches, le script applique :
 
 - les deux contraintes historiques : pas de modification de `crates/gba-core/`, pas d'ajout de `#[ignore]` dans `tests/` ;
-- sur `feat/*` et `fix/*`, la comparaison du diff `<base>...HEAD` avec le champ `perimeter:` du frontmatter du rôle déduit du nom de branche (`cpu`/`mem`/`cli` → `@dev-core`, `ppu`/`apu`/`app` → `@dev-media`, `mcp` → `@dev-mcp`) ;
+- sur `feat/*` et `fix/*`, la comparaison du diff `<base>...HEAD` avec le champ `perimeter:` du frontmatter du rôle déduit du nom de branche (`cpu`/`mem`/`cli` → `@dev-core`, `ppu`/`apu`/`app` → `@dev-media`, `mcp` → `@dev-mcp`, `qa` → `@qa-reviewer`) ;
 - sur `integ/*`, les contrôles globaux uniquement : la déduction de rôle n'a pas de sens sur une branche de vague (ADR-006).
 
 `tests/` est déclaré chez les rôles `@dev-*` uniquement pour le retrait autorisé des `#[ignore]` ; l'ajout d'attribut et la modification d'assertions restent bloqués par `scripts/check-branch-integrity.sh`, dont les contrôles ne sont pas dupliqués ici. Les branches `arch/*`, `docs/*` et `test/*` ne sont pas soumises au contrôle de périmètre déclaratif. Les permissions OpenCode restent un garde-fou de courtoisie local : c'est la CI qui applique mécaniquement la règle.
