@@ -5,7 +5,7 @@ Ce document constitue le socle commun chargé par l'ensemble des agents interven
 ## Principes directeurs
 
 - **Source de vérité matérielle :** Spécification technique **GBATEK** (`ARM7TDMI`, horloge maître 16,78 MHz, résolution native 240×160).
-- **Contrat d'abord :** Tous les échanges entre crates passent exclusivement par les `traits` et types publics définis dans `crates/gba-core/`. Aucune dépendance circulaire n'est tolérée.
+- **Contrat d'abord :** Les contrats matériels (traits, types publics, constantes GBATEK) sont définis dans `crates/gba-core/`. Les dépendances concrètes entre crates sont autorisées par la matrice du `Cargo.toml` (par exemple `gba-mcp` vers `gba-cpu`/`gba-mem`, `gba-app` vers `gba-apu`/`gba-ppu`/`gba-mcp`) ; aucune dépendance circulaire n'est tolérée.
 - **Sérialisation universelle :** Toute structure représentant l'état matériel d'un composant DOIT dériver `serde::Serialize` et `serde::Deserialize` afin de garantir le fonctionnement du mode Time-Travel.
 - **Zéro panique en production :** Interdiction formelle d'utiliser `.unwrap()`, `.expect()` ou `panic!()` dans le code des bibliothèques (`crates/*`). Utilise des types explicites ou des opérations arithmétiques saturantes/masquantes (`wrapping_add`, etc.) conformes au comportement matériel.
 - **Déterminisme strict :** Aucun accès à l'horloge système (`std::time::Instant`) ni génération aléatoire dans les crates d'émulation (`gba-cpu`, `gba-mem`, `gba-ppu`, `gba-apu`). Tout est cadencé par les cycles du `Scheduler`.

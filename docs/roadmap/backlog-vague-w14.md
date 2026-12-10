@@ -59,9 +59,9 @@ pousse, n'ouvre de PR et ne fusionne.
 
 Note d'attribution : la numérotation de la colonne ID fait foi pour rattacher chaque livrable à son ticket ; elle prévaut sur les libellés de branches de fusion qui l'auraient décalée.
 
-Les livrables sont saisis comme attendus au cadrage ; leur état réel est consolidé
-par l'orchestrateur aux portes. Aucun statut de livraison n'est implicite dans ce
-tableau, hormis l'arrêt explicite de W14-03 ci-dessous.
+Les statuts du tableau sont explicites : saisis au cadrage comme livrables
+attendus, puis consolidés par l'orchestrateur aux portes, hormis l'arrêt
+explicite de W14-03 ci-dessous.
 
 ## Infirmation W14-03
 

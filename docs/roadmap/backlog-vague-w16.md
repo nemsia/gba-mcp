@@ -83,9 +83,8 @@ avant la porte humaine.
 | **W16-09** | **Plan hors dépôt d'instrumentation mGBA SIO** : protocole de trace externe et critères d'ouverture conditionnelle | `@dev-core` | `fix/w16-sio-instrumentation-plan` · `.worktree/devcore-w16-sio-plan` | `/tmp/opencode/w16-sio-instrumentation-plan.md` (**hors dépôt**, worktree laissé propre) | W16-02 et ADR-013 en lecture seule ; `roms/mgba-suite/src/` (notamment `sio-timing.c`, `InterruptDispatcher.s`) et `crates/gba-cpu/src/` en lecture seule | Plan : compiler une variante instrumentée de la ROM épinglée hors du dépôt, émettre une trace (PC, mnémonique, cycles) sur la fenêtre SIO, l'aligner avec l'observation de l'émulateur et produire la première divergence structurée ; séquence TDD, go/no-go d'un ticket de cycles conditionnel et critères de non-régression du verdict ; aucun fichier du dépôt modifié, aucune lecture de `expected`, aucun calage ni gain annoncé | ✅ LIVRÉ — plan hors dépôt d’instrumentation mGBA SIO livré ; aucun ticket de cycles ouvert |
 | **W16-10** | **Plan hors dépôt du câblage machine → MCP** : tracer un chemin automatique sans `params` ni cycle ajouté | `@dev-mcp` | `fix/w16-tt-machine-plan` · `.worktree/devmcp-w16-tt-plan` | `/tmp/opencode/w16-tt-machine-plan.md` (**hors dépôt**, worktree laissé propre) | W16-01 et W16-04 en lecture seule ; ADR-001 et ADR-012 ; `crates/gba-mcp/src/lib.rs`, `crates/gba-cpu/src/`, `crates/gba-mem/src/` et `crates/gba-app/src/` en lecture seule | Plan : identifier le possesseur de la machine, capturer les trois états et l'observation d'instruction avant `Snapshot::capturer`, sans `params` ni cycle ajouté, avec compatibilité des savestates ; séquence TDD, risques de sérialisation, critères de non-régression du verdict et go/no-go ; escalade `@architect` si un trait `gba-core` est nécessaire ; aucun fichier du dépôt modifié | ✅ LIVRÉ — plan hors dépôt du câblage machine → MCP livré ; producteur machine embarqué désormais livré côté MCP |
 
-Les livrables sont saisis comme **attendus** au cadrage ; leur état réel est
-consolidé par l'orchestrateur aux portes. Aucun statut de livraison n'est
-implicite dans ce tableau.
+Les statuts du tableau sont explicites : saisis au cadrage comme livrables
+**attendus**, puis consolidés par l'orchestrateur aux portes.
 
 ## Propriété des écritures
 
