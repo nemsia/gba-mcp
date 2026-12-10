@@ -83,7 +83,6 @@ fn boutons_miroir(serveur: &McpServer) -> Option<u16> {
 /// L'outil doit écrire sur le bus réel de la machine attachée et conserver le
 /// miroir de session : les deux faces du contrat sont vérifiées ensemble.
 #[test]
-#[ignore = "WIP"]
 fn set_keypad_state_injecte_le_masque_sur_le_bus_attache() {
     let mut serveur = McpServer::new();
     serveur.attacher_machine(Cpu::new(MemoryMap::new()));

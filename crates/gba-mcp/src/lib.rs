@@ -17,7 +17,8 @@
 //! | Contrôle temporel | `step_instruction`, `step_frame`, `step_frames`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
 //! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
 //! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
-//! | À venir (hôte `gba-app`) | `screenshot`, `capture_screen`, `detect_panic` |
+//! | Capture via `HoteVideo` (hôte `gba-app`) | `screenshot`, `capture_screen` |
+//! | Diagnostic matériel | `detect_panic` |
 //!
 //! `read_memory` lit le **bus** de la machine attachée (EWRAM `02000000h`,
 //! IWRAM `03000000h` inclus) avec un paramètre `width` en 8/16/32 bits, et
@@ -29,8 +30,10 @@
 //! `step_frames(frames, keys)` applique le masque KEYINPUT (actif à haut) au
 //! début de **chaque** frame, exécute `CYCLES_PER_FRAME` cycles par frame via
 //! `Cpu::step_instruction`, draine les écritures audio avant d'avancer
-//! l'horloge audio, et borne le nombre de frames. Le pipeline de rendu reste
-//! chez l'hôte `gba-app` : `gba-mcp` n'instancie aucun PPU.
+//! l'horloge audio, et borne le nombre de frames. Les événements déjà émis
+//! par l'ordonnanceur sont drainés après chaque pas puis transmis au hook
+//! [`HoteVideo`] avec le bus immuable. Le pipeline de rendu reste chez
+//! l'hôte `gba-app` : `gba-mcp` n'instancie aucun PPU.
 //!
 //! # Invariants techniques
 //!
@@ -48,18 +51,21 @@
 //! pures : `initialize` annonce les capacités sans réinitialiser la session.
 //! [`run_io`] est le point d'entrée testable : il lit l'entrée standard
 //! (`stdin`) **un objet JSON par ligne**, réserve `sortie` aux réponses du
-//! protocole et envoie ses diagnostics sur `err`. Le binaire hôte n'est qu'une
-//! enveloppe autour de cette bibliothèque.
+//! protocole et envoie ses diagnostics sur `err`. [`run_io_avec_video`] est
+//! la même boucle avec un hook vidéo hôte ; `run_io` lui délègue avec un
+//! hôte nul. Le binaire hôte n'est qu'une enveloppe autour de la bibliothèque.
 //!
-//! Les outils annoncés par `tools/list` mais non encore exécutables
-//! (`capture_screen`, `screenshot`) sont volontairement documentés comme tels :
-//! `tools/call` leur répond `-32601` **sans aucun effet de bord**. Annoncer un
-//! outil ne le fait pas exécuter. La capture d'écran est hébergée par `gba-app`
-//! (`App::framebuffer()`, demi-mots RGB555 240×160) : aucun `gba-ppu`, aucun
-//! `png` et aucun PPU instancié ici.
-//! `step_frames`, `get_video_state` et `detect_panic` sont désormais
-//! exécutables ; `detect_panic` est une observation pure de `DISPCNT` et des
-//! mots bruts de la pile en EWRAM, sans symbole fabriqué ni oracle externe.
+//! Les outils de capture (`capture_screen`, `screenshot`) deviennent
+//! exécutables quand l'hôte fournit un [`HoteVideo`] : `gba-app` possède le
+//! PPU et l'encodeur PNG, `gba-mcp` ne fait que transmettre au hook hôte les
+//! événements matériels et relayer le DTO [`CapturePng`]. Sans hôte,
+//! `tools/call` leur répond `-32601` **sans aucun effet de bord** : annoncer
+//! un outil ne le fait pas exécuter. La capture reste hébergée par `gba-app`
+//! (framebuffer RGB555 240×160) : aucun `gba-ppu`, aucun `png` et aucun PPU
+//! instancié ici.
+//! `step_frames`, `get_video_state` et `detect_panic` sont exécutables ;
+//! `detect_panic` est une observation pure de `DISPCNT` et des mots bruts de
+//! la pile en EWRAM, sans symbole fabriqué ni oracle externe.
 //! Les outils du lot T2 (`write_memory`, points d'arrêt et `continue`) le sont
 //! également.
 //! Le chargement d'une image ROM reste une affaire d'hôte : la bibliothèque ne
@@ -81,7 +87,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 
-use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow, Machine as _, RomError};
+use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, Event, IrqWindow, Machine as _, RomError};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
     AluOp, ArmKind, BlockMode, CYCLES_PER_FRAME, Condition, Cpu, HalfAccess, HalfOffset, HiOp,
@@ -1501,10 +1507,10 @@ fn identifiant(parametres: &Value) -> String {
 /// Version MCP annoncée par défaut, utilisée quand le client n'en propose pas.
 const VERSION_PROTOCOLE: &str = "2024-11-05";
 
-/// Rappel joint à chaque outil annoncé mais non encore exécutable. Une annonce
-/// dans `tools/list` n'autorise aucune exécution : `tools/call` renvoie
-/// `-32601` sans toucher à la session ni à la machine.
-const OUTIL_NON_IMPLEMENTE: &str = "Outil annoncé pour le poste de développement, non encore implémenté : tools/call répond -32601 sans effet de bord.";
+/// Rappel joint aux outils de capture, exécutables seulement avec un hook
+/// vidéo. Sans hôte, `tools/call` renvoie `-32601` sans toucher à la session
+/// ni à la machine : une annonce dans `tools/list` ne suffit pas à exécuter.
+const CAPTURE_SANS_HOTE: &str = "Capture disponible uniquement avec un hôte vidéo gba-app : tools/call répond -32601 sans effet de bord sans hôte.";
 
 /// Méthodes de protocole, distinctes des outils : `tools/call` ne les relaie
 /// pas, ce qui interdit toute réentrance dans la boucle de délégation.
@@ -1547,10 +1553,10 @@ fn entree_catalogue(nom: &str, description: &str, champs: &[(&str, &str)]) -> Va
     })
 }
 
-/// Entrée d'un outil annoncé mais non encore exécutable (voir
-/// [`OUTIL_NON_IMPLEMENTE`]).
-fn outil_a_venir(nom: &str, role: &str, champs: &[(&str, &str)]) -> Value {
-    let description = format!("{role}. {OUTIL_NON_IMPLEMENTE}");
+/// Entrée d'un outil de capture, exécutable seulement avec un hôte vidéo
+/// (voir [`CAPTURE_SANS_HOTE`]).
+fn outil_avec_hote(nom: &str, role: &str, champs: &[(&str, &str)]) -> Value {
+    let description = format!("{role}. {CAPTURE_SANS_HOTE}");
     entree_catalogue(nom, &description, champs)
 }
 
@@ -1618,12 +1624,12 @@ fn catalogue_outils() -> Vec<Value> {
                 ("width", "integer"),
             ],
         ),
-        outil_a_venir(
+        outil_avec_hote(
             "screenshot",
             "Capture de l'image vidéo native 240x160 (framebuffer RGB555 de l'hôte gba-app)",
             &[],
         ),
-        outil_a_venir(
+        outil_avec_hote(
             "capture_screen",
             "Capture de l'image vidéo native 240x160",
             &[],
@@ -1690,6 +1696,45 @@ fn enveloppe(id: Value, resultat: Option<Value>, erreur: Option<(i64, &str)>) ->
             r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error"}}"#,
         )
     })
+}
+
+/// Résultat concis d'une capture PNG réalisée par l'hôte vidéo.
+///
+/// Simple DTO de retour : aucune image ne transite par `gba-mcp`, seul le
+/// diagnostic (dimensions natives et taille du fichier) est renvoyé au client.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct CapturePng {
+    /// Largeur de l'image capturée, en pixels.
+    pub largeur: u32,
+    /// Hauteur de l'image capturée, en pixels.
+    pub hauteur: u32,
+    /// Taille du fichier PNG produit, en octets.
+    pub octets: u64,
+}
+
+/// Hook vidéo fourni par l'hôte (`gba-app`).
+///
+/// L'hôte possède le PPU et l'encodeur PNG : `gba-mcp` ne dépend ni de
+/// `gba-ppu`, ni de `png`, et n'effectue aucune entrée/sortie fichier. Les
+/// événements transmis sont ceux déjà émis par l'ordonnanceur du bus.
+pub trait HoteVideo {
+    /// Observe les événements matériels drainés, avec le bus en lecture seule.
+    fn on_events(&mut self, evenements: &[Event], bus: &MemoryMap);
+
+    /// Encode l'image courante en PNG et décrit le fichier produit.
+    fn capture_png(&self, chemin: &str) -> Result<CapturePng, String>;
+}
+
+/// Repli vidéo : aucun hook fourni, donc aucune capture fantôme.
+#[derive(Debug, Default, Clone, Copy)]
+struct HoteVideoNul;
+
+impl HoteVideo for HoteVideoNul {
+    fn on_events(&mut self, _evenements: &[Event], _bus: &MemoryMap) {}
+
+    fn capture_png(&self, _chemin: &str) -> Result<CapturePng, String> {
+        Err(String::new())
+    }
 }
 
 /// Serveur MCP : état sérialisable, traitement JSON-RPC sans effet de bord
@@ -1789,7 +1834,12 @@ impl McpServer {
     /// L'id de transport n'est pas traité ici : `handle` le reconduit dans
     /// l'enveloppe pour tous les outils, `save_snapshot` et `load_snapshot`
     /// inclus. Aucun identifiant applicatif ne peut le masquer (JSON-RPC §4.2).
-    fn outil(&mut self, methode: &str, parametres: &Value) -> SortieOutil {
+    fn outil(
+        &mut self,
+        methode: &str,
+        parametres: &Value,
+        hote: &mut impl HoteVideo,
+    ) -> SortieOutil {
         match methode {
             "get_cpu_state" => Ok(json!({"pc": u64::from(self.session.pc)})),
             "read_memory" => {
@@ -2020,6 +2070,14 @@ impl McpServer {
                 let mut raison = "complete";
                 let mut sink = SinkCollecte::default();
                 let mut apu = HorlogeAudioNeutre::default();
+                // Même capacité que le tampon de l'hôte GUI
+                // (`gba-app/src/gui.rs` : `CAPACITE_EVENEMENTS = 512`) : aucune
+                // levée n'est perdue si une file dépasse un pas d'instruction.
+                const CAPACITE_EVENEMENTS: usize = 512;
+                // Tampon pré-alloué : aucun événement fabriqué, seules les
+                // levées déjà émises par l'ordonnanceur du bus sont relayées.
+                let mut lots = [Event::SioComplete; CAPACITE_EVENEMENTS];
+                let mut compte = 0_usize;
 
                 for _frame in 0..frames {
                     let pc_avant = self.pc_courant();
@@ -2045,6 +2103,16 @@ impl McpServer {
                             apu.step(pas);
                             consomme = consomme.saturating_add(pas);
                             instructions = instructions.saturating_add(1);
+                            machine.bus_mut().pour_chaque_evenement(|evenement| {
+                                if compte < lots.len() {
+                                    lots[compte] = evenement;
+                                    compte = compte.saturating_add(1);
+                                }
+                            });
+                            // Le bus est de nouveau immuable : l'hôte observe
+                            // les levées réelles avec ses propres périphériques.
+                            hote.on_events(&lots[..compte], machine.bus());
+                            compte = 0;
                         }
                         cycles = cycles.saturating_add(consomme);
                         self.session.pc = machine.registers().pc();
@@ -2112,8 +2180,30 @@ impl McpServer {
                     "count": sprites.len(),
                 }))
             }
-            "screenshot" => Err((-32601, "Method not found")),
-            "capture_screen" | "dump_framebuffer" => Err((-32601, "Method not found")),
+            "screenshot" | "capture_screen" => {
+                // Le repli `HoteVideoNul` signale l'absence d'hôte par une
+                // erreur vide : l'outil reste alors `-32601`, sans effet de bord.
+                let chemin = parametres.get("path").and_then(Value::as_str);
+                let capture = match hote.capture_png(chemin.unwrap_or("")) {
+                    Ok(capture) => Some(capture),
+                    Err(raison) if raison.is_empty() => {
+                        return Err((-32601, "Method not found"));
+                    }
+                    Err(_) => None,
+                };
+                let Some(chemin) = chemin else {
+                    return Err((-32602, "Invalid params"));
+                };
+                let capture = capture.ok_or((-32603, "capture PNG impossible"))?;
+                Ok(json!({
+                    "path": chemin,
+                    "format": "png",
+                    "width": capture.largeur,
+                    "height": capture.hauteur,
+                    "bytes": capture.octets,
+                }))
+            }
+            "dump_framebuffer" => Err((-32601, "Method not found")),
             "rewind_frames" => {
                 let frames = entier(parametres, "frames").unwrap_or(1);
                 let demande = usize::try_from(frames).unwrap_or(usize::MAX);
@@ -2130,6 +2220,11 @@ impl McpServer {
                 let masque = u16::try_from(boutons).unwrap_or(u16::MAX);
                 let maintien = u32::try_from(frames).unwrap_or(u32::MAX);
                 self.session.set_keypad(masque, maintien);
+                // Masque actif à haut, même convention que `step_frames` :
+                // avec une machine attachée, KEYINPUT doit refléter l'injection.
+                if let Some(machine) = self.machine.as_mut() {
+                    machine.bus_mut().set_keys(masque);
+                }
                 Ok(json!({"buttons": u64::from(masque), "frames": u64::from(maintien)}))
             }
             "save_snapshot" => {
@@ -2195,7 +2290,7 @@ impl McpServer {
                         raison = "breakpoint";
                         break;
                     }
-                    let _ = self.outil("step_instruction", &Value::Object(Map::new()))?;
+                    let _ = self.outil("step_instruction", &Value::Object(Map::new()), hote)?;
                     executees = executees.saturating_add(1);
                 }
                 Ok(json!({
@@ -2256,11 +2351,23 @@ impl McpServer {
         }
     }
 
-    /// Traite un appel `tools/call` : `params.name` désigne l'outil et
-    /// `params.arguments` lui est transmis. La donnée produite par `handle`
-    /// est enveloppée dans un unique bloc de contenu textuel MCP ; les codes
-    /// d'erreur JSON-RPC sont reconduits sans réécriture.
-    fn appel_outil(&mut self, id: Value, parametres: &Value) -> String {
+    /// Traite un appel `tools/call` sans hook vidéo : `params.name` désigne
+    /// l'outil et `params.arguments` lui est transmis. La donnée produite par
+    /// [`Self::handle_avec_video`] est enveloppée dans un unique bloc de contenu
+    /// textuel MCP ; les codes d'erreur JSON-RPC sont reconduits sans réécriture.
+    pub fn appel_outil(&mut self, id: Value, parametres: &Value) -> String {
+        let mut hote = HoteVideoNul;
+        self.appel_outil_avec_video(id, parametres, &mut hote)
+    }
+
+    /// Même délégation avec hook vidéo : le nom d'un outil n'est jamais une
+    /// méthode de protocole, donc la requête interne ne peut pas boucler.
+    fn appel_outil_avec_video(
+        &mut self,
+        id: Value,
+        parametres: &Value,
+        hote: &mut impl HoteVideo,
+    ) -> String {
         let Some(nom) = parametres.get("name").and_then(Value::as_str) else {
             return enveloppe(id, None, Some((-32602, "Invalid params")));
         };
@@ -2281,7 +2388,7 @@ impl McpServer {
             "params": arguments,
         }))
         .unwrap_or_else(|_| String::from(r#"{"jsonrpc":"2.0"}"#));
-        let brut = self.handle(&demande);
+        let brut = self.handle_avec_video(&demande, hote);
         let Ok(reponse) = serde_json::from_str::<Value>(&brut) else {
             return enveloppe(id, None, Some((-32603, "Internal error")));
         };
@@ -2312,6 +2419,16 @@ impl McpServer {
     /// notifications n'ont pas de réponse : `handle` renvoie alors `""`.
     #[must_use]
     pub fn handle(&mut self, request: &str) -> String {
+        let mut hote = HoteVideoNul;
+        self.handle_avec_video(request, &mut hote)
+    }
+
+    /// Dispatch JSON-RPC avec hook vidéo : les outils de capture atteignent
+    /// l'hôte, tous les autres conservent leur comportement historique.
+    /// `tools/call` reconstruit une requête d'outil (jamais une méthode de
+    /// protocole) : la délégation ne peut pas s'auto-alimenter.
+    #[must_use]
+    pub fn handle_avec_video(&mut self, request: &str, hote: &mut impl HoteVideo) -> String {
         let Ok(valeur) = serde_json::from_str::<Value>(request) else {
             return enveloppe(Value::Null, None, Some((-32700, "Parse error")));
         };
@@ -2329,8 +2446,8 @@ impl McpServer {
             "initialize" => enveloppe(id, Some(protocole_initialise(&parametres)), None),
             "ping" => enveloppe(id, Some(json!({})), None),
             "tools/list" => enveloppe(id, Some(json!({"tools": catalogue_outils()})), None),
-            "tools/call" => self.appel_outil(id, &parametres),
-            _ => match self.outil(methode, &parametres) {
+            "tools/call" => self.appel_outil_avec_video(id, &parametres, hote),
+            _ => match self.outil(methode, &parametres, hote) {
                 Ok(donnees) => enveloppe(id, Some(donnees), None),
                 Err((code, message)) => enveloppe(id, None, Some((code, message))),
             },
@@ -2361,6 +2478,19 @@ pub fn run_io(
     err: &mut dyn Write,
     rom: &[u8],
 ) -> i32 {
+    let mut hote = HoteVideoNul;
+    run_io_avec_video(entree, sortie, err, rom, &mut hote)
+}
+
+/// Boucle stdio avec hook vidéo hôte : voir [`run_io`] pour le contrat de
+/// transport. `sortie` reste réservée au protocole ; le hook n'y écrit pas.
+pub fn run_io_avec_video(
+    entree: &mut dyn Read,
+    sortie: &mut dyn Write,
+    err: &mut dyn Write,
+    rom: &[u8],
+    hote: &mut impl HoteVideo,
+) -> i32 {
     let mut serveur = McpServer::new();
     if let Err(cause) = serveur.charger_rom(rom) {
         let _ = writeln!(err, "ERREUR : image ROM invalide : {cause}");
@@ -2380,7 +2510,7 @@ pub fn run_io(
                 continue;
             }
         };
-        let reponse = serveur.handle(&texte);
+        let reponse = serveur.handle_avec_video(&texte, hote);
         if reponse.is_empty() {
             continue;
         }
