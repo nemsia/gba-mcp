@@ -13,10 +13,24 @@
 //! | Catégorie | Outils |
 //! | :--- | :--- |
 //! | Inspection d'état | `get_cpu_state`, `read_memory`, `disassemble_at` |
-//! | Introspection graphique | `inspect_oam_sprites` |
-//! | Contrôle temporel | `step_instruction`, `step_frame`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
+//! | Introspection graphique | `inspect_oam_sprites`, `get_video_state` |
+//! | Contrôle temporel | `step_instruction`, `step_frame`, `step_frames`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
 //! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
 //! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
+//! | À venir (hôte `gba-app`) | `screenshot`, `capture_screen`, `detect_panic` |
+//!
+//! `read_memory` lit le **bus** de la machine attachée (EWRAM `02000000h`,
+//! IWRAM `03000000h` inclus) avec un paramètre `width` en 8/16/32 bits, et
+//! retombe sur le miroir de session de 64 Ko sans machine. La lecture pure
+//! `Bus::raw_read16` est volontairement limitée aux régions partagées
+//! IO/palette/VRAM/OAM (GBATEK) : elle renvoie **0** en EWRAM et IWRAM, où
+//! seul un accès bus générique donne la valeur réellement stockée.
+//!
+//! `step_frames(frames, keys)` applique le masque KEYINPUT (actif à haut) au
+//! début de **chaque** frame, exécute `CYCLES_PER_FRAME` cycles par frame via
+//! `Cpu::step_instruction`, draine les écritures audio avant d'avancer
+//! l'horloge audio, et borne le nombre de frames. Le pipeline de rendu reste
+//! chez l'hôte `gba-app` : `gba-mcp` n'instancie aucun PPU.
 //!
 //! # Invariants techniques
 //!
@@ -38,13 +52,19 @@
 //! enveloppe autour de cette bibliothèque.
 //!
 //! Les outils annoncés par `tools/list` mais non encore exécutables
-//! (`capture_screen`, `step_frames`, `get_video_state`, `detect_panic`) sont
-//! volontairement documentés comme tels : `tools/call` leur répond `-32601`
-//! **sans aucun effet de bord**. Annoncer un outil ne le fait pas exécuter.
-//! Les outils du lot T2 (`write_memory`, points d'arrêt et `continue`) sont
-//! désormais exécutables. Le chargement d'une image ROM reste une affaire
-//! d'hôte : la bibliothèque ne reçoit que des octets, par
-//! [`McpServer::charger_rom`], et n'effectue aucune entrée/sortie fichier.
+//! (`capture_screen`, `screenshot`) sont volontairement documentés comme tels :
+//! `tools/call` leur répond `-32601` **sans aucun effet de bord**. Annoncer un
+//! outil ne le fait pas exécuter. La capture d'écran est hébergée par `gba-app`
+//! (`App::framebuffer()`, demi-mots RGB555 240×160) : aucun `gba-ppu`, aucun
+//! `png` et aucun PPU instancié ici.
+//! `step_frames`, `get_video_state` et `detect_panic` sont désormais
+//! exécutables ; `detect_panic` est une observation pure de `DISPCNT` et des
+//! mots bruts de la pile en EWRAM, sans symbole fabriqué ni oracle externe.
+//! Les outils du lot T2 (`write_memory`, points d'arrêt et `continue`) le sont
+//! également.
+//! Le chargement d'une image ROM reste une affaire d'hôte : la bibliothèque ne
+//! reçoit que des octets, par [`McpServer::charger_rom`], et n'effectue aucune
+//! entrée/sortie fichier.
 //!
 //! # État d'avancement
 //!
@@ -54,7 +74,9 @@
 //! le serveur MCP (S4-04, vague W4) traite les requêtes comme une fonction
 //! pure, sans socket ni horloge. Le pas d'instruction (lot T2) cadence la
 //! machine attachée avant de consigner la frontière déterministe ; le repli
-//! sans machine conserve le `pc += 4` historique.
+//! sans machine conserve le `pc += 4` historique. L'exécution de frames
+//! (volet outils jeu) cadence elle aussi la vraie `Cpu`, une frame entière
+//! à la fois, avec masque clavier appliqué au début de chaque frame.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -62,8 +84,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use gba_core::{AudioRegisterWrite, AudioWriteSink, Bus, IrqWindow, Machine as _, RomError};
 use gba_cpu::Operand as Op;
 use gba_cpu::{
-    AluOp, ArmKind, BlockMode, Condition, Cpu, HalfAccess, HalfOffset, HiOp, Instruction,
-    InstructionObservation, Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm, decode_thumb,
+    AluOp, ArmKind, BlockMode, CYCLES_PER_FRAME, Condition, Cpu, HalfAccess, HalfOffset, HiOp,
+    Instruction, InstructionObservation, Shift, ShiftOp, ThumbAluOp, ThumbKind, decode_arm,
+    decode_thumb,
 };
 use gba_mem::MemoryMap;
 use serde_json::{Map, Value, json};
@@ -944,6 +967,30 @@ const ROM_END: u32 = 0x0E00_0000;
 /// demander un nombre illimité d'instructions.
 const MAX_CONTINUE_INSTRUCTIONS: u64 = 100_000;
 
+/// Borne de sécurité de `step_frames` : aucune commande d'agent ne peut
+/// demander une exécution sans limite (au-delà, l'outil rapporte `limit_reached`).
+const MAX_FRAMES: u32 = 600;
+
+/// Taille maximale d'une lecture mémoire MCP : réponses concises, sans
+/// saturation de la fenêtre de contexte de l'agent appelant.
+const MAX_LECTURE_OCTETS: usize = 1024;
+
+/// EWRAM (GBATEK `02000000h`-`0203FFFFh`, 256 Ko) : `raw_read16` y renvoie 0.
+const EWRAM_START: u32 = 0x0200_0000;
+/// IWRAM (GBATEK `03000000h`-`03007FFFh`, 32 Ko) : `raw_read16` y renvoie 0.
+const IWRAM_START: u32 = 0x0300_0000;
+
+/// Registre `DISPCNT` (GBATEK `04000000h`).
+const DISPCNT: u32 = 0x0400_0000;
+/// Registre `BG0HOFS` (GBATEK `04000010h`) ; BG1..BG3 suivent tous les 2 octets.
+const BG0HOFS: u32 = 0x0400_0010;
+/// Registre `BG0VOFS` (GBATEK `04000012h`) ; BG1..BG3 suivent tous les 2 octets.
+const BG0VOFS: u32 = 0x0400_0012;
+/// Base de la palette (GBATEK `05000000h`, 1 Ko).
+const PALETTE: u32 = 0x0500_0000;
+/// Nombre de demi-mots de palette exposés (16 couleurs BG + 16 couleurs OBJ).
+const ENTREES_PALETTE_MAX: usize = 32;
+
 /// État d'une session d'émulation exposée au serveur MCP.
 ///
 /// Toutes les données sont sérialisables : la session entière peut être
@@ -1327,6 +1374,82 @@ impl<S: AudioWriteSink> AudioWriteSink for SinkConsignation<'_, S> {
     }
 }
 
+/// Consommateur MCP des miroirs d'écriture ADR-007 pendant `step_frames`.
+///
+/// Les écritures drainées sont conservées dans la session pour que l'hôte
+/// (`gba-app`) puisse les relayer à son propre récepteur audio ; aucune
+/// écriture n'est fabriquée et aucun `dyn` n'est stocké.
+#[derive(Debug, Default)]
+struct SinkCollecte {
+    ecritures: Vec<AudioRegisterWrite>,
+}
+
+impl AudioWriteSink for SinkCollecte {
+    fn accept_audio_write(&mut self, write: AudioRegisterWrite) {
+        self.ecritures.push(write);
+    }
+}
+
+/// Horloge audio neutre de `step_frames` (ADR-007).
+///
+/// L'APU réel appartient à l'hôte (`gba-apu`, périmètre `@dev-media`) :
+/// `gba-mcp` n'en dépend pas, n'instancie aucun périphérique sonore et ne
+/// produit aucun échantillon. Ce récepteur comptabilise uniquement les cycles
+/// retournés par `Cpu::step_instruction` et remis à l'hôte, exactement comme le
+/// fait `gba-cli` : `drain_audio_writes` puis `apu.step(cycles)`, sans cycle
+/// ajouté, sans horloge système et sans valeur d'oracle.
+#[derive(Debug, Default, Clone, Copy)]
+struct HorlogeAudioNeutre {
+    cycles: u64,
+}
+
+impl HorlogeAudioNeutre {
+    /// Consomme le budget d'une instruction déjà exécutée par la machine.
+    fn step(&mut self, cycles: u64) {
+        self.cycles = self.cycles.saturating_add(cycles);
+    }
+}
+
+/// Décode les entrées OAM (GBATEK `07000000h` : 128 objets de 8 octets) en
+/// objets structurés, au lieu d'un dump d'octets.
+///
+/// `raw_read16` est une observation pure : elle couvre IO/palette/VRAM/OAM mais
+/// renvoie 0 en EWRAM/IWRAM (voir [`EWRAM_START`], [`IWRAM_START`]). Les
+/// attributs GBATEK ATTR0/ATTR1/ATTR2 sont décodés en `x`, `y`, `tuile`,
+/// `priorite` et `masque` ; aucun état global, aucune valeur figée.
+fn oam_decodees<B: Bus>(bus: &B) -> Vec<Value> {
+    let mut sprites: Vec<Value> = Vec::new();
+    for index in 0..128usize {
+        let decalage = u32::try_from(index).unwrap_or_default().wrapping_mul(8_u32);
+        let base = BASE_OAM.wrapping_add(decalage);
+        let attr0 = bus.raw_read16(base);
+        let attr1 = bus.raw_read16(base.wrapping_add(2));
+        let attr2 = bus.raw_read16(base.wrapping_add(4));
+        // GBATEK ATTR0 bits 9-8 = 10 : objet masqué (toujours décodé, avec
+        // son drapeau, pour que le diagnostic puisse le voir).
+        let masque = (attr0 >> 8) & 0b11 == 0b10;
+        let y = u32::from(attr0 & 0x00FF);
+        let x = u32::from(attr1 & 0x01FF);
+        let tuile = u32::from(attr2 & 0x03FF);
+        let priorite = u32::from((attr2 >> 10) & 0b11);
+        sprites.push(json!({
+            "index": index,
+            "x": x,
+            "y": y,
+            "tuile": tuile,
+            "priorite": priorite,
+            "masque": masque,
+            "attr0": attr0,
+            "attr1": attr1,
+            "attr2": attr2,
+        }));
+        if sprites.len() >= ENTREES_OAM_MAX {
+            break;
+        }
+    }
+    sprites
+}
+
 /// Producteur machine → MCP : prélève les quatre signaux matériels sur une
 /// machine réelle et les renseigne dans la session avant la capture du
 /// snapshot de frontière d'instruction.
@@ -1496,6 +1619,11 @@ fn catalogue_outils() -> Vec<Value> {
             ],
         ),
         outil_a_venir(
+            "screenshot",
+            "Capture de l'image vidéo native 240x160 (framebuffer RGB555 de l'hôte gba-app)",
+            &[],
+        ),
+        outil_a_venir(
             "capture_screen",
             "Capture de l'image vidéo native 240x160",
             &[],
@@ -1520,19 +1648,19 @@ fn catalogue_outils() -> Vec<Value> {
             "Exécute au plus max_instructions et s'arrête sur un point d'arrêt.",
             &[("max_instructions", "integer")],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "step_frames",
-            "Avancée de plusieurs frames",
-            &[("frames", "integer")],
+            "Avance frames frames en appliquant keys au début de chaque frame (masque actif à haut) ; rapport {cycles, pc, cpsr}.",
+            &[("frames", "integer"), ("keys", "integer")],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "get_video_state",
-            "Lecture de l'état vidéo (registres et couches)",
+            "Lit DISPCNT, BGxHOFS/BGxVOFS, la palette et l'OAM décodé (x, y, tuile, priorité, masqué).",
             &[],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "detect_panic",
-            "Détection d'un état de panique de la ROM",
+            "Détecte l'écran de crash agb (DISPCNT = 0x0403) et restitue les adresses brutes de la pile en EWRAM, sans symbole fabriqué.",
             &[],
         ),
     ]
@@ -1667,13 +1795,69 @@ impl McpServer {
             "read_memory" => {
                 let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
                 let longueur = entier(parametres, "length").unwrap_or(16);
-                let borne = usize::try_from(longueur)
-                    .unwrap_or(usize::MAX)
-                    .min(self.session.memory.len());
-                let octets = self
-                    .session
-                    .octets(u32::try_from(adresse).unwrap_or_default(), borne);
-                Ok(json!({"address": adresse, "length": octets.len(), "bytes": octets}))
+                let largeur = entier(parametres, "width").unwrap_or(8);
+                let pas = match largeur {
+                    8 => 1_usize,
+                    16 => 2,
+                    32 => 4,
+                    _ => return Err((-32602, "Invalid params")),
+                };
+                let demande = usize::try_from(longueur).unwrap_or(usize::MAX);
+                let borne = demande.min(MAX_LECTURE_OCTETS);
+                let debut = u32::try_from(adresse).unwrap_or_default();
+                let mut octets: Vec<u8> = Vec::with_capacity(borne);
+                let mut source = "session";
+                if let Some(machine) = self.machine.as_mut() {
+                    // `raw_read16` est une observation pure mais ne couvre que
+                    // IO/palette/VRAM/OAM : EWRAM (0x0200_0000) et IWRAM
+                    // (0x0300_0000) y valent toujours 0 (GBATEK). La lecture
+                    // bus générique couvre toutes les régions ; la fenêtre
+                    // spéculative évite de facturer des waitstates à une
+                    // simple inspection.
+                    let bus = machine.bus_mut();
+                    bus.set_speculative(true);
+                    let mut cours = debut;
+                    while octets.len() < borne {
+                        match pas {
+                            2 => {
+                                let mot = bus.read16(cours);
+                                octets.extend_from_slice(&mot.to_le_bytes());
+                                cours = cours.wrapping_add(2);
+                            }
+                            4 => {
+                                let mot = bus.read32(cours);
+                                octets.extend_from_slice(&mot.to_le_bytes());
+                                cours = cours.wrapping_add(4);
+                            }
+                            _ => {
+                                octets.push(bus.read8(cours));
+                                cours = cours.wrapping_add(1);
+                            }
+                        }
+                    }
+                    bus.set_speculative(false);
+                    source = "bus";
+                } else {
+                    // Repli : serveur nu, sans machine attachée. Le miroir de
+                    // session garde son repli circulaire historique sur 64 Ko.
+                    octets = self.session.octets(debut, borne);
+                }
+                let region = if (EWRAM_START..IWRAM_START).contains(&debut) {
+                    "ewram"
+                } else if (IWRAM_START..BASE_OAM).contains(&debut) {
+                    "iwram"
+                } else {
+                    source
+                };
+                Ok(json!({
+                    "address": adresse,
+                    "width": largeur,
+                    "length": octets.len(),
+                    "bytes": octets,
+                    "region": region,
+                    "source": source,
+                    "truncated": demande > borne,
+                }))
             }
             "disassemble_at" => {
                 let adresse = entier(parametres, "address").ok_or((-32602, "Invalid params"))?;
@@ -1822,6 +2006,114 @@ impl McpServer {
                 self.session.step_frame();
                 Ok(json!({"pc": u64::from(self.session.pc), "frame": self.session.frames}))
             }
+            "step_frames" => {
+                let demandees = entier(parametres, "frames").unwrap_or(1);
+                let touches = entier(parametres, "keys").unwrap_or(0);
+                let keys = u16::try_from(touches).unwrap_or(u16::MAX);
+                let frames_demandees = u32::try_from(demandees).unwrap_or(MAX_FRAMES);
+                // Borne explicite : aucune boucle sans limite côté agent.
+                let frames = frames_demandees.min(MAX_FRAMES);
+                let limite_atteinte = frames_demandees > frames;
+                let mut cycles = 0_u64;
+                let mut instructions = 0_u32;
+                let mut executees = 0_u32;
+                let mut raison = "complete";
+                let mut sink = SinkCollecte::default();
+                let mut apu = HorlogeAudioNeutre::default();
+
+                for _frame in 0..frames {
+                    let pc_avant = self.pc_courant();
+                    if self.session.a_breakpoint(pc_avant) {
+                        raison = "breakpoint";
+                        break;
+                    }
+                    if let Some(machine) = self.machine.as_mut() {
+                        // Le masque `keys` est actif à haut côté `gba-mem` :
+                        // il doit être réappliqué à chaque frame, pas une seule
+                        // fois à l'initialisation.
+                        machine.bus_mut().set_keys(keys);
+                        let mut consomme = 0_u64;
+                        // Budget GBATEK : exactement CYCLES_PER_FRAME cycles
+                        // par frame, comme `gba-cli` (ADR-007).
+                        while consomme < CYCLES_PER_FRAME {
+                            let pas = machine.step_instruction();
+                            if pas == 0 {
+                                raison = "stalled";
+                                break;
+                            }
+                            machine.bus_mut().drain_audio_writes(&mut sink);
+                            apu.step(pas);
+                            consomme = consomme.saturating_add(pas);
+                            instructions = instructions.saturating_add(1);
+                        }
+                        cycles = cycles.saturating_add(consomme);
+                        self.session.pc = machine.registers().pc();
+                        self.session.cycles = machine.cycle();
+                        self.session.keypad = keys;
+                        executees = executees.saturating_add(1);
+                        self.session.note_frame(u64::from(self.session.pc));
+                    } else {
+                        // Repli sans machine : le serveur nu conserve son PC
+                        // historique, sans fabriquer de cycles matériels.
+                        self.session.set_keypad(keys, frames);
+                        self.session.step_frame();
+                        executees = executees.saturating_add(1);
+                    }
+                }
+                self.session.pending_audio_writes = sink.ecritures;
+                self.session.frames = self.session.frames.wrapping_add(u64::from(executees));
+                self.session.instructions = self
+                    .session
+                    .instructions
+                    .wrapping_add(u64::from(instructions));
+                Ok(json!({
+                    "frames": u64::from(executees),
+                    "keys": u64::from(keys),
+                    "cycles": cycles,
+                    "audio_cycles": apu.cycles,
+                    "pc": u64::from(self.pc_courant()),
+                    "cpsr": self.machine.as_ref().map(|m| u64::from(m.registers().cpsr())),
+                    "halted": raison != "complete",
+                    "reason": raison,
+                    "limit_reached": limite_atteinte,
+                }))
+            }
+            "get_video_state" => {
+                let mut dispcnt = 0_u16;
+                let mut hofs = Vec::new();
+                let mut vofs = Vec::new();
+                let mut palette = Vec::new();
+                let mut sprites = Vec::new();
+                let mut source = "unavailable";
+                if let Some(machine) = self.machine.as_ref() {
+                    let bus = machine.bus();
+                    // Lecture pure (ADR-011) : aucun cycle, aucun effet I/O,
+                    // contrairement à Bus::read16.
+                    dispcnt = bus.raw_read16(DISPCNT);
+                    for couche in 0..4_u32 {
+                        let decalage = couche.wrapping_mul(2);
+                        hofs.push(u64::from(bus.raw_read16(BG0HOFS.wrapping_add(decalage))));
+                        vofs.push(u64::from(bus.raw_read16(BG0VOFS.wrapping_add(decalage))));
+                    }
+                    for index in 0..ENTREES_PALETTE_MAX {
+                        let decalage = u32::try_from(index).unwrap_or_default().wrapping_mul(2);
+                        palette.push(u64::from(bus.raw_read16(PALETTE.wrapping_add(decalage))));
+                    }
+                    sprites = oam_decodees(bus);
+                    source = "bus";
+                }
+                Ok(json!({
+                    "source": source,
+                    "dispcnt": dispcnt,
+                    "bg_hofs": hofs,
+                    "bg_vofs": vofs,
+                    "palette": palette,
+                    "sprites": sprites,
+                    "count": sprites.len(),
+                }))
+            }
+            "screenshot" => Err((-32601, "Method not found")),
+            "capture_screen" | "dump_framebuffer" => Err((-32601, "Method not found")),
             "rewind_frames" => {
                 let frames = entier(parametres, "frames").unwrap_or(1);
                 let demande = usize::try_from(frames).unwrap_or(usize::MAX);
@@ -1911,6 +2203,53 @@ impl McpServer {
                     "reason": raison,
                     "pc": u64::from(self.pc_courant()),
                     "instructions": executees,
+                }))
+            }
+            "detect_panic" => {
+                // GBATEK 04000000h : DISPCNT ; l'écran de crash `agb` pose le
+                // mode bitmap 3 (`0x0403`) et stocke sa pile `Vec<u32>` en
+                // EWRAM (`0x0200_0000`) via `ExternalAllocator`. ADR-011 :
+                // aucune écriture bus/CPU, aucun pas, aucun oracle externe.
+                const DISPCNT: u32 = 0x0400_0000;
+                const EWRAM: u32 = 0x0200_0000;
+                const MODE_PANIQUE: u16 = 0x0403;
+                const MOTS_PILE: u32 = 16;
+                let Some(machine) = self.machine.as_mut() else {
+                    return Ok(json!({
+                        "etat": "machine_non_attachee",
+                        "source": "unavailable",
+                        "provenance": "aucune machine attachée",
+                        "adresses": [],
+                        "symboles": null,
+                        "dispcnt": null,
+                        "mode_bitmap_3": false,
+                    }));
+                };
+                // Observation pure (ADR-011) : `raw_read16` ne facture aucun
+                // cycle et ne touche ni IRQ ni DMA ni open bus.
+                let registre = machine.bus().raw_read16(DISPCNT);
+                let mode_bitmap_3 = registre == MODE_PANIQUE;
+                // `raw_read16` est limité aux régions partagées (IO/palette/
+                // VRAM/OAM) : en EWRAM il rend 0. La lecture bus générique,
+                // entourée du drapeau spéculatif, donne les mots réellement
+                // stockés sans facturer de waitstate ni avancer le temps.
+                let bus = machine.bus_mut();
+                bus.set_speculative(true);
+                let mut adresses: Vec<u32> = Vec::new();
+                for index in 0..MOTS_PILE {
+                    let decalage = index.wrapping_mul(4);
+                    adresses.push(bus.read32(EWRAM.wrapping_add(decalage)));
+                }
+                bus.set_speculative(false);
+                Ok(json!({
+                    "etat": if mode_bitmap_3 { "panique" } else { "normal" },
+                    "source": "bus",
+                    "provenance": "ewram: mots u32 bruts lus au bus (GBATEK 02000000h)",
+                    "base": u64::from(EWRAM),
+                    "dispcnt": u64::from(registre),
+                    "mode_bitmap_3": mode_bitmap_3,
+                    "adresses": adresses,
+                    "symboles": null,
                 }))
             }
             _ => Err((-32601, "Method not found")),
