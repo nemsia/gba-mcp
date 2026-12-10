@@ -146,8 +146,9 @@ fn carte_pret_pour_vblank() -> MemoryMap {
 /// Un **seul** `tick(197 150)` va 30 cycles plus loin : l'échéance est donc
 /// **consommée pendant le chunk** → `irq_dispatchable()` vrai.
 ///
-/// RED actuel (décision (i)) : `record()` ne connaît que la fin du chunk et
-/// arme `197 150 + 7 = 197 157` → `irq_dispatchable()` faux.
+/// RED constaté à la rédaction, avant le correctif (décision (i)) : `record()`
+/// ne connaissait que la fin du chunk et armait `197 150 + 7 = 197 157` →
+/// `irq_dispatchable()` était faux.
 #[test]
 fn un_vblank_depasse_par_le_chunk_est_du() {
     let mut map = carte_pret_pour_vblank();
@@ -182,8 +183,9 @@ fn un_vblank_depasse_par_le_chunk_est_du() {
 /// l'échéance spec vaut **`256 + 7 = 263`**. `tick(400)` la dépasse → le
 /// dispatch est dû.
 ///
-/// RED actuel : le débordement n'est constaté qu'en fin de chunk et arme
-/// `400 + 7 = 407` → `irq_dispatchable()` faux.
+/// RED constaté à la rédaction, avant le correctif : le débordement n'était
+/// constaté qu'en fin de chunk et armait `400 + 7 = 407` →
+/// `irq_dispatchable()` était faux.
 #[test]
 fn un_overflow_timer_depasse_par_le_chunk_est_du() {
     let mut map = MemoryMap::new();
@@ -275,9 +277,9 @@ fn prescaler_64_est_aligne_sur_les_frontieres_absolues() {
 /// **consommée** à la 2ᵉ levée (2192 ≥ 967) ; la 2ᵉ arme `2192 + 7 = 2199`,
 /// consommée en fin de chunk (3000 ≥ 2199) → `irq_dispatchable()` vrai.
 ///
-/// RED actuel : les deux levées sont enregistrées à 3000 (fin de chunk), la
-/// 1ʳᵉ arme `3000 + 7 = 3007`, la 2ᵉ ne ré-arme pas (`mTimingIsScheduled`)
-/// → `irq_dispatchable()` faux.
+/// RED constaté à la rédaction, avant le correctif : les deux levées étaient
+/// enregistrées à 3000 (fin de chunk), la 1ʳᵉ armait `3000 + 7 = 3007`, la 2ᵉ
+/// ne ré-armait pas (`mTimingIsScheduled`) → `irq_dispatchable()` était faux.
 #[test]
 fn deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee() {
     let mut map = MemoryMap::new();
@@ -324,10 +326,11 @@ fn deux_levees_dans_un_chunk_sont_consommees_de_facon_intercalee() {
 /// **128ᵉ** tombe au cycle **256** (`128 × 2`), donc l'échéance spec vaut
 /// **`256 + 7 = 263`**. `tick(400)` la dépasse → dispatch dû.
 ///
-/// RED actuel : TM1 est simulé en bloc à la fin du chunk, l'IRQ est armée à
-/// `400 + 7 = 407` → `irq_dispatchable()` faux. (Montage retenu : il est
-/// stable — le compteur de TM1 ne dépend que de `overflows[0]`, et la
-/// recharge 0xFF80 garantit un unique débordement dans le chunk.)
+/// RED constaté à la rédaction, avant le correctif : TM1 était simulé en bloc
+/// à la fin du chunk, l'IRQ était armée à `400 + 7 = 407` →
+/// `irq_dispatchable()` était faux. (Montage retenu : il est stable — le
+/// compteur de TM1 ne dépend que de `overflows[0]`, et la recharge 0xFF80
+/// garantit un unique débordement dans le chunk.)
 #[test]
 fn cascade_timer_irq_depassee_par_le_chunk_est_due() {
     let mut map = MemoryMap::new();

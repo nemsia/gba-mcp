@@ -159,10 +159,11 @@ fn marqueurs_attachement_interdits() -> [String; 5] {
     ]
 }
 
-/// RED — exige le document d'épinglage futur : image devkitARM avec son
-/// digest, révision mGBA, sysroot ALSA et job bench non bloquant, sans
-/// résultat ni ancre recopiée. Échec matériel sur la base (document absent),
-/// compilation intacte, aucune API inexistante appelée.
+/// RED — exigeait le document d'épinglage : image devkitARM avec son digest,
+/// révision mGBA, sysroot ALSA et job bench non bloquant, sans résultat ni
+/// ancre recopiée. Échec matériel sur la base à la rédaction (document absent),
+/// compilation intacte, aucune API inexistante appelée. Le document est livré
+/// et le contrat est armé et vert, comme l'annonce l'en-tête de ce fichier.
 #[test]
 fn document_epinglage_ci_present_et_sans_resultat() {
     const DOCUMENT: &str = "docs/ci/w19-reproducibilite.md";

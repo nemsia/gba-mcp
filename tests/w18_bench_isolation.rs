@@ -7,12 +7,14 @@
 //!
 //! # Contexte matériel (audit W17, finding F1)
 //!
-//! `benches/cpu_bus.rs::bench_consigner_audio_par_trame` mesure aujourd'hui le
-//! coût hôte complet : `McpServer::consigner_audio_hote` y sérialise le
-//! récepteur avec `serde_json::to_value` puis copie les écritures avec
-//! `ecritures.to_vec()`. La formulation du banc est correcte, mais le coût de
-//! la consignation elle-même n'est pas isolé : il dépend du format JSON et
-//! d'une allocation par appel, pas de l'état matériel consigné.
+//! État avant la passe d'isolation typée :
+//! `benches/cpu_bus.rs::bench_consigner_audio_par_trame` mesurait alors le
+//! coût hôte complet : `McpServer::consigner_audio_hote` y sérialisait le
+//! récepteur avec `serde_json::to_value` puis copiait les écritures avec
+//! `ecritures.to_vec()`. La formulation du banc était correcte, mais le coût de
+//! la consignation elle-même n'était pas isolé : il dépendait du format JSON et
+//! d'une allocation par appel, pas de l'état matériel consigné. La passe est
+//! livrée et les contrats sont armés et verts.
 //!
 //! # Interface future documentée (implémentation différée, plan W18-10)
 //!
@@ -41,12 +43,12 @@
 //! matérielle explicite. Aucune API inexistante n'est appelée, aucune ROM n'est
 //! lue à l'exécution (ADR-003).
 //!
-//! # Journal RED attendu et reproduit
+//! # Journal RED historique (avant la passe d'isolation, non rejoué)
 //!
 //! `cargo test --test w18_bench_isolation -- --ignored --nocapture` → code 101,
-//! compilation intacte, cause matérielle : `consigner_audio_hote` contient
+//! compilation intacte, cause matérielle : `consigner_audio_hote` contenait
 //! encore `serde_json::to_value` (blob JSON) et `ecritures.to_vec()`. Les deux
-//! gardes (chemin ADR-007, cible `cpu_bus`) passent, elles, sur la base.
+//! gardes (chemin ADR-007, cible `cpu_bus`) passaient, elles, sur la base.
 
 const CHEMIN_SERVEUR: &str = "crates/gba-mcp/src/lib.rs";
 const CHEMIN_HOTE: &str = "crates/gba-app/src/gui.rs";

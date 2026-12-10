@@ -5,9 +5,12 @@
 //! carte de fond (numéro de tuile + banque de palette), RAM de palette RGB555
 //! little-endian et registres `BG0HOFS`/`BG0VOFS`.
 //!
-//! Rédigés avant toute implémentation, ces contrats restent
+//! Rédigés avant toute implémentation, ces contrats sont restés
 //! `#[ignore = "WIP"]` jusqu'à la branche `feat/ppu-mode0` : seul le retrait
 //! de l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 
 use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gba_ppu::Ppu;

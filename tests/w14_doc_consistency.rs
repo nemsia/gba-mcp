@@ -1,10 +1,13 @@
 //! Contrats de cohérence documentaire de la vague W14 — périmètre `@qa-reviewer`.
 //!
-//! Quatre contrats `#[ignore = "WIP"]` (RED sur la base) verrouillent que la
-//! documentation normative et le contrat `gba-core` ne décrivent plus comme
-//! « à livrer » des mécanismes déjà intégrés : fenêtre d'IRQ (ADR-009),
-//! échantillonnage des compteurs I/O (ADR-010) et lecture mémoire pure
-//! PPU/APU (ADR-011).
+//! Quatre contrats sont restés `#[ignore = "WIP"]` (RED sur la base à la
+//! rédaction) et verrouillaient que la documentation normative et le contrat
+//! `gba-core` ne décrivent plus comme « à livrer » des mécanismes déjà intégrés
+//! : fenêtre d'IRQ (ADR-009), échantillonnage des compteurs I/O (ADR-010) et
+//! lecture mémoire pure PPU/APU (ADR-011).
+//!
+//! Depuis la livraison, ces contrats sont armés et verts : l'ancien attribut a
+//! été retiré, sans modifier la moindre vérification.
 //!
 //! # Source et périmètre
 //!
@@ -29,7 +32,8 @@
 //!   est le ticket `S2-27`).
 //!
 //! Un motif interdit est signalé avec son numéro de ligne, calculé à partir de
-//! la source lue — jamais sous forme de valeur codée en dur. Exécution RED :
+//! la source lue — jamais sous forme de valeur codée en dur. Journal RED
+//! historique (non rejoué) :
 //! `cargo test --test w14_doc_consistency -- --ignored --nocapture`.
 
 const ADR_009: &str = include_str!("../docs/architecture/adr/009-fenetre-irq-halt.md");

@@ -2,8 +2,12 @@
 //! (W14 #1, dette F1 de l'audit final W13).
 //!
 //! Périmètre `@qa-reviewer`, branche `test/w14-host-render-contracts`. Fichier
-//! ajouté **avant** l'implémentation : ses contrats sont `#[ignore = "WIP"]`
-//! et leur état Rouge est journalisé dans `/tmp/opencode/w14-host-render-red.log`.
+//! ajouté **avant** l'implémentation : ses contrats sont restés
+//! `#[ignore = "WIP"]` et leur état Rouge a été journalisé dans
+//! `/tmp/opencode/w14-host-render-red.log`. Ce journal est historique.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 //! Aucune assertion existante n'est modifiée, aucun `#[ignore]` n'est ajouté
 //! ailleurs, aucune valeur de la suite de référence n'est recopiée.
 //!
@@ -24,15 +28,15 @@
 //! `Ppu::render_scanline_from`), avec `Bus::raw_read16` en lecture pure —
 //! sans cycle, sans IRQ, sans copie des régions.
 //!
-//! # Fait constaté (F1, audit W13)
+//! # Fait constaté (F1, audit W13 — dette depuis soldée)
 //!
-//! `App::on_event` / `App::on_hblank` existent mais portent
-//! `#[allow(dead_code)]` et **n'ont aucun appelant** : le chemin exécuté reste
-//! `advance_cycles → rendre_ligne → Ppu::render_scanline` sur le bus vidéo
-//! privé `BusVideoLocal`, avec allocation par scanline. Le framebuffer ne
-//! reflète donc jamais une écriture applicative sur le bus partagé. Les
-//! contrats structurels ci-dessous mesurent précisément cette dette ; le
-//! contrat comportemental verrouille la sémantique du hook une fois câblé.
+//! À l'audit W13, `App::on_event` / `App::on_hblank` existaient mais portaient
+//! `#[allow(dead_code)]` et **n'avaient aucun appelant** : le chemin exécuté
+//! restait `advance_cycles → rendre_ligne → Ppu::render_scanline` sur le bus
+//! vidéo privé `BusVideoLocal`, avec allocation par scanline. Le framebuffer ne
+//! reflétait donc jamais une écriture applicative sur le bus partagé. Les
+//! contrats structurels ci-dessous mesuraient précisément cette dette ; le
+//! contrat comportemental verrouille désormais la sémantique du hook câblé.
 //!
 //! Aucun code d'émulation n'est ajouté ici : le bus réel `MemoryMap` et le
 //! noyau réel `App` (inclus depuis sa source, `gba-app` n'étant pas encore

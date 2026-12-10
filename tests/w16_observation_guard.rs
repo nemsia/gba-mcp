@@ -13,17 +13,20 @@
 //! au calcul des cycles, au `Scheduler`, aux waitstates ni à la table `1S+nI`
 //! de `tests/cpu_halt_irq.rs`.
 //!
-//! # Lacune réelle de couverture → contrat RED
+//! # Lacune de couverture historique → contrat depuis armé
 //!
-//! L'implémentation est conforme, mais **aucun test nominatif ne vérifie la
-//! remise à zéro** : le seul test qui lit l'observation
+//! À la rédaction, l'implémentation était conforme, mais **aucun test nominatif
+//! ne vérifiait la remise à zéro** : le seul test qui lisait l'observation
 //! (`crates/gba-cpu/src/cpu.rs::observation_suit_pc_et_cycles_a_chaque_pas`)
-//! contrôle l'état initial après `load_rom` sur un CPU neuf puis des valeurs
+//! contrôlait l'état initial après `load_rom` sur un CPU neuf puis des valeurs
 //! **non nulles** après un pas — jamais un retour à `default()` après un pas.
-//! Le premier contrat ci-dessous est donc `#[ignore = "WIP"]` et **rouge** sur
-//! la base : il exige l'existence d'un tel test nominatif (cause matérielle,
-//! jamais une erreur de compilation ni une fixture absente). Les trois autres
-//! contrats sont des gardes vertes de non-régression.
+//! Le premier contrat ci-dessous est donc resté `#[ignore = "WIP"]` et **rouge**
+//! sur la base : il exigeait l'existence d'un tel test nominatif (cause
+//! matérielle, jamais une erreur de compilation ni une fixture absente).
+//!
+//! Depuis la livraison, la couverture nominative existe et le contrat est armé
+//! et vert : l'attribut a déjà été retiré ; les trois autres contrats restent
+//! des gardes vertes de non-régression.
 //!
 //! # Ce que ce fichier ne fait pas
 //!
@@ -33,7 +36,7 @@
 //! - la table `1S+nI` et toutes les assertions existantes sont immuables ;
 //! - aucun cycle n'est modifié, aucune source de `crates/*` n'est écrite.
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w16_observation_guard -- --ignored --nocapture`
 //! (code 101 attendu : échec sur l'absence de test nominatif de remise à zéro).
@@ -271,9 +274,11 @@ fn image_avec(code: &[u8]) -> Vec<u8> {
     rom
 }
 
-/// RED — lacune de couverture réelle : personne ne vérifie nominativement que
-/// `reset()` / `load_rom()` ramènent une observation non nulle à `default()`.
-/// Échec matériel, compilation intacte, aucune API inexistante appelée.
+/// RED — lacune de couverture réelle à la rédaction : personne ne vérifiait
+/// nominativement que `reset()` / `load_rom()` ramènent une observation non
+/// nulle à `default()`. La garde nominative existe désormais et le contrat est
+/// armé et vert. Échec matériel constaté alors, compilation intacte, aucune API
+/// inexistante appelée.
 #[test]
 fn remise_a_zero_couverte_par_un_test_nominatif() {
     let mut trouves: Vec<String> = Vec::new();

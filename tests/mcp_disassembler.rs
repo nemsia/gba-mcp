@@ -6,9 +6,12 @@
 //! `0x46C0` et `0x4770`. Le désassemblage doit rester une fonction pure et
 //! totale, sans horloge système, sans état global et sans réseau.
 //!
-//! Contrats rédigés avant implémentation, `#[ignore = "WIP"]` jusqu'à la
-//! branche `feat/mcp-disassembler` ; seul le retrait de l'attribut est alors
-//! autorisé.
+//! Contrats rédigés avant implémentation, ils sont restés `#[ignore = "WIP"]`
+//! jusqu'à la branche `feat/mcp-disassembler` : seul le retrait de l'attribut
+//! était alors autorisé.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 
 use gba_mcp::{disassemble_arm, disassemble_thumb};
 

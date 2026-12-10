@@ -9,9 +9,12 @@
 //! `DISPCNT` bit 12 active l'affichage des objets ; la priorité **0** est la
 //! plus haute (GBATEK : les objets de priorité faible sont dessinés en premier).
 //!
-//! Rédigés avant toute implémentation, ces contrats restent
+//! Rédigés avant toute implémentation, ces contrats sont restés
 //! `#[ignore = "WIP"]` jusqu'à la branche `feat/ppu-sprites` : seul le retrait
 //! de l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 //!
 //! ## Révision F2 (PR A de la vague W5, décision du Chef de Projet)
 //!

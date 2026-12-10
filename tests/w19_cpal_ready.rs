@@ -137,11 +137,13 @@ fn declare_dependance(manifeste: &str, nom: &str) -> bool {
     })
 }
 
-/// C1 (RED) — l'interface future de l'adaptateur `cpal` optionnel doit exister :
-/// module déclaré, `AudioWriteSink`, sonde `pkg-config`/ALSA, énumération à
-/// deux variantes et sélection repliée sur le récepteur silencieux. Échec
-/// matériel sur la base (module absent), compilation intacte, aucun appel à
-/// une API inexistante.
+/// C1 (RED à la rédaction) — l'interface de l'adaptateur `cpal` optionnel
+/// devait exister : module déclaré, `AudioWriteSink`, sonde `pkg-config`/ALSA,
+/// énumération à deux variantes et sélection repliée sur le récepteur
+/// silencieux. Échec matériel sur la base à la rédaction (module absent),
+/// compilation intacte, aucun appel à une API inexistante. Le module est livré
+/// sous porte humaine G0 et le contrat est armé et vert, comme l'annonce
+/// l'en-tête de ce fichier.
 #[test]
 fn adaptateur_cpal_optionnel_avec_repli_silencieux() {
     let module = sans_commentaires(&lire(MODULE));

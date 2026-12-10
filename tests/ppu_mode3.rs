@@ -2,9 +2,12 @@
 //!
 //! Périmètre `@qa-reviewer`. Source de vérité : **GBATEK** — VRAM mode 3
 //! organisée en demi-mots RGB555 little-endian, écran natif 240 × 160.
-//! Ces trois contrats sont rédigés **avant** toute implémentation et restent
-//! `#[ignore = "WIP"]` jusqu'à la PR `feat/ppu-mode3` : seul le retrait de
+//! Ces trois contrats ont été rédigés **avant** toute implémentation et sont
+//! restés `#[ignore = "WIP"]` jusqu'à la PR `feat/ppu-mode3` : seul le retrait de
 //! l'attribut est alors autorisé, aucune assertion n'est à modifier.
+//!
+//! Depuis la livraison, ils sont armés et verts : l'attribut a déjà été retiré,
+//! sans modifier la moindre vérification.
 
 use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gba_ppu::Ppu;

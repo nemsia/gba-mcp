@@ -49,9 +49,11 @@
 //! | **A3** `une_ecriture_d_ie_arme_a_six_cycles` | distinction **écriture** (`+6`) / **hardware** (`+7`) | `IE = 0` → ligne nulle à 197 120 ; `write16(IE, 1)` à 197 120 → faux à 197 125, vrai à 197 126 |
 //! | **A4** `le_reveil_halt_depend_de_l_echeance` | budget de réveil **+7** (base annulée) | même `swi Halt` : `cycles_b − cycles_a == 7` (échéance expirée vs échéance à venir) |
 //!
-//! Exécution : `cargo test --test mem_irq_delay -- --ignored --nocapture`,
-//! puis `#[ignore = "WIP"]` retiré par la PR d'implémentation `feat/*`
-//! (`docs/workflow/git-workflow.md` §3).
+//! Journal RED historique (non rejoué) — exécution de l'époque :
+//! `cargo test --test mem_irq_delay -- --ignored --nocapture`. L'attribut WIP
+//! a été retiré par la PR d'implémentation `feat/*`
+//! (`docs/workflow/git-workflow.md` §3) : les contrats sont armés et verts
+//! depuis la livraison.
 
 use gba_core::{Bus, CYCLES_PER_SCANLINE, Machine, VISIBLE_SCANLINES};
 use gba_cpu::{Cpu, FLAG_I};

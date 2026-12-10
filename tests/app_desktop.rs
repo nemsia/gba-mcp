@@ -12,8 +12,9 @@
 //! dépendance sera déclarée, il suffira de remplacer cette inclusion par
 //! `use gba_app::App`, sans toucher aux assertions ci-dessous.
 //!
-//! Contrats rédigés avant l'implémentation : ils restent
-//! `#[ignore = "WIP"]` jusqu'à la branche `feat/app-core`.
+//! Contrats rédigés avant l'implémentation : ils sont restés sous attribut
+//! `WIP` jusqu'à la branche `feat/app-core`, qui les a armés. Ils sont verts
+//! depuis la livraison (attribut déjà retiré).
 
 // L'amorce est un crate autonome : ses items `pub` sont volontairement publics
 // dans `gba-app`, mais inclus ici comme module privé du binaire de test.
@@ -280,8 +281,10 @@ fn app_clavier_et_aller_retour_serde_preservent_letat() {
 }
 
 /// C4 — garde de non-régression : W6 autorise `eframe` au workspace et dans
-/// `gba-app` (S3-06), mais `egui` direct et `cpal` restent interdits (sortie
-/// audio reportée en W7). Le noyau reste déterministe et sans panique.
+/// `gba-app` (S3-06) ; `egui` direct reste interdit. `cpal` est admis
+/// uniquement dans `gba-app`, comme paquet optionnel derrière la feature
+/// `audio` (révision QA sous porte humaine G0). Le noyau reste déterministe
+/// et sans panique.
 #[test]
 fn app_garde_dependances_et_code_sans_horloge_ni_panique() {
     // Révision QA sous porte humaine G0 (F4) : `cpal` est admis uniquement dans

@@ -38,13 +38,16 @@
 //! - <référence de la suite amont mGBA>
 //! ```
 //!
-//! Le premier contrat est `#[ignore = "WIP"]` et **rouge** sur la base : le
-//! fichier d'interface n'existe pas encore dans ce commit. L'échec est une
-//! cause matérielle (inventaire absent), jamais une erreur de compilation ni
-//! une dépendance manquante. Les deux autres contrats sont des gardes
-//! structurelles vertes.
+//! Le premier contrat est resté `#[ignore = "WIP"]` et **rouge** sur la base :
+//! le fichier d'interface n'existait pas encore dans ce commit (état à la
+//! rédaction). L'échec était une cause matérielle (inventaire absent), jamais
+//! une erreur de compilation ni une dépendance manquante.
 //!
-//! # Preuve RED
+//! Depuis la livraison de l'inventaire, le contrat est armé et vert : l'attribut
+//! a déjà été retiré ; les deux autres contrats sont des gardes structurelles
+//! vertes.
+//!
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w17_video_scope -- --ignored --nocapture`
 //! (code 101 attendu : inventaire documentaire absent).

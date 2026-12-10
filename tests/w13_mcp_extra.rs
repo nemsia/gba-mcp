@@ -14,9 +14,10 @@
 //! divergence (capturés par sérialisation) et les mnémoniques attendus sont
 //! ceux produits par les fonctions pures `disassemble_arm`/`disassemble_thumb`,
 //! elles-mêmes adossées au décodeur de `gba-cpu`. Les encodages indéfinis sont
-//! vérifiés par `decode_arm`/`decode_thumb`, source de vérité GBATEK. Aucune
-//! assertion existante n'est modifiée ; ces contrats restent `#[ignore = "WIP"]`
-//! et seul le retrait de l'attribut sera autorisé après implémentation.
+//! vérifiés par `decode_arm`/`decode_thumb`, source de vérité GBATEK. Ces
+//! contrats WIP à la rédaction (aucune vérification préexistante n'était
+//! modifiée, garde WIP encore présente) sont armés et verts depuis la
+//! livraison : l'attribut a été retiré, sans modifier la moindre vérification.
 
 use gba_cpu::{Instruction, decode_arm, decode_thumb};
 use gba_mcp::{McpServer, Session, disassemble_arm, disassemble_thumb};

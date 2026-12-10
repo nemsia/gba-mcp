@@ -13,11 +13,12 @@
 //! W15-01 a ajouté un relais par `params`, où un hôte peut remonter une
 //! observation déjà produite ; W15-05 a livré `RecepteurApuSilencieux`, qui
 //! reçoit les miroirs d'écriture de l'ADR-007 et possède un APU sérialisable.
-//! Aucun de ces livrables ne relie les deux : l'état du récepteur APU de
-//! l'hôte et les écritures audio en attente ne sont pas **automatiquement**
-//! consignés dans la session MCP pendant l'exécution. Un rembobinage ne
-//! restaure donc aujourd'hui qu'une valeur par défaut pour ce canal
-//! (ADR-012 §1 et §4).
+//! Dette cadrée, depuis soldée : aucun de ces livrables ne reliait les deux :
+//! l'état du récepteur APU de l'hôte et les écritures audio en attente n'étaient
+//! pas **automatiquement** consignés dans la session MCP pendant l'exécution.
+//! Un rembobinage ne restaurait alors qu'une valeur par défaut pour ce canal
+//! (ADR-012 §1 et §4). Le chemin typé est livré et les contrats sont armés et
+//! verts.
 //!
 //! # Interface attendue (contrat, à implémenter hors de ce commit)
 //!
@@ -36,11 +37,13 @@
 //!    inchangé du drain ADR-007.
 //!
 //! Ce fichier n'injecte **jamais** d'état audio par JSON : les deux contrats
-//! RED constatent l'absence du chemin par inspection de code (échec par
+//! RED constataient à la rédaction l'absence du chemin par inspection de code (échec par
 //! assertion sur une cause matérielle, compilation verte), et la garde de
 //! compatibilité ne fait que **retirer** des clés d'une session sérialisée.
+//! Les contrats sont armés et verts depuis la livraison.
 //!
-//! Journal RED : `cargo test --test w16_audio_trace -- --ignored --nocapture`
+//! Journal RED historique (non rejoué) :
+//! `cargo test --test w16_audio_trace -- --ignored --nocapture`
 //! → code 101, causes : absence de `consigner_audio_hote` dans l'hôte et
 //! absence de `etat_recepteur_apu` dans `Session`/`Snapshot`.
 //!

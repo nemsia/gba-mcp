@@ -22,11 +22,12 @@
 //!   existantes sont immuables ;
 //! - aucune lecture de `roms/` (ADR-003).
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant ajout du banc, non rejoué)
 //!
 //! `cargo test --test w17_observation_bench -- --ignored --nocapture`
-//! (code 101 attendu sur la base : fonction de banc absente, puis absence
-//! d'enregistrement criterion — cause matérielle, compilation intacte).
+//! (code 101 était attendu sur la base : la fonction de banc était absente,
+//! puis l'enregistrement criterion manquait — cause matérielle, compilation
+//! intacte).
 
 const BENCH: &str = include_str!("../benches/scheduler.rs");
 const MANIFESTE: &str = include_str!("../Cargo.toml");

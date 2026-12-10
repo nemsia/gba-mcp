@@ -6,11 +6,14 @@
 //! la `Session` entière. Les snapshots conservés par `note_frame` sont la
 //! référence temporelle : aucune valeur n'est une ancre de score.
 //!
-//! Rédigés avant le correctif `gba-mcp`, ces contrats restent
-//! `#[ignore = "WIP"]` : seul le retrait de l'attribut est autorisé ensuite,
+//! Rédigés avant le correctif `gba-mcp`, ces contrats sont restés
+//! `#[ignore = "WIP"]` : le retrait de l'attribut était alors autorisé,
 //! aucune assertion n'est à modifier. Le montage n'injecte aucune valeur
 //! d'oracle : l'état attendu est la `Session` réellement observée avant la
 //! divergence, capturée par sérialisation.
+//!
+//! Depuis la livraison, les contrats sont armés et verts : l'attribut a déjà
+//! été retiré, sans modifier la moindre vérification.
 
 use gba_mcp::{McpServer, Session};
 use serde_json::{Value, json};

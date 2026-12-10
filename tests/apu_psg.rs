@@ -6,8 +6,9 @@
 //! bit 15 = redémarrage. Fréquence matérielle `f = 2^24 / (16 * (2048 - x))`
 //! Hz, donc une demi-période dure `8 * (2048 - x)` cycles CPU.
 //!
-//! Contrats rédigés avant implémentation, `#[ignore = "WIP"]` jusqu'à la
-//! branche `feat/apu-psg` ; seul le retrait de l'attribut est autorisé.
+//! Contrats rédigés avant implémentation, anciennement sous attribut `WIP`
+//! jusqu'à la branche `feat/apu-psg`. Ils sont armés et verts depuis la
+//! livraison : seul l'attribut a été retiré, aucune vérification modifiée.
 
 use gba_apu::Apu;
 
