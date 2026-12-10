@@ -68,11 +68,11 @@ cargo bench --workspace
 | `crates/gba-ppu/` | Rendu par scanline, sprites, fenêtres, alpha blending. | ✅ livré |
 | `crates/gba-apu/` | 4 canaux PSG + 2 FIFO Direct Sound. | ✅ livré |
 | `crates/gba-mcp/` | Ring-buffer Time-Travel, désassembleur live, serveur MCP (JSON-RPC). | ✅ livré |
-| `crates/gba-app/` | Application desktop (boucle, fenêtre, sortie audio hôte sous feature `audio` avec repli silencieux conservé si la sonde échoue, vues de debug). | ✅ livré |
+| `crates/gba-app/` | Application desktop (boucle, fenêtre, sortie audio hôte sous feature `audio` activée par défaut sous G1 — `cpal` restant optionnel au sens Cargo — avec repli strict sur `RecepteurApuSilencieux` si la sonde échoue et chemin headless conservé avec `--no-default-features`, vues de debug). | ✅ livré |
 | `tests/`, `benches/` | Suites d'intégration et benchmarks `criterion` — `@qa-reviewer`. | ✅ |
 | `roms/` | ROMs de test (ignorées par git, seules les sommes de contrôle sont versionnées — `roms/checksums.txt` → `@qa-reviewer`) — ADR-003. | ⚙ local |
 | `scripts/` | `gate.sh` (contrôles pré-PR : source unique des commandes et du décompte), `check-perimeter.sh` et `check-branch-integrity.sh` (CI), `check-doc-drift.sh` (dérive doc ↔ code), `fetch-roms.sh` (ROMs) — `@architect`. | ✅ |
-| `.github/workflows/ci.yml` | CI : job Quality gates (`gate.sh`, contrôle des périmètres de branches, dérive doc ↔ code) ; provisionnement ALSA du build audio optionnel et compilation des benchmarks en jobs non bloquants — `@architect`. | ✅ |
+| `.github/workflows/ci.yml` | CI : job Quality gates (provisionnement ALSA avant l'unique appel à `gate.sh`, garde-fous, contrôle des périmètres de branches, dérive doc ↔ code) ; jobs `audio-build` (audio optionnel) et `bench-build` (benchmarks) non bloquants — `@architect`. | ✅ |
 
 ## Workflow en 5 étapes
 
@@ -92,4 +92,4 @@ Détails : [`docs/workflow/git-workflow.md`](./docs/workflow/git-workflow.md) et
 
 La gate de release est dans son état nominal : `scripts/release_check.sh` consolide les preuves avant la porte humaine, mais la release **n'est pas déclarée prête**. Les sondes WIP maintenues par construction sont documentées par l'[arbitrage humain daté du 2026-12-09](./docs/workflow/quality-gates.md) (§4.1) ; un contrôle vert, même répété, ne vaut pas autorisation de fusion.
 
-Les dettes restent conservées : chemin SIO Normal en NO-GO, divergence HLE close en `unclassified` sans cause revendiquée, sortie audio `cpal` activable via la feature `audio` sans être activée par défaut. Aucune valeur de verdict n'est recopiée ici : la section LEDGER générée dans `tests/README.md` reste l'artefact canonique.
+Les dettes restent conservées : chemin SIO Normal en NO-GO, divergence HLE close en `unclassified` sans cause revendiquée, sortie audio `cpal` activée par défaut sous G1 via la feature `audio`, avec repli silencieux conservé sur `RecepteurApuSilencieux` si la sonde échoue. Aucune valeur de verdict n'est recopiée ici : la section LEDGER générée dans `tests/README.md` reste l'artefact canonique.
