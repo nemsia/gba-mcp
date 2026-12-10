@@ -62,6 +62,7 @@ case "$BRANCH_NAME" in
   feat/cpu-*|fix/cpu-*|feat/mem-*|fix/mem-*|feat/cli-*|fix/cli-*) ROLE="dev-core" ;;
   feat/ppu-*|fix/ppu-*|feat/apu-*|fix/apu-*|feat/app-*|fix/app-*) ROLE="dev-media" ;;
   feat/mcp-*|fix/mcp-*) ROLE="dev-mcp" ;;
+  feat/qa-*|fix/qa-*) ROLE="qa-reviewer" ;;
   *)
     echo "ERREUR : aucun rôle déclaré pour la branche '$BRANCH_NAME' (crate inconnu)."
     exit 1
