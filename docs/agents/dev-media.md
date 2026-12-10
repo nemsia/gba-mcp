@@ -2,7 +2,7 @@
 
 - **Identifiant :** `@dev-media`
 - **Périmètre exclusif :** `crates/gba-ppu/`, `crates/gba-apu/`, `crates/gba-app/`
-- **Dépendances autorisées :** `gba-core`, `gba-cpu`, `gba-mem`, `gba-mcp` (uniquement dans `gba-app`)
+- **Dépendances autorisées :** `gba-app` dépend de `gba-core`, `gba-cpu`, `gba-mem`, `gba-ppu`, `gba-apu` et `gba-mcp` ; `gba-ppu` et `gba-apu` ne dépendent que de `gba-core` (matrice du `Cargo.toml`)
 - **Livrables :** Moteur de rendu par *scanline* (Modes 0-5, OAM), synthétiseur audio PSG + FIFO Direct Sound, application desktop `eframe`/`cpal`.
 
 ## Prompt système
