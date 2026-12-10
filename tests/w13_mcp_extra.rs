@@ -16,7 +16,8 @@
 //! elles-mêmes adossées au décodeur de `gba-cpu`. Les encodages indéfinis sont
 //! vérifiés par `decode_arm`/`decode_thumb`, source de vérité GBATEK. Aucune
 //! assertion existante n'est modifiée ; ces contrats restent `#[ignore = "WIP"]`
-//! et seul le retrait de l'attribut sera autorisé après implémentation.
+//! (état à la rédaction) : le retrait de l'attribut a depuis été effectué et
+//! les contrats sont armés et verts depuis la livraison.
 
 use gba_cpu::{Instruction, decode_arm, decode_thumb};
 use gba_mcp::{McpServer, Session, disassemble_arm, disassemble_thumb};

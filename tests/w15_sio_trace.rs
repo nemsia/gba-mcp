@@ -3,10 +3,11 @@
 //! Périmètre `@qa-reviewer`, fichier nouveau et disjoint de tous les autres
 //! tests : aucun `crates/*`, aucun `docs/`, aucun script, aucun manifeste,
 //! aucun LEDGER. Les trois contrats ci-dessous sont `#[ignore = "WIP"]` et
-//! **rouges sur la base** : ils échouent sur l'absence matérielle d'un point
+//! **rouges sur la base** : ils échouaient sur l'absence matérielle d'un point
 //! d'observation public dans `gba-cpu`, jamais sur une erreur de compilation
 //! (ils n'appellent aucune API inexistante : ils inspectent les sources).
-//! La quatrième fonction est une garde verte de non-régression.
+//! La quatrième fonction est une garde verte de non-régression. Les trois
+//! contrats sont armés et verts depuis la livraison (état à la rédaction).
 //!
 //! # Ce que le point d'observation doit fournir
 //!
@@ -33,7 +34,7 @@
 //! - le verdict de référence (14 suites) appartient à l'orchestrateur : il
 //!   n'est ni relancé ici, ni recopié dans une assertion.
 //!
-//! # Exécution de la preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w15_sio_trace -- --ignored --nocapture`
 //! (code 101 attendu : 3 échecs sur l'absence du point d'observation).

@@ -39,12 +39,13 @@
 //! ```
 //!
 //! Le premier contrat est `#[ignore = "WIP"]` et **rouge** sur la base : le
-//! fichier d'interface n'existe pas encore dans ce commit. L'échec est une
-//! cause matérielle (inventaire absent), jamais une erreur de compilation ni
-//! une dépendance manquante. Les deux autres contrats sont des gardes
-//! structurelles vertes.
+//! fichier d'interface n'existait pas encore dans ce commit (état à la
+//! rédaction). L'échec était une cause matérielle (inventaire absent), jamais
+//! une erreur de compilation ni une dépendance manquante. L'inventaire est
+//! livré et le contrat est armé et vert ; les deux autres contrats sont des
+//! gardes structurelles vertes.
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w17_video_scope -- --ignored --nocapture`
 //! (code 101 attendu : inventaire documentaire absent).

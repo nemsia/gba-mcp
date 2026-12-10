@@ -120,10 +120,12 @@ fn date_iso_possible(texte: &str) -> bool {
         && octets[8..10].iter().all(u8::is_ascii_digit)
 }
 
-/// RED — le sidecar d'interface n'existe pas encore : le contrat exige une
-/// origine externe, une empreinte complète, au moins deux outils versionnés,
-/// une date de production et la déclaration d'absence de ROM versionnée.
-/// Échec matériel, compilation intacte, aucune API inexistante appelée.
+/// RED — le sidecar d'interface n'existait pas encore à la rédaction : le
+/// contrat exigeait une origine externe, une empreinte complète, au moins deux
+/// outils versionnés, une date de production et la déclaration d'absence de ROM
+/// versionnée. Le sidecar est livré et le contrat est armé et vert, comme
+/// l'annonce l'en-tête de ce fichier. Échec matériel constaté alors, compilation
+/// intacte, aucune API inexistante appelée.
 #[test]
 fn provenance_trace_externe_est_documentee_sans_rom() {
     let sidecar = lire(PROVENANCE);

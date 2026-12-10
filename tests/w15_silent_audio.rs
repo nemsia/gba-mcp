@@ -30,6 +30,8 @@
 //! inchangé et vert. Les deux premiers contrats échouent par assertion sur
 //! l'absence du récepteur dans `gba-app` (jamais par erreur de compilation) ;
 //! le troisième verrouille la séquence matérielle sur le bus et l'APU réels.
+//! (état à la rédaction) : les trois contrats sont armés et verts depuis la
+//! livraison.
 
 use gba_apu::Apu;
 use gba_core::Bus;

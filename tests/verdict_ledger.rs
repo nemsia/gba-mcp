@@ -3,7 +3,8 @@
 //! Périmètre `@qa-reviewer`, étape 2 du pipeline (TDD piloté par specs) : cinq
 //! contrats `#[ignore = "WIP"]` rédigés **avant** tout outillage. Aucune
 //! assertion ne sera reformulée lors de la livraison ; seuls les `#[ignore]`
-//! ciblés seront retirés par la branche `arch/verdict-ledger`.
+//! ciblés ont été retirés par la branche `arch/verdict-ledger`. Les cinq
+//! contrats sont armés et verts depuis cette livraison.
 //!
 //! # Source unique et dérivation
 //!
@@ -74,8 +75,9 @@
 //!
 //! - **V1** — génération depuis deux journaux : chaque suite, le `TOTAL` et le
 //!   `PC final` viennent du journal ; un journal sans `TOTAL` rend `UNKNOWN`.
-//!   Ce comportement existe déjà dans `update_ledger.py` sur la base : V1 peut
-//!   donc être **vert en RED** et sert de garde de non-régression.
+//!   Ce comportement existait déjà dans `update_ledger.py` sur la base : V1
+//!   pouvait donc être **vert en RED** à la rédaction et sert depuis la
+//!   livraison de garde de non-régression.
 //! - **V2** — mode contrôle : une valeur de suite, le `TOTAL` ou le `PC final`
 //!   modifiés dans la section commitée sont refusés avec `fichier:ligne`.
 //! - **V3** — provenance déterministe et sensible à un octet ; deux exécutions
@@ -87,9 +89,11 @@
 //!   générée, décompte `OK`/`FAIL`/`N/A (raison)` calculé, `gate.sh` et ses
 //!   cinq commandes inchangés. La vérification des compteurs recopiés dans
 //!   `docs/` reste à `check-doc-drift.sh` (PR #83) : ce test ne duplique **pas**
-//!   son contrôle. V5 peut être **vert en RED** sur la base.
+//!   son contrôle. V5 pouvait être **vert en RED** sur la base à la rédaction ;
+//!   il sert depuis la livraison de garde de non-régression.
 //!
-//! Exécution RED : `cargo test --test verdict_ledger -- --ignored --nocapture`.
+//! Journal RED historique (non rejoué) :
+//! `cargo test --test verdict_ledger -- --ignored --nocapture`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

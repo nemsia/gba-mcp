@@ -9,13 +9,15 @@
 //!
 //! # Objet de la mesure
 //!
-//! `McpServer::consigner_audio_hote` sérialise l'état du récepteur APU de
-//! l'hôte et copie les écritures audio observées. Appelé dans la boucle
-//! d'instruction (finding F2 de W16), il alloue à chaque pas tandis que le
-//! budget de trame tourne. Le banc ajouté mesure **une seule** consignation
+//! État avant le correctif de frontière de trame :
+//! `McpServer::consigner_audio_hote` sérialisait l'état du récepteur APU de
+//! l'hôte et copiait les écritures audio observées. Appelé dans la boucle
+//! d'instruction (finding F2 de W16), il allouait à chaque pas tandis que le
+//! budget de trame tournait. Le banc ajouté mesure **une seule** consignation
 //! par trame, avec récepteur sérialisable et tranche d'`AudioRegisterWrite`
 //! pré-alloués hors de `b.iter()` : aucune boucle d'instruction, aucune ROM,
-//! aucune horloge système directe, aucune valeur d'oracle ni de score.
+//! aucune horloge système directe, aucune valeur d'oracle ni de score. Les
+//! contrats sont armés et verts depuis la livraison.
 //!
 //! Les contrats sont **structurels** : ils inspectent le code source, comme
 //! `tests/mem_bench.rs` et `tests/w16_audio_frame.rs`, pour compiler avant

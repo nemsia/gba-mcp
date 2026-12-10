@@ -3,11 +3,13 @@
 //! Périmètre `@qa-reviewer`, branche `test/w15-misc-cases-contracts`. Fichier
 //! ajouté **avant** toute implémentation : ses quatre contrats portent
 //! `#[ignore = "WIP"]` et sont Rouges sur la base pour une cause **matérielle**
-//! (l'inventaire n'existe pas), jamais pour une erreur de compilation ni une
+//! (l'inventaire n'existait pas), jamais pour une erreur de compilation ni une
 //! fixture externe absente (les ROMs et les sources mGBA ne sont pas versionnées,
-//! ADR-003 : aucun `include_str!` ni lecture de `roms/` ici).
+//! ADR-003 : aucun `include_str!` ni lecture de `roms/` ici). Les contrats sont
+//! armés et verts depuis la livraison de l'inventaire (état à la rédaction).
 //!
-//! Journal RED : `cargo test --test w15_misc_cases -- --ignored --nocapture`.
+//! Journal RED historique (non rejoué) :
+//! `cargo test --test w15_misc_cases -- --ignored --nocapture`.
 //!
 //! # Objet strictement observationnel
 //!

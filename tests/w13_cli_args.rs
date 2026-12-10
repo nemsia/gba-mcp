@@ -4,8 +4,10 @@
 //! code de retour non nul en cas d'échec) et le contrat de sortie documenté
 //! par `crates/gba-cli/src/lib.rs` (0 = succès, 1 = échec d'exécution,
 //! 2 = erreur d'arguments). Ces contrats sont nouveaux : aucune assertion
-//! existante n'est modifiée, aucune valeur d'oracle ni ROM externe n'est
+//! existante n'a pas été modifiée, aucune valeur d'oracle ni ROM externe n'est
 //! employée. Ils restent `#[ignore = "WIP"]` jusqu'à l'implémentation.
+//! (état à la rédaction) : l'ancien attribut a depuis été retiré et les contrats
+//! sont armés et verts depuis la livraison.
 
 use std::io::Write;
 

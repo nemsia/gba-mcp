@@ -4,9 +4,10 @@
 //! nouveau). Aucun `crates/*`, aucun autre test, aucun document, script,
 //! manifeste ni LEDGER n'est touché. Aucune ROM, aucun BIOS et aucune suite de
 //! référence ne sont lus à l'exécution : les trois contrats armés inspectent un
-//! rapport texte comme preuve de traçabilité et sont rouges sur son absence,
-//! jamais sur une erreur de compilation ni sur une API inexistante. Les deux
-//! dernières fonctions sont des gardes vertes.
+//! rapport texte comme preuve de traçabilité ; ils étaient rouges sur son
+//! absence, jamais sur une erreur de compilation ni sur une API inexistante.
+//! Le rapport est livré et les contrats sont armés et verts. Les deux dernières
+//! fonctions sont des gardes vertes.
 //!
 //! # Pourquoi un rapport
 //!
@@ -58,7 +59,7 @@
 //! reproductibilité est une égalité entre deux mesures, pas une conformité à
 //! une valeur figée. Aucun champ n'a de valeur attendue dans ce fichier.
 //!
-//! # Preuve RED
+//! # Journal RED historique (avant armement, non rejoué)
 //!
 //! `cargo test --test w18_sio_report -- --ignored --nocapture` :
 //! code 101 attendu, trois échecs sur l'absence de

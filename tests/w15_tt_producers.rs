@@ -1,10 +1,11 @@
 //! Contrats TDD — producteurs automatiques des états *Time-Travel* (W15-01).
 //!
-//! Périmètre strict `@qa-reviewer` : ce seul fichier. W14 a rendu `Session` et
-//! `Snapshot` capables de **conserver** trois états matériels, mais aucun
-//! chemin d'exécution ne les **alimente** : les trois contrats W14 les
+//! Périmètre strict `@qa-reviewer` : ce seul fichier. W14 avait rendu `Session`
+//! et `Snapshot` capables de **conserver** trois états matériels, mais aucun
+//! chemin d'exécution ne les **alimentait** : les trois contrats W14 les
 //! injectaient directement par sérialisation JSON. La dette ouverte par
-//! l'audit W14 (finding 4) est ici formulée comme un contrat de production.
+//! l'audit W14 (finding 4), depuis comblée, a été formulée ici comme un contrat
+//! de production ; les contrats sont armés et verts depuis la livraison.
 //!
 //! Le montage observe une machine réelle — `gba_mem::MemoryMap` et les traits
 //! publics de `gba-core` — puis remonte cette observation à l'outil MCP

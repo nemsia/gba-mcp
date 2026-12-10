@@ -2,9 +2,11 @@
 //!
 //! Périmètre `@qa-reviewer`. Ce fichier est ajouté **avant** l'implémentation
 //! S2-27 : ses quatre contrats sont `#[ignore = "WIP"]` et doivent être Rouges
-//! pour la raison matérielle attendue — le temps est avancé au point de
-//! lecture, et l'état IRQ peut être modifié par la lecture — jamais pour une
-//! erreur de compilation ou une fixture absente.
+//! pour la raison matérielle attendue — le temps était avancé au point de
+//! lecture, et l'état IRQ pouvait être modifié par la lecture — jamais pour une
+//! erreur de compilation ou une fixture absente (état à la rédaction). Les
+//! contrats sont armés et verts depuis la livraison ; l'ancien attribut a déjà
+//! été retiré.
 //!
 //! Dérivation (aucune valeur d'oracle, aucune ancre de score, aucun offset
 //! plat) :

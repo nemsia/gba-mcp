@@ -20,14 +20,13 @@
 //!    la divergence reste `unclassified`, sans cause matérielle sourcée ni
 //!    contrat RED, donc sans droit de correctif de cycles.
 //!
-//! # Backlog W20 — contrôle remis à l'armement
+//! # Backlog W20 — contrôle intégré avec la vague
 //!
-//! Le backlog de la vague W20 n'est pas encore versionné sur cette branche.
-//! Exiger sa présence ferait échouer un contrat sur une lacune de cadrage, pas
-//! sur une dérive matérielle : ce verrou vérifie donc uniquement les deux ADR
-//! existantes et la table, et **n'exige pas** le backlog W20. Le contrôle
-//! « zéro ticket de cycles dans W20 » sera ajouté à l'armement, une fois le
-//! backlog intégré, par un contrat supplémentaire dans ce même fichier — sans
+//! Le backlog de la vague W20 est désormais versionné
+//! (`docs/roadmap/backlog-vague-w20.md`) et énonce l'invariant « zéro ticket de
+//! cycles dans W20 ». Ce verrou reste limité aux deux ADR et à la table : il
+//! **n'exige pas** le backlog W20. Le contrôle documentaire du backlog est porté
+//! par `tests/w20_doc_consistency.rs`, livré avec la vague — sans
 //! modifier ni supprimer aucune assertion existante.
 //!
 //! # État constaté sur la base
