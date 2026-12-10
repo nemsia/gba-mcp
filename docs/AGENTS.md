@@ -99,9 +99,11 @@ verdict dès qu'un verdict est fourni et renvoie à la section LEDGER générée
 > **Angle mort (retour du pilote S2-17) :** `gate.sh` ne lance **pas** la suite
 > de référence `ref_mgba_suite` (`GBA_REF_ROMS=1`), qui est la seule à mesurer
 > les cycles matériels. Un gate vert peut coexister avec une **régression de
-> verdict** (S2-17 : Timing +34 mais count-up −78, total −44). L'orchestrateur
-> ajoute systématiquement le verdict 14 suites à sa vérification indépendante
-> (§3 étape 4 du workflow), et l'audit l'exige dans son rapport.
+> verdict** : le pilote S2-17 l'a constatée. Ses valeurs figurent dans les
+> journaux historiques et dans la section LEDGER générée dans `tests/README.md`,
+> non dans cette prose. L'orchestrateur ajoute systématiquement le verdict 14
+> suites à sa vérification indépendante (§3 étape 4 du workflow), et l'audit
+> l'exige dans son rapport.
 
 ### Interdictions
 

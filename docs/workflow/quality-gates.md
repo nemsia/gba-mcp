@@ -39,9 +39,11 @@ Ce document ne fige aucun libellé numéroté : la dénomination des contrôles 
 >
 > **`gate.sh` ne couvre pas la suite de référence** (`ref_mgba_suite`,
 > `GBA_REF_ROMS=1`) : c'est elle qui mesure les cycles matériels. Le pilote
-> S2-17 a montré qu'un gate vert peut coexister avec une régression de −44 au
-> verdict 14 suites. L'orchestrateur lance donc aussi ce verdict à l'étape 4,
-> et l'audit exige son tableau avant/après (voir `git-workflow.md` §3.4).
+> S2-17 a montré qu'un gate vert peut coexister avec une régression au verdict
+> 14 suites, dont les valeurs sont consignées dans les journaux historiques et
+> dans la section LEDGER générée dans `tests/README.md`. L'orchestrateur lance
+> donc aussi ce verdict à l'étape 4, et l'audit exige son tableau avant/après
+> (voir `git-workflow.md` §3.4).
 
 ---
 
@@ -72,8 +74,9 @@ refuse :
 - une **définition** de helper de calibration empirique dans `crates/*`
   (`fn calibre…`, `const CALIBRAGE…`, etc.) — retour du commit `8b5d56a` de
   S2-17, qui gardait un `gate.sh` vert ;
-- une **ancre de score** connue (`528`, `5951`, `5907`) écrite en code
-  (les commentaires de prohibition ne déclenchent pas le contrôle) ;
+- une **ancre de score** connue, dont la liste est détenue par
+  `scripts/check-branch-integrity.sh`, écrite en code (les commentaires de
+  prohibition ne déclenchent pas le contrôle) ;
 - l'ajout d'un `#[ignore]` ou la **suppression / reformulation d'une
   assertion** (`assert!`, `assert_eq!`, …) dans `tests/` ;
 - une **sonde de debug** ajoutée sur la branche (`zz_probe*`, `dbg!(`,
@@ -149,8 +152,8 @@ ni leur ordre, ni leur décompte : aucune liste d'exceptions, aucun
 assouplissement et aucun retrait d'attribut n'est introduit. Aucun changement
 n'est apporté au script lui-même.
 
-**État nominal : sept contrôles verts et un contrôle rouge.** Le contrôle rouge
-porte sur la sonde WIP résiduelle du contrat RED W20 de
+**État nominal.** Le contrôle rouge porte sur la sonde WIP résiduelle du contrat
+RED W20 de
 `tests/w20_cause_sourcee.rs`, rejointe en W21 par les sondes du contrat RED W21
 de `tests/w21_evenements_hle.rs` : six sondes au total, maintenues par
 construction faute de cause sourcée, réparties entre les deux vagues. Tant que
