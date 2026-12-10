@@ -255,7 +255,8 @@ fn swi_intr_wait_ancien_drapeau_retourne_immediatement() {
 
     let cycles = cpu.step_instruction();
 
-    // RED : le no-op ne consomme pas les bits du drapeau.
+    // RED constaté à la rédaction, avant le correctif : le no-op ne consommait
+    // pas les bits du drapeau.
     assert_eq!(
         cpu.bus_mut().read32(DRAPEAU_INTERRUPTION),
         0,

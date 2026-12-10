@@ -1,12 +1,12 @@
 //! Contrats TDD — fenêtre d'IRQ matérielle du `Halt` (S9-02, vague W10).
 //!
-//! Périmètre `@qa-reviewer`. Ce fichier est écrit **avant** l'implémentation
-//! S2-26 (`gba-cpu` + `gba-mem`) : tous ses contrats sont `#[ignore = "WIP"]`
+//! Périmètre `@qa-reviewer`. Ce fichier a été écrit **avant** l'implémentation
+//! S2-26 (`gba-cpu` + `gba-mem`) : ses contrats étaient sous attribut `WIP`.
 //! Les contrats discriminants (table, structure du Halt, handler utilisateur,
-//! écart des deux chemins) sont **rouges** sur la branche de cadrage ; les
-//! gardes de table/descripteur et le chemin `no_handler` sont verts par
+//! écart des deux chemins) étaient **rouges** sur la branche de cadrage ; les
+//! gardes de table/descripteur et le chemin `no_handler` étaient verts par
 //! construction. Aucune assertion existante n'est modifiée : il s'agit d'un
-//! fichier nouveau.
+//! fichier nouveau, armé et vert depuis la livraison (attribut retiré).
 //!
 //! # Sources archivées (dérivation, jamais d'oracle de score)
 //!

@@ -1,9 +1,10 @@
 //! Tests d'acceptation du **chronométrage des transferts DMA** (ticket S2-19b).
 //!
 //! Périmètre `@qa-reviewer`. Spec exécutable (étape 2 du pipeline, branche
-//! `test/mem-dma-cycles`) : six contrats en **comportement observable**, tous
-//! `#[ignore = "WIP"]` et **RED vérifiés** sur cette branche (aucune implémentation
-//! du timing DMA n'existe encore). Source de vérité : **GBATEK** ; oracle :
+//! `test/mem-dma-cycles`) : six contrats en **comportement observable**,
+//! anciennement sous attribut `WIP` et **RED vérifiés** à la rédaction
+//! (aucune implémentation du timing DMA n'existait encore). Ils sont armés et
+//! verts depuis la livraison. Source de vérité : **GBATEK** ; oracle :
 //! **mGBA** `src/gba/dma.c` + `src/gba/memory.c` ; ancrages matériels :
 //! `roms/mgba-suite/src/timing.c` L759+ (`Trivial`/`Short DMA`, 16/32,
 //! ROM / to ROM / ROM to ROM).
@@ -59,9 +60,11 @@
 //! l'activation d'un Timer écrite par une DMA événementielle est datée à
 //! `now` au lieu de `at` — dette suivie par S2-16. Aucun contrat O-1 ici.
 //!
-//! Exécution : `cargo test --test mem_dma_cycles -- --ignored --nocapture`.
-//! Les `#[ignore = "WIP"]` sont retirés **uniquement** par la PR d'implémentation
+//! Journal RED historique (non rejoué) — exécution de l'époque :
+//! `cargo test --test mem_dma_cycles -- --ignored --nocapture`. Attributs WIP
+//! retirés par la PR d'implémentation
 //! `feat/mem-dma-cycles` (aucune assertion n'est à modifier à cette occasion).
+//! Les contrats sont armés et verts depuis la livraison.
 
 use gba_core::{Bus, CYCLES_PER_SCANLINE, GBA_HEADER_SIZE, Machine, VISIBLE_SCANLINES};
 use gba_cpu::Cpu;

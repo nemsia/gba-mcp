@@ -99,8 +99,9 @@ fn snapshot(scanline: u16) -> serde_json::Value {
 }
 
 /// C1 — dépendances et point d'entrée GUI : `App::run(&mut self)` doit être
-/// déclaré ; `eframe` est autorisé au workspace et dans `gba-app`, `cpal`
-/// reste reporté en W7 (libasound absent de l'environnement).
+/// déclaré ; `eframe` est autorisé au workspace et dans `gba-app`. `cpal` est
+/// admis dans `gba-app` uniquement comme paquet optionnel derrière la feature
+/// `audio` (révision QA sous porte humaine G0).
 #[test]
 fn run_est_declare_et_eframe_sans_cpal() {
     // Révision QA sous porte humaine G0 : la sortie audio `cpal` est admise

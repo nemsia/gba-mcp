@@ -6,8 +6,9 @@
 //! contrats sont réalignés sur le modèle mGBA-faithful livré par `@dev-core`
 //! au commit `08e8405` (`feat/cpu-dma-block`). Le développeur n'a aucun droit
 //! sur `tests/` : c'est cette PR QA qui porte les changements d'assertions.
-//! Les cinq `#[ignore = "WIP"]` restent **en place** ici : ils ne sont retirés
-//! que par la PR d'implémentation. Aucun fichier de `crates/` n'est modifié.
+//! Les cinq attributs `WIP` étaient **en place** à la rédaction : ils ont été
+//! retirés par la PR d'implémentation. Les contrats sont armés et verts depuis
+//! la livraison. Aucun fichier de `crates/` n'est modifié.
 //!
 //! # Oracle (source de vérité : GBATEK, mesures : mGBA)
 //!
@@ -78,9 +79,9 @@
 //! | **B4** | Ne plus comparer la **durée** de l'étape (elle dépend de l'instruction jouée dans l'écart : `STR` IWRAM 2 cycles, `LDR` EWRAM 8), mais **l'horloge finale `fin`** : identique avec et sans `LDR` EWRAM. |
 //! | **B5** | Reprise : PC conservé pendant le blocage, PC + 4 après l'instruction de reprise, marqueur `0x42` écrit à la reprise ; registres conservés. |
 //!
-//! # Preuves de la révision
+//! # Journal RED historique (non rejoué) de la révision
 //!
-//! Exécution : `cargo test --test cpu_dma_block -- --ignored --nocapture`.
+//! Exécution de l'époque : `cargo test --test cpu_dma_block -- --ignored --nocapture`.
 //! Le RED initial (PR #78, `adb43f5`) venait du défaut neutre du trait
 //! (`cpu_blocked() == false`, `tick_until_cpu_ready() == 0`). Le **RED révisé**
 //! sur la base `8875d2f` donne **5 échecs** : B1 `left: (false, 66)` /
