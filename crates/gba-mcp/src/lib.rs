@@ -38,13 +38,16 @@
 //! enveloppe autour de cette bibliothèque.
 //!
 //! Les outils annoncés par `tools/list` mais non encore exécutables
-//! (`capture_screen`, `step_frames`, `get_video_state`, `detect_panic`) sont
+//! (`capture_screen`, `screenshot`, `step_frames`, `get_video_state`) sont
 //! volontairement documentés comme tels : `tools/call` leur répond `-32601`
 //! **sans aucun effet de bord**. Annoncer un outil ne le fait pas exécuter.
-//! Les outils du lot T2 (`write_memory`, points d'arrêt et `continue`) sont
-//! désormais exécutables. Le chargement d'une image ROM reste une affaire
-//! d'hôte : la bibliothèque ne reçoit que des octets, par
-//! [`McpServer::charger_rom`], et n'effectue aucune entrée/sortie fichier.
+//! `detect_panic` est désormais exécutable : observation pure de `DISPCNT` et
+//! des mots bruts de la pile en EWRAM, sans symbole fabriqué ni oracle externe.
+//! La capture d'écran reste hébergée par l'hôte `gba-app`. Les outils du lot T2
+//! (`write_memory`, points d'arrêt et `continue`) sont également exécutables.
+//! Le chargement d'une image ROM reste une affaire d'hôte : la bibliothèque ne
+//! reçoit que des octets, par [`McpServer::charger_rom`], et n'effectue aucune
+//! entrée/sortie fichier.
 //!
 //! # État d'avancement
 //!
@@ -1530,9 +1533,9 @@ fn catalogue_outils() -> Vec<Value> {
             "Lecture de l'état vidéo (registres et couches)",
             &[],
         ),
-        outil_a_venir(
+        entree_catalogue(
             "detect_panic",
-            "Détection d'un état de panique de la ROM",
+            "Détecte l'écran de crash agb (DISPCNT = 0x0403) et restitue les adresses brutes de la pile en EWRAM, sans symbole fabriqué.",
             &[],
         ),
     ]
@@ -1911,6 +1914,53 @@ impl McpServer {
                     "reason": raison,
                     "pc": u64::from(self.pc_courant()),
                     "instructions": executees,
+                }))
+            }
+            "detect_panic" => {
+                // GBATEK 04000000h : DISPCNT ; l'écran de crash `agb` pose le
+                // mode bitmap 3 (`0x0403`) et stocke sa pile `Vec<u32>` en
+                // EWRAM (`0x0200_0000`) via `ExternalAllocator`. ADR-011 :
+                // aucune écriture bus/CPU, aucun pas, aucun oracle externe.
+                const DISPCNT: u32 = 0x0400_0000;
+                const EWRAM: u32 = 0x0200_0000;
+                const MODE_PANIQUE: u16 = 0x0403;
+                const MOTS_PILE: u32 = 16;
+                let Some(machine) = self.machine.as_mut() else {
+                    return Ok(json!({
+                        "etat": "machine_non_attachee",
+                        "source": "unavailable",
+                        "provenance": "aucune machine attachée",
+                        "adresses": [],
+                        "symboles": null,
+                        "dispcnt": null,
+                        "mode_bitmap_3": false,
+                    }));
+                };
+                // Observation pure (ADR-011) : `raw_read16` ne facture aucun
+                // cycle et ne touche ni IRQ ni DMA ni open bus.
+                let registre = machine.bus().raw_read16(DISPCNT);
+                let mode_bitmap_3 = registre == MODE_PANIQUE;
+                // `raw_read16` est limité aux régions partagées (IO/palette/
+                // VRAM/OAM) : en EWRAM il rend 0. La lecture bus générique,
+                // entourée du drapeau spéculatif, donne les mots réellement
+                // stockés sans facturer de waitstate ni avancer le temps.
+                let bus = machine.bus_mut();
+                bus.set_speculative(true);
+                let mut adresses: Vec<u32> = Vec::new();
+                for index in 0..MOTS_PILE {
+                    let decalage = index.wrapping_mul(4);
+                    adresses.push(bus.read32(EWRAM.wrapping_add(decalage)));
+                }
+                bus.set_speculative(false);
+                Ok(json!({
+                    "etat": if mode_bitmap_3 { "panique" } else { "normal" },
+                    "source": "bus",
+                    "provenance": "ewram: mots u32 bruts lus au bus (GBATEK 02000000h)",
+                    "base": u64::from(EWRAM),
+                    "dispcnt": u64::from(registre),
+                    "mode_bitmap_3": mode_bitmap_3,
+                    "adresses": adresses,
+                    "symboles": null,
                 }))
             }
             _ => Err((-32601, "Method not found")),
