@@ -15,8 +15,9 @@ sont mesurés ; le décodage CPU, le PPU et l'APU restent à couvrir.
 | `scheduler_advance_600_frames` | `scheduler.rs` | `advance` sur 600 trames (228 scanlines × 1 232 cycles). |
 | `cpu_bus/cout_par_appel_memoire` | `cpu_bus.rs` | **Coût par appel mémoire** : 1 024 lectures puis 1 024 écritures 32 bits sur l'IWRAM de `MemoryMap` (`gba-mem`) ; bus et adresses pré-alloués hors de la boucle mesurée, sans ROM externe. |
 
-> **À venir** (Sprints 3-4) : `cpu_decode.rs` (coût du décodage),
-> `ppu_scanline.rs`, `apu_sample.rs`.
+> **Dette ouverte :** `cpu_decode.rs` (coût du décodage), `ppu_scanline.rs` et
+> `apu_sample.rs` ne sont pas encore présents ; leur création reste à planifier
+> sans échéance rattachée.
 
 ## Exécution
 
