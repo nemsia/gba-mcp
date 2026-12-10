@@ -143,31 +143,47 @@ comparé que si `--tests-log` est fourni ; sans preuve, l'artefact porte
 ### 4.1 Arbitrage humain du 2026-12-09 — état nominal de la gate de release W20
 
 La décision humaine enregistrée le 2026-12-09 porte sur l'interprétation du
-résultat de `scripts/release_check.sh` à l'issue de la vague W20. Elle ne
-modifie ni le script, ni ses contrôles, ni leur ordre, ni leur décompte :
-aucune liste d'exceptions, aucun assouplissement et aucun retrait d'attribut
-n'est introduit. Aucun changement n'est apporté au script lui-même.
+résultat de `scripts/release_check.sh` à l'issue de la vague W20 ; la vague W21
+la confirme sans la modifier. Elle ne modifie ni le script, ni ses contrôles,
+ni leur ordre, ni leur décompte : aucune liste d'exceptions, aucun
+assouplissement et aucun retrait d'attribut n'est introduit. Aucun changement
+n'est apporté au script lui-même.
 
 **État nominal : sept contrôles verts et un contrôle rouge.** Le contrôle rouge
 porte sur la sonde WIP résiduelle du contrat RED W20 de
-`tests/w20_cause_sourcee.rs`. Tant que la divergence HLE reste `unclassified`
-et qu'aucune cause sourcée n'est constatée au sens de l'ADR-017, ce contrat
-reste `#[ignore = "WIP"]` par construction : le rouge constate un état matériel
-documenté, ce n'est ni un défaut de script ni un signal à masquer. La release
-**n'est pas déclarée prête**. Il est interdit de présenter cet état comme une
-validation, une exception acceptée ou une porte franchie ; un contrôle vert,
-même répété, ne vaut pas autorisation de fusion. Aucun compteur chiffré n'est
-recopié près d'un libellé de gate, de check ou de vérification : le décompte
-calculé par le script reste la source unique.
+`tests/w20_cause_sourcee.rs`, rejointe en W21 par les sondes du contrat RED W21
+de `tests/w21_evenements_hle.rs` : six sondes au total, maintenues par
+construction faute de cause sourcée, réparties entre les deux vagues. Tant que
+la divergence HLE reste `unclassified` et qu'aucune cause sourcée n'est
+constatée au sens de l'ADR-017, ces six sondes restent `#[ignore = "WIP"]` :
+le rouge constate un état matériel documenté, ce n'est ni un défaut de script ni
+un signal à masquer. La release **n'est pas déclarée prête** ; à l'issue de la
+vague W21, elle n'est toujours pas déclarée prête. Il est interdit de présenter
+cet état comme une validation, une exception acceptée ou une porte franchie ;
+un contrôle vert, même répété, ne vaut pas autorisation de fusion. Aucun
+compteur chiffré n'est recopié près d'un libellé de gate, de check ou de
+vérification : le décompte calculé par le script reste la source unique.
 
 Condition de sortie de cet état nominal : une cause matérielle sourcée qualifiée
 au sens de l'ADR-017, le rapport d'investigation qui l'établit, le contrat RED
-W20 armé sur cette cause — l'attribut WIP n'étant retiré qu'après preuve, jamais
-pour masquer le contrôle — puis une porte humaine dédiée, distincte des deux
-portes de la vague. Tant que ces éléments ne sont pas réunis, le NO-GO HLE est
-maintenu ; aucun correctif, aucun calage et aucun gain n'est annoncé. La levée
-de l'état nominal est une décision du Chef de Projet, pas un automatisme de
-script ni un effet de documentation.
+W20 armé sur cette cause, ainsi que le contrat RED W21 armé sur la même cause —
+l'attribut WIP n'étant retiré qu'après preuve, jamais pour masquer le contrôle —
+puis une porte humaine dédiée, distincte des deux portes de la vague. Tant que
+ces éléments ne sont pas réunis, le NO-GO HLE est maintenu ; aucun correctif,
+aucun calage et aucun gain n'est annoncé. La levée de l'état nominal est une
+décision du Chef de Projet, pas un automatisme de script ni un effet de
+documentation.
+
+**Précédent documenté — normalisation symétrique du contrat WIP W21-06 (phase A).**
+Dans `tests/w21_doc_consistency.rs`, alors que le contrat était encore WIP, le
+helper `sans_espace_multiplication` a été appliqué au document lu **et** à
+chaque marqueur attendu (fusion `44e0830`) : les deux typographies du rejeu
+(`×2` et `× 2`) sont tolérées des deux côtés, sans modifier la propriété visée.
+Les dix marqueurs exigés par le contrat restent exigés, aucune propriété n'a été
+retirée et aucun contrat armé n'a été modifié. Ce précédent ne s'applique qu'à
+une correction de lecture symétrique avant armement : il n'autorise ni la
+reformulation d'une assertion sur un contrat armé, ni l'assouplissement d'un
+contrat RED, ni le retrait d'un `#[ignore = "WIP"]` sans cause sourcée.
 
 ---
 
