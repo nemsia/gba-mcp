@@ -101,11 +101,14 @@ fn snapshot(scanline: u16) -> serde_json::Value {
 /// C1 — dépendances et point d'entrée GUI : `App::run(&mut self)` doit être
 /// déclaré ; `eframe` est autorisé au workspace et dans `gba-app`. `cpal` est
 /// admis dans `gba-app` uniquement comme paquet optionnel derrière la feature
-/// `audio` (révision QA sous porte humaine G0).
+/// `audio` (révision QA sous porte humaine G0, amendée en révision QA sous
+/// porte humaine G1 : feature activée par défaut).
 #[test]
 fn run_est_declare_et_eframe_sans_cpal() {
-    // Révision QA sous porte humaine G0 : la sortie audio `cpal` est admise
-    // dans `gba-app` uniquement comme paquet optionnel derrière la feature `audio`.
+    // Révision QA sous porte humaine G0, amendée en révision QA sous porte
+    // humaine G1 : la sortie audio `cpal` est admise dans `gba-app` uniquement
+    // comme paquet optionnel derrière la feature `audio`, désormais activée
+    // par défaut (`default = ["audio"]`).
     // Signature vérifiée aussi à la compilation : aucun appel, aucune fenêtre.
     let _signature: fn(&mut App) = App::run;
 
@@ -143,9 +146,9 @@ fn run_est_declare_et_eframe_sans_cpal() {
         "la sortie audio cpal est admise sous G0 uniquement comme dépendance optionnelle littérale derrière la feature audio"
     );
     assert_eq!(
-        u8::from(manifeste.contains("default = []")),
+        u8::from(manifeste.contains("default = [\"audio\"]")),
         1,
-        "la feature audio de gba-app ne doit pas être activée par défaut"
+        "révision QA sous porte humaine G1 : la feature audio de gba-app est activée par défaut"
     );
     assert_eq!(
         u8::from(manifeste.contains("sortie_audio")),

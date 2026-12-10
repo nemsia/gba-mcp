@@ -20,8 +20,9 @@
 //! dans l'APU **avant** `Apu::step(cycles)`, avec les cycles déjà consommés par
 //! l'instruction — sans cycle propre, sans avancer le `Scheduler`, sans
 //! périphérique audio. Depuis la porte humaine G0, `cpal` est une dépendance
-//! optionnelle de `gba-app` derrière la feature `audio` (désactivée par
-//! défaut) : la voie par défaut reste un récepteur silencieux, déterministe,
+//! optionnelle de `gba-app` derrière la feature `audio`, activée par défaut
+//! depuis la porte humaine G1 (révision QA sous porte humaine G1) : le repli
+//! d'exécution reste strict sur `RecepteurApuSilencieux` si la sonde échoue,
 //! sans allocation ni horloge par échantillon. Aucun contrat ici ne construit
 //! l'adaptateur natif ni ne lance de périphérique audio.
 //!
@@ -188,7 +189,8 @@ impl AudioWriteSink for Observateur {
 /// ADR-007 (`AudioWriteSink`) implémenté par une structure d'état sérialisable
 /// qui détient son APU, sans audio natif, sans horloge et sans allocation par
 /// échantillon. Le manifeste ne doit pas réintroduire `rodio`/ALSA ; `cpal`
-/// n'est admis qu'en dépendance optionnelle derrière `audio` (défaut vide).
+/// n'est admis qu'en dépendance optionnelle derrière `audio` (activée par
+/// défaut depuis G1, avec repli silencieux si la sonde échoue).
 #[test]
 fn recepteur_apu_silencieux_dans_gba_app() {
     let noyau = sans_commentaires(&lire("crates/gba-app/src/lib.rs"));
@@ -243,10 +245,12 @@ fn recepteur_apu_silencieux_dans_gba_app() {
         );
     }
 
-    // Révision QA sous porte humaine G0 (F4) : `cpal` est admis en dépendance
-    // optionnelle (`optional = true`), derrière la seule feature `audio` avec
-    // `default = []` : le récepteur silencieux reste la voie par défaut.
-    // `rodio`/ALSA restent interdits ; la garde d'origine est conservée.
+    // Révision QA sous porte humaine G0 (F4), amendée en révision QA sous
+    // porte humaine G1 : `cpal` est admis en dépendance optionnelle
+    // (`optional = true`), derrière la seule feature `audio` avec
+    // `default = ["audio"]` : la sortie native est la voie par défaut, le
+    // repli strict sur `RecepteurApuSilencieux` restant exigé si la sonde
+    // échoue. `rodio`/ALSA restent interdits ; la garde d'origine est conservée.
     let manifeste = sans_commentaires(&lire("crates/gba-app/Cargo.toml"));
     for interdit in ["rodio", "alsa"] {
         assert_eq!(
@@ -268,8 +272,8 @@ fn recepteur_apu_silencieux_dans_gba_app() {
         "W15-05 : `cpal` doit être déclaré derrière la seule feature `audio`"
     );
     assert!(
-        manifeste.contains("default = []"),
-        "W15-05 : la feature `audio` ne doit pas être activée par défaut : le récepteur silencieux reste la voie par défaut"
+        manifeste.contains("default = [\"audio\"]"),
+        "W15-05 (révision QA sous porte humaine G1) : la feature `audio` est activée par défaut ; le repli strict sur `RecepteurApuSilencieux` reste exigé si la sonde échoue"
     );
     assert_eq!(
         u8::from(manifeste.contains("sortie_audio")),
