@@ -1,7 +1,7 @@
 # ADR-000 : [Titre court de la décision d'architecture]
 
 - **Date :** AAAA-MM-JJ
-- **Statut :** Proposé | Accepté | Remplacé par ADR-XXX
+- **Statut :** Proposé | Accepté | **Rejeté** (usage : ADR-005 §Statut) | Remplacé par ADR-XXX
 - **Auteur :** `@architect`
 - **Crates impactés :** `gba-core`, ...
 

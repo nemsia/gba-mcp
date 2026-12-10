@@ -49,7 +49,9 @@ sur `main`.
 
 ## 4. Un sous-agent propre par ticket
 
-Pour chaque ticket de la vague, dans l'ordre retenu au cadrage :
+Pour chaque ticket de la vague — les périmètres disjoints peuvent avancer en
+parallèle (ADR-006 amendée, `git-workflow.md` §4) ; l'ordre retenu au cadrage est
+**l'ordre de fusion**, pas une dépendance séquentielle d'exécution :
 
 1. Crée un worktree et une branche `feat/<crate>-<sujet>` (ou `fix/…`) depuis
    `integ/<vague>`, après vérification de la branche matérialisée.
@@ -69,8 +71,9 @@ Pour chaque ticket de la vague, dans l'ordre retenu au cadrage :
      cargo test --release --test ref_mgba_suite ref_mgba_suite_demarre -- --ignored --nocapture
    ```
 
-   en enregistrant `<apres.log>`. Le verdict du ticket précédent, ou
-   `<avant.log>` pour le premier, sert de référence.
+   en enregistrant `<apres.log>` propre à ce ticket. Le verdict est **mesuré par
+   ticket** contre `<avant.log>` de la vague : aucun verdict de ticket précédent
+   ne sert de référence et aucune étape n'attend le ticket suivant.
 4. Échec de l'un de ces contrôles → **nouveau sous-agent** dans le même
    worktree avec un brief citant l'échec exact. Après trois échecs identiques,
    arrêt et escalade `@architect` ou Chef de Projet : pas de quatrième

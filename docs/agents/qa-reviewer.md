@@ -17,19 +17,23 @@ Ne jamais le dupliquer ici : les deux auraient vite fait de diverger.
 Agent `mode: all` : sélectionnable comme agent principal d'une session
 (« je travaille comme `@qa-reviewer` »), ou lancé en *subagent*
 **par `build`** — usage attendu pour l'**audit d'une Pull Request** (un rôle
-principal ne peut pas déléguer : `subagent * → deny`).
+principal ne peut pas déléguer : `subagent * → deny`). La règle suivante
+`subagent explore → allow` garde **`explore` autorisé en lecture seule** pour
+les recherches, sans délégation à un rôle d'agent.
 
 Les permissions OpenCode matérialisent le périmètre ci-dessus : toute édition hors
 périmètre est **refusée par l'outil**.
 
 > **Ce que ça ne garantit pas** — permissions = garde-fou de **courtoisie** : une
-> commande shell (`sed -i`) les contourne. Et `scripts/check-perimeter.sh` en CI
-> ne vérifie que **deux règles** : interdiction de toucher `crates/gba-core/` et
-> d'**ajouter** un `#[ignore]` sur `feat/*`/`fix/*`. Tout le reste repose sur la
-> discipline des agents et sur la revue humaine — voir
-> [`../workflow/quality-gates.md`](../workflow/quality-gates.md).
+> commande shell (`sed -i`) les contourne. En CI, `scripts/check-perimeter.sh`
+> applique le périmètre déclaré via `perimeter:` sur `feat/*`/`fix/*`, les
+> contrôles globaux sur `integ/*` et les deux contraintes historiques
+> (`crates/gba-core/` intouchable, aucun `#[ignore]` ajouté). La source unique
+> est [`../workflow/quality-gates.md`](../workflow/quality-gates.md) §3, sans
+> duplication ici.
 
 > La revue de PR reste **humaine sur le fond** : le script CI ne contrôle ni la
-> pertinence des tests ni le périmètre réellement touché — il ne voit que les
-> deux règles énoncées ci-dessus. La checklist de revue du `@qa-reviewer` est donc
-> ce qui ferme la porte.
+> pertinence des tests ni la qualité de la revue ; il applique mécaniquement le
+> périmètre déclaré et les contraintes historiques décrits dans
+> [`../workflow/quality-gates.md`](../workflow/quality-gates.md) §3. La checklist
+> de revue du `@qa-reviewer` est donc ce qui ferme la porte.

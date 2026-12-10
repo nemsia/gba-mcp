@@ -73,8 +73,10 @@ le worktree, la session dev et armer le goal **sans copier-coller**.
    `feat/<crate>-<sujet>`, **fetcher d'abord** (`origin/main` local est périmé
    juste après la fusion humaine de l'étape 2 — sans fetch, la branche feat
    partirait sans les contrats TDD), puis matérialiser la branche avec
-   `git -C <dir> switch -c feat/<crate>-<sujet> origin/main`, ou utiliser le
-   fallback `git worktree add -b feat/<crate>-<sujet> <dir> main`.
+   `git -C <dir> switch -c feat/<crate>-<sujet> origin/main`, ou, si l'outil
+   natif échoue, faire `git fetch origin` puis utiliser le fallback
+   `git worktree add -b feat/<crate>-<sujet> <dir> origin/main` — jamais
+   `main`, qui peut être périmé juste après la porte humaine de l'étape 2.
 5. ~~**Modèle explicite à la création de session.**~~ **caduc** (recette API
    supprimée ; le sous-agent hérite du modèle de sa session mère).
 6. **Invariant : un sous-agent ne franchit jamais une porte humaine.** Les

@@ -29,15 +29,21 @@ Les 5 rôles sont des agents **`mode: all`** définis dans
   checklist de revue sont alors chargés d'emblée.
 - ***Subagent*** — l'agent principal **`build`** délègue via l'outil `subagent`
   (usage attendu : lancer `qa-reviewer` pour auditer une PR sans encombrer le
-  contexte). Les 5 rôles portent `subagent * → deny` : sélectionné comme agent
-  principal, un rôle fait le travail lui-même — il ne délègue pas.
+  contexte). Les 5 rôles portent `subagent * → deny`, suivi de
+  `subagent explore → allow` : **`explore` reste autorisé en lecture seule**
+  pour les recherches, mais aucun rôle sélectionné comme agent principal ne
+  délègue à un autre rôle d'agent.
 
 Les `permissions` des **quatre rôles `@dev-*` et `@qa-reviewer`** refusent
 l'édition hors périmètre (`@architect` fait exception par sa règle de repli) ; c'est un
-**garde-fou de courtoisie** (une commande shell le contourne). Et
-`scripts/check-perimeter.sh` en CI ne vérifie que **deux règles** —
-`crates/gba-core/` et l'ajout de `#[ignore]` sur `feat/*`/`fix/*`. Le reste du
-cloisonnement repose sur la discipline des agents et sur la revue humaine.
+**garde-fou de courtoisie** (une commande shell le contourne). `tests/**` est
+déclaré chez les trois rôles `@dev-*` **uniquement** pour **retirer** un
+`#[ignore]` des tests ciblés : l'ajout d'attribut et la modification
+d'assertions restent interdits. En CI, `scripts/check-perimeter.sh` applique le
+champ `perimeter:` sur `feat/*`/`fix/*` et les contrôles globaux sur `integ/*`,
+**en plus** des deux contraintes historiques (`crates/gba-core/` et ajout de
+`#[ignore]`). Source unique et détail des contrôles :
+[`../workflow/quality-gates.md`](../workflow/quality-gates.md) §3.
 
 ### Point d'entrée unique : `/ticket <id>`
 
@@ -47,8 +53,9 @@ pour un ticket donné : cadrage → tests TDD sur `main` → implémentation sur
 branche + worktree → `gate.sh` → audit `@qa-reviewer`.
 
 - La commande porte **`agent: build`** : c'est le seul profil disposant du
-  catalogue complet de *subagents* (les 5 rôles ont `subagent * → deny`, par
-  conception). Le frontmatter fait **bascuer la session sur `build`** avant
+  catalogue complet de *subagents* (les 5 rôles ont `subagent * → deny`, avec
+  `subagent explore → allow` en lecture seule, par conception). Le frontmatter
+  fait **bascuer la session sur `build`** avant
   soumission — `/ticket` peut donc être appelé depuis n'importe quelle session,
   y compris celle d'un rôle, et s'exécute quand même en `build`.
 - **La fusion de la PR reste humaine** (mode *Pull request* / merge-commit) :
