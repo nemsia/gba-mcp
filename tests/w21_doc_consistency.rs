@@ -6,16 +6,17 @@
 //! matériels datés (W21-02) et le croisement de l'ADR-017 vers l'ADR-018
 //! (W21-03).
 //!
-//! # État : contrats WIP, journal RED de phase A conservé
+//! # État : contrats armés, journal RED de phase A conservé
 //!
 //! Sur la base `5fbb71f`, `docs/roadmap/backlog-vague-w21.md` et
 //! `docs/architecture/adr/018-appariement-evenements-materiels.md` n'existaient
 //! pas encore et l'ADR-017 ne croisait pas l'ADR-018. Les trois contrats
-//! ci-dessous sont `#[ignore = "WIP"]` et **RED par cause matérielle** :
-//! journal `cargo test --test w21_doc_consistency -- --ignored --nocapture`
-//! → code 101, compilation intacte. Le détail du journal est consigné plus bas.
-//! Après intégration des trois documents, seul le retrait des `#[ignore]` est
-//! autorisé : aucune assertion n'est modifiée, supprimée ni reformulée.
+//! ci-dessous étaient alors `#[ignore = "WIP"]` et **RED par cause matérielle**
+//! (journal `cargo test --test w21_doc_consistency -- --ignored --nocapture`
+//! → code 101, compilation intacte, détail consigné plus bas). Après intégration
+//! des trois documents, les `#[ignore]` ont été retirés en phase B : aucune
+//! assertion n'est modifiée, supprimée ni reformulée. Le journal RED ci-dessous
+//! reste la trace historique de la phase A.
 //!
 //! # Journal RED (base `5fbb71f`, documents W21 non intégrés)
 //!
@@ -154,7 +155,6 @@ fn tickets_w21(document: &str) -> Vec<String> {
 /// W21-01 — le backlog est normatif : dix tickets numérotés, un et un seul
 /// écrivain par fichier, **zéro ticket de cycles** et NO-GO maintenu.
 #[test]
-#[ignore = "WIP"]
 fn backlog_w21_dix_tickets_zero_cycles_et_no_go() {
     let backlog = lire(BACKLOG_W21);
     assert_document_present(&backlog, BACKLOG_W21);
@@ -185,7 +185,6 @@ fn backlog_w21_dix_tickets_zero_cycles_et_no_go() {
 /// identiques des deux côtés : rubriques normatives, rejeu ×2, qualification
 /// régie par l'ADR-017 et porte humaine dédiée. Aucune cause n'est annoncée.
 #[test]
-#[ignore = "WIP"]
 fn adr018_appariement_evenements_materiels_rejeu_qualification_et_porte() {
     let adr = lire(ADR_018);
     assert_document_present(&adr, ADR_018);
@@ -241,7 +240,6 @@ fn adr018_appariement_evenements_materiels_rejeu_qualification_et_porte() {
 /// critères ni le NO-GO : le croisement est vérifié dans « Croisements » et la
 /// portée de la mesure L3 dans « Conséquences ».
 #[test]
-#[ignore = "WIP"]
 fn adr017_croise_ladr018() {
     let adr = lire(ADR_017);
     assert_document_present(&adr, ADR_017);
