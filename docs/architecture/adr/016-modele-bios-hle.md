@@ -148,6 +148,42 @@ tirage aléatoire n'est introduit dans `crates/*`. La source de vérité matéri
 reste GBATEK, et les décisions des ADR-001, ADR-003, ADR-013 et ADR-015 sont
 inchangées.
 
+## État factuel postérieur à la décision (réévaluation W30)
+
+Les sections précédentes décrivent l'état à la date de l'ADR : divergence
+structurée classée `unclassified` et investigation sans droit de correctif.
+Cette section consigne une mesure postérieure sans réécrire la décision, sans
+modifier le statut **Accepté** et sans ouvrir de ticket de cycles.
+
+Après la fusion de PR #191, le rejeu W30 qualifie la cause au sens des quatre
+critères cumulatifs de l'ADR-017 : rubrique GBATEK précise (`Halt`, retour
+d'IRQ et épilogue BIOS), fichier source épinglé avec ligne décrivant le chemin
+exécuté, appariement instruction par instruction reproductible ×2, et absence
+de calage, d'offset, d'ancre ou de valeur d'oracle. La cause est localisée au
+retour d'IRQ dans la routine BIOS `Halt`, facturé en agrégé par le modèle HLE ;
+elle n'est ni un waitstate, ni une échéance SIO, ni une faute de décodage.
+
+Deux réserves explicites accompagnent cette qualification :
+
+- l'artefact W18 original est perdu ; la fenêtre mesurée a été reconstruite
+  depuis `roms/suite.gba`, sans rejeu bit à bit identique à l'artefact perdu ni
+  rapprochement numérique avec ce dernier ;
+- l'instrumentation étiquette différemment la même opération aux rangs 12 et
+  13 (`STRH` côté référence, `str` côté émulateur) ; PC et cycles coïncident,
+  et aucun décalage n'est appliqué.
+
+Au rang 14 de cette fenêtre reconstruite, la référence mesure 3 cycles tandis
+que l'émulateur mesure 625 cycles après #191, contre 607 avant #191. Ces valeurs
+sont des observations de la même entrée reconstruite ; elles ne constituent ni
+une cible, ni une ancre, ni un résultat à atteindre.
+
+Le résidu structurel — une observation agrégée face aux instructions de BIOS
+interprétées — demeure. La situation est donc celle d'une **cause qualifiée,
+arbitrage en attente** : aucun ticket de cycles n'est ouvert, aucune porte
+humaine dédiée n'est franchie, aucun NO-GO n'est levé et aucun correctif ni
+cycle nouveau n'est proposé. Le statut de la présente ADR et les critères de
+l'ADR-015 restent inchangés.
+
 ## Conséquences
 
 - **Avantages :** l'écart reproductible est distingué de la cause matérielle ;

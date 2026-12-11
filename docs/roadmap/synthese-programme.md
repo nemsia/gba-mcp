@@ -91,11 +91,14 @@ rouverte ni amendée par ce document.
   pour les findings D1–D3, sans effet sur les contrôles, les contrats ni la
   release.
 - Les dettes SIO et HLE sont conservées : le chemin SIO Normal reste en NO-GO
-  et la divergence HLE reste close en `unclassified` sans cause revendiquée ;
-  les six sondes WIP restent maintenues par construction. La porte G1,
-  désormais ouverte et consignée dans cette synthèse finale, active par défaut
-  la dépendance optionnelle `cpal` derrière la feature `audio`, avec repli
-  strict sur `RecepteurApuSilencieux` si la sonde ALSA échoue.
+  pour sa clôture et la divergence HLE a une cause qualifiée au sens de
+  l'ADR-017, avec arbitrage en attente, sans ticket de cycles ni levée de porte.
+  L'arbitrage humain du 2026-12-09 reste borné aux contrats RED W20/W21 ; les
+  sondes WIP de ces contrats et celles des contrats de l'issue #193 restent
+  maintenues par construction. La porte G1, désormais ouverte et consignée dans
+  cette synthèse finale, active par défaut la dépendance optionnelle `cpal`
+  derrière la feature `audio`, avec repli strict sur
+  `RecepteurApuSilencieux` si la sonde ALSA échoue.
 
 ## 5. Critères de réouverture HLE
 
@@ -130,3 +133,51 @@ ne rouvre pas l'investigation HLE et ne modifie aucune décision.
   boucles critiques.
 - Le mode de fusion Pull request / merge-commit et les deux portes humaines
   par vague restent inchangés.
+
+## 7. Mise à jour factuelle W30/W31 — sans décision nouvelle
+
+Cette section ne modifie ni l'état final des vagues W1–W21, ni les décisions
+rappelées plus haut, ni les portes. Elle consigne l'état postérieur des suites,
+sans valeur de verdict, de score, de PC ni d'ancre recopiée.
+
+### SIO Normal
+
+Le NO-GO de clôture est maintenu. La divergence historique du `subs pc,lr,#4`
+a disparu après PR #191 : le préfixe commun, du vecteur IRQ au `subs` inclus,
+est de 80 instructions / 160 cycles des deux côtés. La première divergence
+s'est déplacée vers l'épilogue BIOS agrégé, non appariable en HLE ; aucune
+cause matérielle nouvelle n'est qualifiée et aucun cycle n'est ajouté.
+L'écart final `r6` passe de 7 à 13, non attribué, sans compensation. La preuve
+de conformité sur toute la fenêtre mesurée fait défaut : classement
+`unclassified` conservé, aucun ticket de cycles ni contrat QA sollicité.
+L'[ADR-019](../architecture/adr/019-reouverture-sio-normal.md) reste au statut
+**Proposé** : ses critères de levée ne sont pas promus unilatéralement.
+
+### HLE `swi 0x20000`
+
+La cause est qualifiée au sens des quatre critères de l'ADR-017, avec deux
+réserves : artefact W18 original perdu (fenêtre reconstruite depuis
+`roms/suite.gba`) et étiquetage `STRH` / `str` différent aux rangs 12–13 de
+l'instrumentation. Au rang 14, la référence mesure 3 cycles contre 625 après
+#191 (607 avant #191). Le résidu d'appariement entre observation agrégée et
+BIOS interprétée demeure. La situation est celle d'une **cause qualifiée,
+arbitrage en attente** : aucun ticket de cycles, aucun cycle nouveau, aucune
+levée de NO-GO et aucune porte humaine dédiée franchie ; voir
+[l'ADR-016](../architecture/adr/016-modele-bios-hle.md).
+
+### VBlank et issue #193
+
+Sur `roms/sky.gba`, le comportement est **CONFORME** : un appel `SWI 0x05` par
+frame active, retour calé sur le VBlank suivant, une itération de boucle par
+frame. L'affirmation « ~4 600 cycles / 1–4 itérations » de l'issue #193 n'est
+pas reproduite. Deux écarts résiduels sont documentés, sans correctif proposé :
+dépassement d'une instruction du budget `step_frames` et environ 14 frames
+d'amorçage sans appel SWI.
+
+Pour le reste de l'issue #193, les contrats multi-BG P0 sont fusionnés (#197)
+et l'implémentation est lancée, non livrée ; les contrats `tap_keys` /
+`read_bg_tile` sont fusionnés (#196) avec implémentation lancée, non livrée.
+L'alias de capture est livré (#195) et le cadrage `load_rom` est livré (#194) au
+statut **Proposé** : aucune implémentation de chargement en session n'est
+annoncée. Un contrat fusionné ne vaut ni implémentation livrée ni porte de
+fusion.

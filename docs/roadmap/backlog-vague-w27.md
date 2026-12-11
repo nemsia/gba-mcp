@@ -10,7 +10,8 @@ Le Chef de Projet a explicitement autorisé la réouverture du dossier SIO Norma
 et retenu la **phase A** : dérivation neuve, sans modification de cycles. La
 phase B est conditionnelle et n'est pas ouverte par ce cadrage. Les deux phases
 sont décrites ici pour borner les briefs futurs ; aucune cause n'est préjugée et
-la dérive `@dev-core` lancée en parallèle n'a pas encore rendu de conclusion.
+la dérive `@dev-core` lancée en parallèle n'avait pas encore rendu de conclusion
+à la date du cadrage.
 
 Règles applicables : GBATEK comme source de vérité matérielle, ADR-003 (ROM non
 versionnées, verdict non recopié), ADR-006 amendée (vagues, concurrence par
@@ -37,9 +38,10 @@ portes humaines détaillées plus bas ; aucun sous-agent ne les franchit.
 - **Phase B :** conditionnelle et différée. Elle ne démarre qu'après cause
   sourcée et reproductible, contrat QA RED fusionné par le Chef de Projet et
   porte humaine dédiée à l'ouverture du ticket de cycles.
-- **NO-GO maintenu :** preuves de cause et contrat RED de l'ADR-015 absents à ce
-  jour ; l'écart HLE reste `unclassified` (ADR-016). Un gate vert ne remplace
-  aucune preuve, aucune porte ni le verdict de référence.
+- **NO-GO maintenu :** au cadrage, preuves de cause et contrat RED de l'ADR-015
+  absents ; l'écart HLE restait `unclassified` (ADR-016). L'état postérieur est
+  consigné en fin de document. Un gate vert ne remplace aucune preuve, aucune
+  porte ni le verdict de référence.
 - **Immuabilité :** `crates/gba-core/`, la table `1S+nI`, `tests/cpu_halt_irq.rs`,
   les assertions existantes, les sondes WIP existantes, les scripts, les
   manifestes, `Cargo.lock`, la CI, les ROM et le LEDGER ne sont pas modifiés par
@@ -98,3 +100,44 @@ d'escalade de `docs/AGENTS.md` s'applique : arrêt des contournements,
 documentation du symptôme et de l'hypothèse d'origine, escalade vers
 `@architect` pour un contrat `gba-core` ou vers le Chef de Projet. Aucun
 quatrième contournement ni calage n'est admis.
+
+## État des suites — W30/W31 (constats, sans levée de porte)
+
+Les statuts du tableau et la séquence ci-dessus restent ceux du cadrage W27 ;
+les constats suivants ne promeuvent aucun ticket et ne franchissent aucune
+porte.
+
+- **SIO Normal — NO-GO maintenu pour la clôture.** La divergence historique du
+  `subs pc,lr,#4` a disparu après PR #191 : du vecteur IRQ au `subs` inclus, le
+  préfixe commun est de 80 instructions / 160 cycles des deux côtés. La
+  première divergence s'est déplacée vers l'épilogue BIOS agrégé, non
+  appariable en HLE (ADR-016/018) ; ce n'est pas une cause matérielle nouvelle.
+  L'écart final `r6` passe de 7 à 13, non attribué, sans compensation ni cycle
+  ajouté. La preuve de conformité sur toute la fenêtre mesurée fait défaut :
+  classement `unclassified` conservé, aucun ticket de cycles ni contrat QA
+  sollicité.
+
+- **HLE `swi 0x20000` — cause qualifiée, arbitrage en attente.** Les quatre
+  critères de l'ADR-017 sont réunis, avec deux réserves : artefact W18 original
+  perdu (fenêtre reconstruite depuis `roms/suite.gba`) et étiquetage `STRH` /
+  `str` différent aux rangs 12–13 de l'instrumentation. Au rang 14, la
+  référence mesure 3 cycles contre 625 après #191 (607 avant #191). Aucun
+  ticket de cycles n'est ouvert, aucun NO-GO levé et aucune porte humaine
+  dédiée franchie ; voir l'ADR-016.
+
+- **VBlank (issue #193, point 2) — CONFORME sur `roms/sky.gba`.** Un appel
+  `SWI 0x05` par frame active, retour calé sur le VBlank suivant, une itération
+  de boucle par frame. L'affirmation « ~4 600 cycles / 1–4 itérations » de
+  l'issue #193 n'est pas reproduite. Deux écarts résiduels sont documentés :
+  le budget `step_frames` est dépassé d'une instruction et environ 14 frames
+  d'amorçage n'appellent pas le SWI. Aucun correctif proposé.
+
+- **Issue #193 — avancement à ne pas confondre avec une livraison.** Multi-BG
+  P0 : contrats fusionnés #197, implémentation lancée, non livrée.
+  `tap_keys` / `read_bg_tile` : contrats #196, implémentation lancée, non
+  livrée. L'alias de capture est livré (#195). Le cadrage `load_rom` est livré
+  (#194) au statut **Proposé** ; aucune implémentation de chargement en session
+  n'est annoncée.
+
+Les deux travaux d'implémentation cités ci-dessus restent à preuve ; un gate
+vert ou des contrats fusionnés ne valent pas livraison ni porte de fusion.
