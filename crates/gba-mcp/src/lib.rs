@@ -17,7 +17,7 @@
 //! | Contrôle temporel | `step_instruction`, `step_frame`, `step_frames`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
 //! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
 //! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
-//! | Capture via `HoteVideo` (hôte `gba-app`) | `screenshot`, `capture_screen` |
+//! | Capture via `HoteVideo` (hôte `gba-app`) | `screenshot`, `capture_screen`, `dump_framebuffer` (alias) |
 //! | Diagnostic matériel | `detect_panic` |
 //!
 //! `read_memory` lit le **bus** de la machine attachée (EWRAM `02000000h`,
@@ -55,14 +55,15 @@
 //! la même boucle avec un hook vidéo hôte ; `run_io` lui délègue avec un
 //! hôte nul. Le binaire hôte n'est qu'une enveloppe autour de la bibliothèque.
 //!
-//! Les outils de capture (`capture_screen`, `screenshot`) deviennent
-//! exécutables quand l'hôte fournit un [`HoteVideo`] : `gba-app` possède le
-//! PPU et l'encodeur PNG, `gba-mcp` ne fait que transmettre au hook hôte les
-//! événements matériels et relayer le DTO [`CapturePng`]. Sans hôte,
-//! `tools/call` leur répond `-32601` **sans aucun effet de bord** : annoncer
-//! un outil ne le fait pas exécuter. La capture reste hébergée par `gba-app`
-//! (framebuffer RGB555 240×160) : aucun `gba-ppu`, aucun `png` et aucun PPU
-//! instancié ici.
+//! Les outils de capture (`capture_screen`, `screenshot` et leur alias
+//! `dump_framebuffer`) deviennent exécutables quand le binaire stdio
+//! `gba-mcp-server` fournit un [`HoteVideo`] issu de `gba-app` : `gba-app`
+//! possède le PPU et l'encodeur PNG, `gba-mcp` ne fait que transmettre au hook
+//! hôte les événements matériels et relayer le DTO [`CapturePng`]. Sans hôte
+//! fourni (ex. `McpServer::handle` nu), `tools/call` répond `-32601` **sans
+//! aucun effet de bord** : annoncer un outil ne le fait pas exécuter. La
+//! capture reste hébergée par `gba-app` (framebuffer RGB555 240×160) : aucun
+//! `gba-ppu`, aucun `png` et aucun PPU instancié ici.
 //! `step_frames`, `get_video_state` et `detect_panic` sont exécutables ;
 //! `detect_panic` est une observation pure de `DISPCNT` et des mots bruts de
 //! la pile en EWRAM, sans symbole fabriqué ni oracle externe.
@@ -1507,10 +1508,13 @@ fn identifiant(parametres: &Value) -> String {
 /// Version MCP annoncée par défaut, utilisée quand le client n'en propose pas.
 const VERSION_PROTOCOLE: &str = "2024-11-05";
 
-/// Rappel joint aux outils de capture, exécutables seulement avec un hook
-/// vidéo. Sans hôte, `tools/call` renvoie `-32601` sans toucher à la session
-/// ni à la machine : une annonce dans `tools/list` ne suffit pas à exécuter.
-const CAPTURE_SANS_HOTE: &str = "Capture disponible uniquement avec un hôte vidéo gba-app : tools/call répond -32601 sans effet de bord sans hôte.";
+/// Rappel joint aux outils de capture (`screenshot`, `capture_screen` et
+/// l'alias `dump_framebuffer`) : la capture est disponible via l'hôte vidéo
+/// fourni au binaire stdio `gba-mcp-server`. `tools/call` renvoie `-32601`
+/// uniquement quand aucun hôte n'est fourni (ex. `McpServer::handle` nu),
+/// sans toucher à la session ni à la machine : une annonce dans `tools/list`
+/// ne suffit pas à exécuter.
+const CAPTURE_SANS_HOTE: &str = "Capture disponible via l'hôte vidéo fourni au binaire stdio gba-mcp-server ; tools/call répond -32601 uniquement quand aucun hôte n'est fourni (ex. McpServer::handle nu).";
 
 /// Méthodes de protocole, distinctes des outils : `tools/call` ne les relaie
 /// pas, ce qui interdit toute réentrance dans la boucle de délégation.
@@ -1553,7 +1557,8 @@ fn entree_catalogue(nom: &str, description: &str, champs: &[(&str, &str)]) -> Va
     })
 }
 
-/// Entrée d'un outil de capture, exécutable seulement avec un hôte vidéo
+/// Entrée d'un outil de capture (`screenshot`, `capture_screen` et l'alias
+/// `dump_framebuffer`), exécutable avec l'hôte vidéo fourni au binaire stdio
 /// (voir [`CAPTURE_SANS_HOTE`]).
 fn outil_avec_hote(nom: &str, role: &str, champs: &[(&str, &str)]) -> Value {
     let description = format!("{role}. {CAPTURE_SANS_HOTE}");
@@ -1632,6 +1637,11 @@ fn catalogue_outils() -> Vec<Value> {
         outil_avec_hote(
             "capture_screen",
             "Capture de l'image vidéo native 240x160",
+            &[],
+        ),
+        outil_avec_hote(
+            "dump_framebuffer",
+            "Alias de capture_screen : capture de l'image vidéo native 240x160",
             &[],
         ),
         entree_catalogue(
@@ -1735,6 +1745,32 @@ impl HoteVideo for HoteVideoNul {
     fn capture_png(&self, _chemin: &str) -> Result<CapturePng, String> {
         Err(String::new())
     }
+}
+
+/// Formate le résultat d'une capture hôte en réponse JSON-RPC concise.
+///
+/// Point de sortie commun à `screenshot`, `capture_screen` et
+/// `dump_framebuffer` : les trois noms empruntent exactement le même chemin.
+/// Le repli `-32601` (hook absent, erreur vide) est traité avant la validation
+/// de `path` (`-32602`), comme dans le dispatch historique ; aucune E/S ni
+/// PPU n'est ajouté côté `gba-mcp`.
+fn repondre_capture(chemin: Option<&str>, capture: Result<CapturePng, String>) -> SortieOutil {
+    let capture = match capture {
+        Ok(capture) => Some(capture),
+        Err(raison) if raison.is_empty() => return Err((-32601, "Method not found")),
+        Err(_) => None,
+    };
+    let Some(chemin) = chemin else {
+        return Err((-32602, "Invalid params"));
+    };
+    let capture = capture.ok_or((-32603, "capture PNG impossible"))?;
+    Ok(json!({
+        "path": chemin,
+        "format": "png",
+        "width": capture.largeur,
+        "height": capture.hauteur,
+        "bytes": capture.octets,
+    }))
 }
 
 /// Serveur MCP : état sérialisable, traitement JSON-RPC sans effet de bord
@@ -2180,30 +2216,16 @@ impl McpServer {
                     "count": sprites.len(),
                 }))
             }
-            "screenshot" | "capture_screen" => {
-                // Le repli `HoteVideoNul` signale l'absence d'hôte par une
-                // erreur vide : l'outil reste alors `-32601`, sans effet de bord.
+            // Les trois noms de capture partagent `repondre_capture` : aucun
+            // comportement spécifique à un alias, aucun chemin par défaut.
+            "screenshot" => {
                 let chemin = parametres.get("path").and_then(Value::as_str);
-                let capture = match hote.capture_png(chemin.unwrap_or("")) {
-                    Ok(capture) => Some(capture),
-                    Err(raison) if raison.is_empty() => {
-                        return Err((-32601, "Method not found"));
-                    }
-                    Err(_) => None,
-                };
-                let Some(chemin) = chemin else {
-                    return Err((-32602, "Invalid params"));
-                };
-                let capture = capture.ok_or((-32603, "capture PNG impossible"))?;
-                Ok(json!({
-                    "path": chemin,
-                    "format": "png",
-                    "width": capture.largeur,
-                    "height": capture.hauteur,
-                    "bytes": capture.octets,
-                }))
+                repondre_capture(chemin, hote.capture_png(chemin.unwrap_or("")))
             }
-            "dump_framebuffer" => Err((-32601, "Method not found")),
+            "capture_screen" | "dump_framebuffer" => {
+                let chemin = parametres.get("path").and_then(Value::as_str);
+                repondre_capture(chemin, hote.capture_png(chemin.unwrap_or("")))
+            }
             "rewind_frames" => {
                 let frames = entier(parametres, "frames").unwrap_or(1);
                 let demande = usize::try_from(frames).unwrap_or(usize::MAX);

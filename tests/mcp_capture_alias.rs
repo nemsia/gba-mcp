@@ -232,7 +232,6 @@ fn verifie_catalogue_expose_les_trois_noms() {
 /// Contrat d'implémentation : rouge tant que le bras historique n'appelle pas
 /// le hook hôte. Seul l'attribut `#[ignore = "WIP"]` sera retiré à la livraison.
 #[test]
-#[ignore = "WIP"]
 fn dump_framebuffer_alias_la_capture_hote() {
     verifie_bras_dump_aliase_la_capture();
     verifie_catalogue_expose_les_trois_noms();
