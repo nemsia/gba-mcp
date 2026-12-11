@@ -184,10 +184,18 @@ fn verifie_load_rom_appartient_a_l_hote_et_pas_aux_params() {
         );
     }
     let outil = corps_apres(&bibliotheque, "fn outil(");
-    assert!(
-        !outil.contains("load_rom"),
-        "McpServer::outil ne doit pas charger de ROM depuis ses params"
-    );
+    // Contrat T2 antérieur à la capacité hôte : `load_rom` y était interdit
+    // absolument dans `outil`. Design A (#194, arbitrage humain du 2026-12-12) :
+    // le bras est admis seulement s'il demande les octets au `ChargeurRom`
+    // injecté par l'hôte (`lire_rom(`) ; aucune E/S ni résolution de chemin
+    // pilotée par `params` n'est permise (contrôlée plus haut), et l'ordre
+    // `charger_rom` puis `reinitialiser` reste garanti par le contrat W33.
+    if outil.contains("load_rom") {
+        assert!(
+            outil.contains("lire_rom("),
+            "le bras load_rom de McpServer::outil doit obtenir les octets du ChargeurRom injecté par l'hôte (lire_rom), jamais depuis params"
+        );
+    }
 }
 
 /// API existante : une image d'un seul octet est rejetée proprement, sans
