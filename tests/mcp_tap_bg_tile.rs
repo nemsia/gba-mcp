@@ -434,8 +434,8 @@ fn tap_keys_presse_puis_relache_sans_fabriquer_de_touche() {
         "tap_keys doit comporter une boucle sur les frames pressées",
     );
     let relache = compact
-        .rfind("set_keys(")
-        .or_else(|| compact.rfind("set_keypad_state("));
+        .rfind(&compacte("set_keys("))
+        .or_else(|| compact.rfind(&compacte("set_keypad_state(")));
     exige(
         &mut messages,
         relache.is_some(),
