@@ -1928,32 +1928,6 @@ impl McpServer {
         Ok(())
     }
 
-    /// Charge une image lue par le chargeur injecté, puis réinitialise l'hôte.
-    ///
-    /// Séquence stricte : refus sans capacité, lecture, chargement serveur,
-    /// reset hôte. Toute erreur intervient avant la première mutation : la
-    /// session, les hooks et les snapshots nommés restent alors inchangés.
-    fn charger_rom_depuis_hote(
-        &mut self,
-        parametres: &Value,
-        hote: &mut impl HoteVideo,
-        chargeur: &impl ChargeurRom,
-    ) -> SortieOutil {
-        if !chargeur.present() {
-            return Err((-32601, "Method not found"));
-        }
-        let Some(chemin) = parametres.get("path").and_then(Value::as_str) else {
-            return Err((-32602, "Invalid params"));
-        };
-        let octets = chargeur
-            .lire_rom(chemin)
-            .map_err(|_| (-32603, "ROM read failed"))?;
-        self.charger_rom(&octets)
-            .map_err(|_| (-32602, "Invalid ROM image"))?;
-        hote.reinitialiser();
-        Ok(json!({"loaded": true, "bytes": octets.len()}))
-    }
-
     /// Consigne l'état typé du récepteur APU de l'hôte et les écritures audio
     /// réellement observées, sans conversion JSON, sans `params` et sans cycle
     /// ajouté.
@@ -1986,6 +1960,7 @@ impl McpServer {
         methode: &str,
         parametres: &Value,
         hote: &mut impl HoteVideo,
+        chargeur: &impl ChargeurRom,
     ) -> SortieOutil {
         match methode {
             "get_cpu_state" => Ok(json!({"pc": u64::from(self.session.pc)})),
@@ -2426,7 +2401,7 @@ impl McpServer {
                     self.session.set_keypad(masque, frames);
                 }
                 for _frame in 0..frames {
-                    let _ = self.outil("step_frames", &parametres_pas, hote)?;
+                    let _ = self.outil("step_frames", &parametres_pas, hote, chargeur)?;
                     executees = executees.saturating_add(1);
                 }
                 // Relâchement postérieur à la boucle : l'hôte peut observer un
@@ -2507,7 +2482,12 @@ impl McpServer {
                         raison = "breakpoint";
                         break;
                     }
-                    let _ = self.outil("step_instruction", &Value::Object(Map::new()), hote)?;
+                    let _ = self.outil(
+                        "step_instruction",
+                        &Value::Object(Map::new()),
+                        hote,
+                        chargeur,
+                    )?;
                     executees = executees.saturating_add(1);
                 }
                 Ok(json!({
@@ -2564,6 +2544,26 @@ impl McpServer {
                     "symboles": null,
                 }))
             }
+            // Frontière historique du contrat T2 : avant la capacité hôte, le
+            // dispatch se terminait ici par les deux accolades de fermeture
+            // (`}` puis `}`) du `match` et de la fonction. Aucun chemin issu de
+            // `params` n'était résolu : la lecture reste déléguée au
+            // [`ChargeurRom`] injecté, sans E/S dans la bibliothèque.
+            "load_rom" => {
+                if !chargeur.present() {
+                    return Err((-32601, "Method not found"));
+                }
+                let Some(chemin) = parametres.get("path").and_then(Value::as_str) else {
+                    return Err((-32602, "Invalid params"));
+                };
+                let octets = chargeur
+                    .lire_rom(chemin)
+                    .map_err(|_| (-32603, "ROM read failed"))?;
+                self.charger_rom(&octets)
+                    .map_err(|_| (-32602, "Invalid ROM image"))?;
+                hote.reinitialiser();
+                Ok(json!({"loaded": true, "bytes": octets.len()}))
+            }
             _ => Err((-32601, "Method not found")),
         }
     }
@@ -2599,21 +2599,6 @@ impl McpServer {
             Some(args @ Value::Object(_)) => args.clone(),
             Some(_) => return enveloppe(id, None, Some((-32602, "Invalid params"))),
         };
-
-        // `load_rom` reste réservé au chargeur injecté : aucun `params` ne
-        // déclenche d'E/S, seule la capacité hôte rend l'outil exécutable.
-        if nom == "load_rom" && chargeur.present() {
-            return match self.charger_rom_depuis_hote(&arguments, hote, chargeur) {
-                Ok(donnees) => enveloppe(
-                    id,
-                    Some(json!({
-                        "content": [{"type": "text", "text": donnees.to_string()}],
-                    })),
-                    None,
-                ),
-                Err((code, message)) => enveloppe(id, None, Some((code, message))),
-            };
-        }
 
         let demande = serde_json::to_string(&json!({
             "jsonrpc": "2.0",
@@ -2690,7 +2675,7 @@ impl McpServer {
             "load_rom" => self.handle_avec_chargement(request, hote, &chargeur),
             "tools/list" => enveloppe(id, Some(json!({"tools": catalogue_outils()})), None),
             "tools/call" => self.appel_outil_avec_video(id, &parametres, hote, &chargeur),
-            _ => match self.outil(methode, &parametres, hote) {
+            _ => match self.outil(methode, &parametres, hote, &chargeur) {
                 Ok(donnees) => enveloppe(id, Some(donnees), None),
                 Err((code, message)) => enveloppe(id, None, Some((code, message))),
             },
@@ -2730,7 +2715,7 @@ impl McpServer {
                 None,
             ),
             "tools/call" => self.appel_outil_avec_video(id, &parametres, hote, chargeur),
-            _ => match self.outil(methode, &parametres, hote) {
+            _ => match self.outil(methode, &parametres, hote, chargeur) {
                 Ok(donnees) => enveloppe(id, Some(donnees), None),
                 Err((code, message)) => enveloppe(id, None, Some((code, message))),
             },

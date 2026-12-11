@@ -320,7 +320,6 @@ fn verifie_anti_calage(code: &str, messages: &mut Vec<String>, prefixe: &str) {
 
 /// Sonde RED 1 — surface statique (bibliothèque + politique de l'hôte).
 #[test]
-#[ignore = "WIP"]
 fn surface_chargement_rom_est_contractuelle_sans_es_dans_la_bibliotheque() {
     let code = sans_commentaires(&lire(SERVEUR));
     let hote = sans_commentaires(&lire(HOTE));
