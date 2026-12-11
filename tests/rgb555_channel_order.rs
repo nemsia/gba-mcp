@@ -244,7 +244,6 @@ fn verifie_framebuffer_brut(lib: &str) {
 /// Contrat d'implémentation : rouge tant que la surface de factorisation
 /// n'existe pas. Seul l'attribut `#[ignore = "WIP"]` sera retiré à la livraison.
 #[test]
-#[ignore = "WIP"]
 fn contrat_ordre_canaux_rgb555() {
     let app: String = sources_sous("crates/gba-app/src/").into_iter().collect();
     let app = sans_commentaires(&app);

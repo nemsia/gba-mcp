@@ -11,7 +11,7 @@ use gba_core::constants::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gba_mcp::{CapturePng, HoteVideo};
 use gba_mem::MemoryMap;
 
-use crate::App;
+use crate::{App, rgb555_vers_rgb8};
 
 /// Hôte vidéo du binaire stdio : noyau applicatif possédant le PPU.
 #[derive(Debug)]
@@ -70,11 +70,14 @@ impl HoteVideo for HoteMcpVideo {
 
         // Un seul tampon pré-alloué pour les 240 × 160 triplets R/G/B : aucune
         // allocation par pixel, seulement deux tables allouées par capture.
+        // La décomposition GBATEK est déléguée à la fonction partagée, dans
+        // l'ordre R, G, B ; aucun bit haut n'est lu localement.
         let mut pixels = Vec::with_capacity(attendu.saturating_mul(3));
         for mot in framebuffer {
-            pixels.push(canal(*mot >> 10));
-            pixels.push(canal(*mot >> 5));
-            pixels.push(canal(*mot));
+            let (r, g, b) = rgb555_vers_rgb8(*mot);
+            pixels.push(r);
+            pixels.push(g);
+            pixels.push(b);
         }
 
         let mut octets = Vec::new();
@@ -99,10 +102,4 @@ impl HoteVideo for HoteMcpVideo {
             octets: u64::try_from(octets.len()).unwrap_or(u64::MAX),
         })
     }
-}
-
-/// Étend une composante RGB555 5 bits sur 8 bits, sans troncature.
-fn canal(mot: u16) -> u8 {
-    let composante = (mot & 0x1F).saturating_mul(255) / 31;
-    u8::try_from(composante).unwrap_or(u8::MAX)
 }

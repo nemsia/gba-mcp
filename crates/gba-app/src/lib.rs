@@ -31,6 +31,17 @@
 //! `gba-core::constants` : 1232 cycles par scanline, 228 scanlines par frame,
 //! 160 lignes visibles.
 
+// Conversion RGB555 unique, partagée par les deux adaptateurs hôtes : le GUI
+// `egui` et l'encodeur PNG. Le framebuffer du PPU reste des demi-mots bruts.
+mod rgb555;
+
+// Réexport pour les adaptateurs hôtes (`gui`, `hote_video`). Plusieurs contrats
+// compilent cette source comme module de test sans ces adaptateurs : l'import y
+// est alors inutilisé, d'où l'attribut ciblé (le garde `cfg` aurait lui-même
+// rendu la fonction publique inaccessible, signalée par `unreachable_pub`).
+#[allow(unused_imports)]
+pub use rgb555::rgb555_vers_rgb8;
+
 use gba_apu::Apu;
 use gba_core::audio::{AudioRegisterWrite, AudioWriteSink};
 use gba_core::constants::{CYCLES_PER_SCANLINE, SCANLINES_PER_FRAME, VISIBLE_SCANLINES};

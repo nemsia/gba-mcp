@@ -94,17 +94,12 @@ fn secondes_en_cycles(secondes: f64) -> u64 {
 
 /// Convertit un demi-mot RGB555 en pixel RGBA8 opaque (canal alpha à 255).
 ///
-/// Échelle 5 bits -> 8 bits par division entière : aucun débordement, aucune
-/// allocation, aucune conversion tronquante.
+/// La décomposition et l'extension 5 bits -> 8 bits sont déléguées à la
+/// fonction partagée de [`crate::rgb555_vers_rgb8`] : aucune lecture locale
+/// des bits du demi-mot, donc aucune divergence possible avec l'encodeur PNG.
 fn rgb555_vers_rgba8(demi_mot: u16) -> egui::Color32 {
-    let rouge = u32::from((demi_mot >> 10) & 0x1F);
-    let vert = u32::from((demi_mot >> 5) & 0x1F);
-    let bleu = u32::from(demi_mot & 0x1F);
-    let canal = |valeur: u32| -> u8 {
-        let etendu = (valeur * 255) / 31;
-        u8::try_from(etendu).unwrap_or_default()
-    };
-    egui::Color32::from_rgb(canal(rouge), canal(vert), canal(bleu))
+    let (r, g, b) = crate::rgb555_vers_rgb8(demi_mot);
+    egui::Color32::from_rgb(r, g, b)
 }
 
 /// État de la fenêtre : noyau déterministe et ressources graphiques
