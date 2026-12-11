@@ -20,6 +20,7 @@
 //! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
 //! | Capture via `HoteVideo` (hôte `gba-app`) | `screenshot`, `capture_screen`, `dump_framebuffer` (alias) |
 //! | Diagnostic matériel | `detect_panic` |
+//! | Chargement (capacité hôte) | `load_rom(path)` — absent sans [`ChargeurRom`] |
 //!
 //! `read_memory` lit le **bus** de la machine attachée (EWRAM `02000000h`,
 //! IWRAM `03000000h` inclus) avec un paramètre `width` en 8/16/32 bits, et
@@ -81,7 +82,11 @@
 //! également.
 //! Le chargement d'une image ROM reste une affaire d'hôte : la bibliothèque ne
 //! reçoit que des octets, par [`McpServer::charger_rom`], et n'effectue aucune
-//! entrée/sortie fichier.
+//! entrée/sortie fichier. L'outil `load_rom(path)` n'est annoncé et exécutable
+//! que si l'hôte fournit un [`ChargeurRom`] : la lecture, la résolution du
+//! chemin et le refus par défaut restent côté hôte. Un chargement réussi remet
+//! à zéro session, machine, points d'arrêt, historiques et snapshots nommés
+//! avant de demander à [`HoteVideo`] de réinitialiser sa présentation.
 //!
 //! # État d'avancement
 //!
@@ -1708,6 +1713,23 @@ fn catalogue_outils() -> Vec<Value> {
     ]
 }
 
+/// Catalogue conditionné par la capacité de lecture fournie par l'hôte.
+///
+/// Sans chargeur, `load_rom` n'est pas annoncé : une annonce ne doit jamais
+/// laisser croire à un outil exécutable. Le catalogue nu garde son contenu
+/// historique et délègue ici avec `false`.
+fn catalogue_outils_avec(chargeur_present: bool) -> Vec<Value> {
+    let mut outils = catalogue_outils();
+    if chargeur_present {
+        outils.push(entree_catalogue(
+            "load_rom",
+            "Charge une image ROM lue par l'hôte, puis réinitialise la session et la vidéo.",
+            &[("path", "string")],
+        ));
+    }
+    outils
+}
+
 /// Construit une enveloppe JSON-RPC 2.0 : `result` ou `error`, jamais les deux.
 fn enveloppe(id: Value, resultat: Option<Value>, erreur: Option<(i64, &str)>) -> String {
     let mut objet = Map::new();
@@ -1759,6 +1781,12 @@ pub trait HoteVideo {
 
     /// Encode l'image courante en PNG et décrit le fichier produit.
     fn capture_png(&self, chemin: &str) -> Result<CapturePng, String>;
+
+    /// Réinitialise la présentation vidéo de l'hôte après un chargement réussi.
+    ///
+    /// Implémentation par défaut vide : les hôtes existants restent valides.
+    /// Seul le chemin `load_rom` l'appelle, après succès de `charger_rom`.
+    fn reinitialiser(&mut self) {}
 }
 
 /// Repli vidéo : aucun hook fourni, donc aucune capture fantôme.
@@ -1770,6 +1798,36 @@ impl HoteVideo for HoteVideoNul {
 
     fn capture_png(&self, _chemin: &str) -> Result<CapturePng, String> {
         Err(String::new())
+    }
+}
+
+/// Capacité de lecture d'une image ROM, fournie par l'hôte.
+///
+/// Aucune résolution de chemin ni entrée/sortie ici : l'hôte seul décide de la
+/// racine autorisée, de l'extension, de la borne de taille et du refus par
+/// défaut. La bibliothèque ne reçoit que les octets déjà lus.
+pub trait ChargeurRom {
+    /// Lit les octets de l'image désignée par `chemin`.
+    fn lire_rom(&self, chemin: &str) -> Result<Vec<u8>, String>;
+
+    /// Capacité effective de lecture : `false` seulement pour le chargeur nul.
+    /// Implémentation par défaut `true`, pour ne rien imposer aux hôtes réels.
+    fn present(&self) -> bool {
+        true
+    }
+}
+
+/// Repli sans capacité : aucun chemin n'est résolu, aucune lecture tentée.
+#[derive(Debug, Default, Clone, Copy)]
+struct ChargeurRomNul;
+
+impl ChargeurRom for ChargeurRomNul {
+    fn lire_rom(&self, _chemin: &str) -> Result<Vec<u8>, String> {
+        Err(String::new())
+    }
+
+    fn present(&self) -> bool {
+        false
     }
 }
 
@@ -1862,6 +1920,7 @@ impl McpServer {
         machine.load_rom(rom)?;
         let pc = machine.registers().pc();
         let cycle = machine.cycle();
+        self.snapshots.clear();
         self.session = Session::new();
         self.session.set_pc(pc);
         self.session.cycles = cycle;
@@ -1901,6 +1960,7 @@ impl McpServer {
         methode: &str,
         parametres: &Value,
         hote: &mut impl HoteVideo,
+        chargeur: &impl ChargeurRom,
     ) -> SortieOutil {
         match methode {
             "get_cpu_state" => Ok(json!({"pc": u64::from(self.session.pc)})),
@@ -2341,7 +2401,7 @@ impl McpServer {
                     self.session.set_keypad(masque, frames);
                 }
                 for _frame in 0..frames {
-                    let _ = self.outil("step_frames", &parametres_pas, hote)?;
+                    let _ = self.outil("step_frames", &parametres_pas, hote, chargeur)?;
                     executees = executees.saturating_add(1);
                 }
                 // Relâchement postérieur à la boucle : l'hôte peut observer un
@@ -2422,7 +2482,12 @@ impl McpServer {
                         raison = "breakpoint";
                         break;
                     }
-                    let _ = self.outil("step_instruction", &Value::Object(Map::new()), hote)?;
+                    let _ = self.outil(
+                        "step_instruction",
+                        &Value::Object(Map::new()),
+                        hote,
+                        chargeur,
+                    )?;
                     executees = executees.saturating_add(1);
                 }
                 Ok(json!({
@@ -2479,26 +2544,46 @@ impl McpServer {
                     "symboles": null,
                 }))
             }
+            // Capacité hôte injectée : la lecture du chemin est déléguée au
+            // [`ChargeurRom`], sans aucun accès fichier dans la bibliothèque.
+            "load_rom" => {
+                if !chargeur.present() {
+                    return Err((-32601, "Method not found"));
+                }
+                let Some(chemin) = parametres.get("path").and_then(Value::as_str) else {
+                    return Err((-32602, "Invalid params"));
+                };
+                let octets = chargeur
+                    .lire_rom(chemin)
+                    .map_err(|_| (-32603, "ROM read failed"))?;
+                self.charger_rom(&octets)
+                    .map_err(|_| (-32602, "Invalid ROM image"))?;
+                hote.reinitialiser();
+                Ok(json!({"loaded": true, "bytes": octets.len()}))
+            }
             _ => Err((-32601, "Method not found")),
         }
     }
 
-    /// Traite un appel `tools/call` sans hook vidéo : `params.name` désigne
-    /// l'outil et `params.arguments` lui est transmis. La donnée produite par
-    /// [`Self::handle_avec_video`] est enveloppée dans un unique bloc de contenu
-    /// textuel MCP ; les codes d'erreur JSON-RPC sont reconduits sans réécriture.
+    /// Traite un appel `tools/call` sans hook vidéo ni chargeur : `params.name`
+    /// désigne l'outil et `params.arguments` lui est transmis. La donnée est
+    /// enveloppée dans un unique bloc de contenu textuel MCP.
     pub fn appel_outil(&mut self, id: Value, parametres: &Value) -> String {
         let mut hote = HoteVideoNul;
-        self.appel_outil_avec_video(id, parametres, &mut hote)
+        let chargeur = ChargeurRomNul;
+        self.appel_outil_avec_video(id, parametres, &mut hote, &chargeur)
     }
 
-    /// Même délégation avec hook vidéo : le nom d'un outil n'est jamais une
-    /// méthode de protocole, donc la requête interne ne peut pas boucler.
+    /// Même délégation avec hook vidéo et chargeur : le nom d'un outil n'est
+    /// jamais une méthode de protocole, donc la requête interne ne peut pas
+    /// boucler. Avec capacité, le chemin commun `handle_avec_chargement` porte
+    /// l'outil ; sans capacité, le repli historique passe par `handle_avec_video`.
     fn appel_outil_avec_video(
         &mut self,
         id: Value,
         parametres: &Value,
         hote: &mut impl HoteVideo,
+        chargeur: &impl ChargeurRom,
     ) -> String {
         let Some(nom) = parametres.get("name").and_then(Value::as_str) else {
             return enveloppe(id, None, Some((-32602, "Invalid params")));
@@ -2512,15 +2597,17 @@ impl McpServer {
             Some(_) => return enveloppe(id, None, Some((-32602, "Invalid params"))),
         };
 
-        // Délégation au même processeur JSON-RPC que l'appel direct : aucun
-        // comportement d'outil ne peut diverger entre les deux voies.
         let demande = serde_json::to_string(&json!({
             "jsonrpc": "2.0",
             "method": nom,
             "params": arguments,
         }))
         .unwrap_or_else(|_| String::from(r#"{"jsonrpc":"2.0"}"#));
-        let brut = self.handle_avec_video(&demande, hote);
+        let brut = if chargeur.present() {
+            self.handle_avec_chargement(&demande, hote, chargeur)
+        } else {
+            self.handle_avec_video(&demande, hote)
+        };
         let Ok(reponse) = serde_json::from_str::<Value>(&brut) else {
             return enveloppe(id, None, Some((-32603, "Internal error")));
         };
@@ -2542,25 +2629,30 @@ impl McpServer {
         )
     }
 
-    /// Traite une requête JSON-RPC 2.0 et renvoie une réponse déterministe.
-    ///
-    /// La réponse conserve `jsonrpc` et l'id de transport de la requête pour
-    /// tous les outils, snapshots inclus : `params.id` est un paramètre
-    /// applicatif qui ne se substitue jamais à l'id de l'enveloppe (§4.2).
-    /// Une méthode inconnue donne `-32601`, sans effet sur l'état. Les
-    /// notifications n'ont pas de réponse : `handle` renvoie alors `""`.
+    /// Traite une requête JSON-RPC 2.0 : le repli sans chargeur emprunte la
+    /// chaîne historique `handle_avec_video`, qui délègue elle-même au point
+    /// d'entrée commun avec un chargeur nul. `handle` renvoie `""` pour une
+    /// notification.
     #[must_use]
     pub fn handle(&mut self, request: &str) -> String {
         let mut hote = HoteVideoNul;
-        self.handle_avec_video(request, &mut hote)
+        let chargeur = ChargeurRomNul;
+        if chargeur.present() {
+            self.handle_avec_chargement(request, &mut hote, &chargeur)
+        } else {
+            self.handle_avec_video(request, &mut hote)
+        }
     }
 
     /// Dispatch JSON-RPC avec hook vidéo : les outils de capture atteignent
     /// l'hôte, tous les autres conservent leur comportement historique.
     /// `tools/call` reconstruit une requête d'outil (jamais une méthode de
-    /// protocole) : la délégation ne peut pas s'auto-alimenter.
+    /// protocole) : la délégation ne peut pas s'auto-alimenter. Le chargement
+    /// d'image, sans capacité ici, est confié au point d'entrée commun avec un
+    /// chargeur nul : il répond `-32601` sans effet de bord.
     #[must_use]
     pub fn handle_avec_video(&mut self, request: &str, hote: &mut impl HoteVideo) -> String {
+        let chargeur = ChargeurRomNul;
         let Ok(valeur) = serde_json::from_str::<Value>(request) else {
             return enveloppe(Value::Null, None, Some((-32700, "Parse error")));
         };
@@ -2577,9 +2669,50 @@ impl McpServer {
             "notifications/initialized" => String::new(),
             "initialize" => enveloppe(id, Some(protocole_initialise(&parametres)), None),
             "ping" => enveloppe(id, Some(json!({})), None),
+            "load_rom" => self.handle_avec_chargement(request, hote, &chargeur),
             "tools/list" => enveloppe(id, Some(json!({"tools": catalogue_outils()})), None),
-            "tools/call" => self.appel_outil_avec_video(id, &parametres, hote),
-            _ => match self.outil(methode, &parametres, hote) {
+            "tools/call" => self.appel_outil_avec_video(id, &parametres, hote, &chargeur),
+            _ => match self.outil(methode, &parametres, hote, &chargeur) {
+                Ok(donnees) => enveloppe(id, Some(donnees), None),
+                Err((code, message)) => enveloppe(id, None, Some((code, message))),
+            },
+        }
+    }
+
+    /// Dispatch JSON-RPC avec hook vidéo et chargeur : `tools/list` publie le
+    /// catalogue conditionné, `tools/call` reconstruit une requête d'outil
+    /// (jamais une méthode de protocole) : la délégation ne peut pas s'auto-
+    /// alimenter. Le chargeur nul interdit `load_rom` sans effet de bord.
+    #[must_use]
+    pub fn handle_avec_chargement(
+        &mut self,
+        requete: &str,
+        hote: &mut impl HoteVideo,
+        chargeur: &impl ChargeurRom,
+    ) -> String {
+        let Ok(valeur) = serde_json::from_str::<Value>(requete) else {
+            return enveloppe(Value::Null, None, Some((-32700, "Parse error")));
+        };
+        let id = valeur.get("id").cloned().unwrap_or(Value::Null);
+        let Some(methode) = valeur.get("method").and_then(Value::as_str) else {
+            return enveloppe(id, None, Some((-32600, "Invalid Request")));
+        };
+        let parametres = valeur
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+
+        match methode {
+            "notifications/initialized" => String::new(),
+            "initialize" => enveloppe(id, Some(protocole_initialise(&parametres)), None),
+            "ping" => enveloppe(id, Some(json!({})), None),
+            "tools/list" => enveloppe(
+                id,
+                Some(json!({"tools": catalogue_outils_avec(chargeur.present())})),
+                None,
+            ),
+            "tools/call" => self.appel_outil_avec_video(id, &parametres, hote, chargeur),
+            _ => match self.outil(methode, &parametres, hote, chargeur) {
                 Ok(donnees) => enveloppe(id, Some(donnees), None),
                 Err((code, message)) => enveloppe(id, None, Some((code, message))),
             },
@@ -2611,17 +2744,31 @@ pub fn run_io(
     rom: &[u8],
 ) -> i32 {
     let mut hote = HoteVideoNul;
-    run_io_avec_video(entree, sortie, err, rom, &mut hote)
+    let chargeur = ChargeurRomNul;
+    run_io_avec_chargement(entree, sortie, err, rom, &mut hote, &chargeur)
 }
 
-/// Boucle stdio avec hook vidéo hôte : voir [`run_io`] pour le contrat de
-/// transport. `sortie` reste réservée au protocole ; le hook n'y écrit pas.
+/// Boucle stdio avec hook vidéo hôte et sans chargeur : voir [`run_io`].
 pub fn run_io_avec_video(
     entree: &mut dyn Read,
     sortie: &mut dyn Write,
     err: &mut dyn Write,
     rom: &[u8],
     hote: &mut impl HoteVideo,
+) -> i32 {
+    let chargeur = ChargeurRomNul;
+    run_io_avec_chargement(entree, sortie, err, rom, hote, &chargeur)
+}
+
+/// Boucle stdio avec hook vidéo et chargeur : point d'entrée additionnel qui
+/// rend `load_rom` exécutable. Le chargeur nul conserve le repli sans capacité.
+pub fn run_io_avec_chargement(
+    entree: &mut dyn Read,
+    sortie: &mut dyn Write,
+    err: &mut dyn Write,
+    rom: &[u8],
+    hote: &mut impl HoteVideo,
+    chargeur: &impl ChargeurRom,
 ) -> i32 {
     let mut serveur = McpServer::new();
     if let Err(cause) = serveur.charger_rom(rom) {
@@ -2642,7 +2789,7 @@ pub fn run_io_avec_video(
                 continue;
             }
         };
-        let reponse = serveur.handle_avec_video(&texte, hote);
+        let reponse = serveur.handle_avec_chargement(&texte, hote, chargeur);
         if reponse.is_empty() {
             continue;
         }
