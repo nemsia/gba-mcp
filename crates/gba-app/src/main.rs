@@ -2,10 +2,11 @@
 //!
 //! Enveloppe mince, calquée sur `gba-cli` : cette enveloppe parse les
 //! arguments, lit l'image ROM puis délègue **tout** le protocole et
-//! l'émulation à `gba_mcp::run_io`. Il n'y a ici ni logique d'émulation ni
-//! gestion de requêtes JSON-RPC.
+//! l'émulation à `gba_mcp::run_io_avec_video`, avec un hôte vidéo qui possède
+//! le PPU et l'encodeur PNG. Il n'y a ici ni logique d'émulation ni gestion
+//! de requêtes JSON-RPC.
 //!
-//! `stdout` est réservé aux seules réponses du protocole émises par `run_io`.
+//! `stdout` est réservé aux seules réponses du protocole émises par la boucle.
 //! L'aide explicite est écrite sur `stdout` en dehors d'une session MCP, et
 //! tous les diagnostics (arguments invalides, ROM illisible) vont sur
 //! `stderr`. Aucune macro d'affichage sur `stdout` n'est utilisée ici.
@@ -105,7 +106,8 @@ fn servir(chemin: &str) -> i32 {
     let err_stderr = io::stderr();
     let mut err = err_stderr.lock();
 
-    let code = gba_mcp::run_io(&mut entree, &mut sortie, &mut err, &rom);
+    let mut hote = gba_app::HoteMcpVideo::new();
+    let code = gba_mcp::run_io_avec_video(&mut entree, &mut sortie, &mut err, &rom, &mut hote);
     if let Err(cause) = sortie.flush() {
         signaler(&format!(
             "ERREUR : écriture de la réponse impossible : {cause}"

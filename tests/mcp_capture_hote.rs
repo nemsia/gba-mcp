@@ -354,7 +354,6 @@ fn verifie_hote_app_et_frontiere_video() {
 /// Contrat d'implémentation : rouge tant que la surface vidéo n'existe pas.
 /// Seul l'attribut `#[ignore = "WIP"]` sera retiré à la livraison.
 #[test]
-#[ignore = "WIP"]
 fn contrats_capture_video_hote() {
     verifie_trait_hote_video();
     verifie_points_entree_video();
