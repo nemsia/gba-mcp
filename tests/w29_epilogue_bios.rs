@@ -293,7 +293,6 @@ fn instruction_sans_epilogue(marqueur: &str, code: &str, contexte: &str) {
 /// Sonde unique — inspection de la structure de l'épilogue BIOS. Rouge sur le
 /// code livré : aucun identifiant d'épilogue n'y est déclaré.
 #[test]
-#[ignore = "WIP"]
 fn structure_epilogue_bios_sans_valeur_chiffree() {
     // Garde de non-calage — jouée en premier, y compris sur le RED.
     let source_contrat = sans_commentaires(&lire(file!()));

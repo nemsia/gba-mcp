@@ -69,6 +69,52 @@ const SURCOUT_CHEMIN_REEL: u64 = 2 + 7 + 1 + 3 + 1 + 2;
 /// d'exécution (protection BIOS — ADR-004 §2).
 const BIOS_EXEC_LIMIT: u32 = 0x4000;
 
+/// **Adresse de reprise BIOS — `Halt` (SWI 02h)** (W28) : instruction BIOS
+/// non exécutée au moment où l'IRQ est levée par l'écriture `HALTCNT` en
+/// `0x1B0`, que le `subs pc, lr, #4` du stub doit ré-exécuter. Sources :
+/// GBATEK « BIOS Halt Functions » / « BIOS Interrupt handling », BIOS
+/// officielle `0x1AC … 0x1B4 bx lr`, `hle-bios.s::Halt`. Ce n'est **pas**
+/// l'appelant ROM du SWI ; aucune valeur de suite n'intervient ici.
+const REPRISE_BIOS_HALT: u32 = 0x0000_01B4;
+
+/// **Adresse de reprise BIOS — `IntrWait`/`VBlankIntrWait` (SWI 04h/05h)**
+/// (W28) : `0x348 bl 0x358` de la boucle de la BIOS officielle, interrompue
+/// à l'écriture `HALTCNT` en `0x344` (GBATEK : `VBlankIntrWait` pose
+/// `r0=1, r1=1` puis exécute `IntrWait`). Sources : GBATEK « BIOS Functions
+/// → IntrWait/VBlankIntrWait », BIOS officielle `0x330 … 0x354`,
+/// `hle-bios.s::IntrWait`.
+const REPRISE_BIOS_INTR_WAIT: u32 = 0x0000_0348;
+
+/// **Épilogue BIOS — file commune `0x170…0x184`** (W29) : `pop {r2,lr}`
+/// (`LDM nS+1N+1I`, n=2), `mov ip,#0xd3` (`ALU 1S`), `msr cpsr_fc,ip`
+/// (`MSR 1S`), `ldm sp!,{fp}` (`LDM`, n=1), `msr spsr_fc,fp` (`MSR 1S`),
+/// `pop {fp,ip,lr}` (`LDM`, n=3). Sources : GBATEK « ARM Instruction Summary »
+/// et « ARM CPU Instruction Cycle Times », région BIOS `1/1/1` (GBATEK
+/// « Address Bus Width and CPU Read/Write Access Widths »), désassemblage de
+/// la BIOS officielle épinglée et `hle-bios.s::swiBase` L57-61. Durée
+/// dérivée instruction par instruction : `4 + 1 + 1 + 3 + 1 + 5`.
+const EPILOGUE_BIOS_QUEUE_COMMUNE: u64 = 4 + 1 + 1 + 3 + 1 + 5;
+
+/// **Épilogue BIOS — `Halt` (SWI 02h), `0x1B4 bx lr`** (W29) : `BX 2S+1N`
+/// évalué en région BIOS `1/1/1` = `2 + 1`. C'est l'instruction non exécutée
+/// au moment de l'écriture `HALTCNT` en `0x1B0` — voir [`REPRISE_BIOS_HALT`].
+/// Sources : GBATEK « ARM Instruction Summary », « BIOS Halt Functions » et
+/// « BIOS Interrupt handling », BIOS officielle épinglée `0x1AC…0x1B4`,
+/// `hle-bios.s::Halt`, `arm.c::ARMRaiseIRQ` (épinglé).
+const EPILOGUE_BIOS_HALT: u64 = 2 + 1;
+
+/// **Épilogue BIOS — `IntrWait`/`VBlankIntrWait` (SWI 04h/05h),
+/// `0x348…0x354`** (W29) : `BL 2S+1N`, `mov` (`ALU 1S`), `strb`/`strb`
+/// (`STR 2N`, I/O `1/1/1`), `ldrh` (`LDR 1S+1N+1I`, I/O), `ands`/`eorne`
+/// (`ALU 1S`), `strhne` pris (`STRH 2N`), `bx` (×2, `BX 2S+1N`), `beq` non
+/// pris (`cond=false 1S`), `pop {r4,lr}` (`LDM`, n=2). Sources : GBATEK
+/// « ARM Instruction Summary », « ARM CPU Instruction Cycle Times » et
+/// « BIOS Functions → IntrWait/VBlankIntrWait », BIOS `1/1/1` et I/O `1/1/1`
+/// (GBATEK « Address Bus Width… »), BIOS officielle épinglée `0x330…0x354`,
+/// `hle-bios.s::IntrWait`, `bios.c::IntrWait` (épinglé). La branche
+/// « re-halte » (`beq` pris) n'est pas observée et n'est pas facturée ici.
+const EPILOGUE_BIOS_INTR_WAIT: u64 = 3 + 1 + 2 + 3 + 1 + 1 + 2 + 2 + 3 + 1 + 4 + 3;
+
 /// *Interrupt Check Flag* du BIOS (GBATEK, `IntrWait`/`VBlankIntrWait`) —
 /// miroir documenté `03FFFFF8h` : l'IWRAM est masquée sur `addr & 0x7FFF`
 /// (`gba-mem`, `locate`), les deux adresses tombent donc au même octet.
@@ -1703,6 +1749,9 @@ impl<B: Bus> Cpu<B> {
         // Cycles d'attente fast-forward éventuels (S2-07) : inclus dans le
         // total retourné ci-dessous.
         let mut attente = 0_u64;
+        // W29 : nombre de fenêtres IRQ réellement revenues à l'adresse de
+        // reprise BIOS ; l'épilogue n'est facturé que pour ces chemins-là.
+        let mut fenetres_bios = 0_u64;
         // `biosStall` des SWI mathématiques (S2-18 lot B) — cf. doc ci-dessus.
         let mut stall = 0_u64;
         // Waitstates de `bus_copy`, mesurés sous contexte BIOS (S2-18 lot B).
@@ -1723,9 +1772,10 @@ impl<B: Bus> Cpu<B> {
                     && self.bus.irq_dispatchable()
                     && !self.registers.flag(FLAG_I)
                 {
-                    attente = attente.saturating_add(
-                        self.fenetre_irq_halt(BORNE_ATTENTE_SWI.saturating_sub(attente)),
-                    );
+                    attente = attente.saturating_add(self.fenetre_irq_halt(
+                        BORNE_ATTENTE_SWI.saturating_sub(attente),
+                        &mut fenetres_bios,
+                    ));
                 }
             }
             // IntrWait (0x04) : `r0` = 0 (ancien drapeau) / 1 (discard),
@@ -1733,11 +1783,11 @@ impl<B: Bus> Cpu<B> {
             0x04 => {
                 let nouveau = self.registers.get(0).unwrap_or(0) != 0;
                 let masque = self.registers.get(1).unwrap_or(0);
-                attente = self.hle_intr_wait(nouveau, masque);
+                attente = self.hle_intr_wait_suivi(nouveau, masque, &mut fenetres_bios);
             }
             // VBlankIntrWait (0x05) ≡ IntrWait(1, 1) (GBATEK).
             0x05 => {
-                attente = self.hle_intr_wait(true, 1);
+                attente = self.hle_intr_wait_suivi(true, 1, &mut fenetres_bios);
             }
             // Div : r0 = r0 / r1, r1 = r0 % r1, r3 = |quotient| (GBATEK).
             0x06 => {
@@ -1851,6 +1901,23 @@ impl<B: Bus> Cpu<B> {
         } else {
             BASE_HLE_SWI
         };
+        // Épilogue BIOS (W29) — terme distinct, ajouté **après** la fermeture
+        // de la fenêtre IRQ (`exit_nested_execution` dans
+        // `execution_imbriquee`) et après `note_swi` ci-dessus. Il ne
+        // s'applique qu'aux fenêtres réellement revenues au PC de reprise
+        // BIOS ; le repli `simule` (sans dispatcher ou à la garde de
+        // profondeur) n'exécute aucune instruction de cet épilogue.
+        // `fixe`, `refill_retour` et `note_swi` ne reçoivent aucun cycle
+        // nouveau : les 15 cycles du `movs pc,lr` final y sont déjà portés
+        // une seule fois par `1 + 2 + refill_retour`.
+        let epilogue = match number {
+            0x02 => fenetres_bios
+                .saturating_mul(EPILOGUE_BIOS_HALT.saturating_add(EPILOGUE_BIOS_QUEUE_COMMUNE)),
+            0x04 | 0x05 => fenetres_bios.saturating_mul(
+                EPILOGUE_BIOS_INTR_WAIT.saturating_add(EPILOGUE_BIOS_QUEUE_COMMUNE),
+            ),
+            _ => 0,
+        };
         // Corps HLE : coût fixe + `N16` (prologue) + refill de retour
         // `movs pc, lr` + `biosStall` + copie, **plus** le fast-forward
         // d'attente S2-07 et les cycles de la fenêtre imbriquée éventuelle
@@ -1866,6 +1933,7 @@ impl<B: Bus> Cpu<B> {
             .saturating_add(stall)
             .saturating_add(copie)
             .saturating_add(attente)
+            .saturating_add(epilogue)
     }
 
     /// `activeNonseqCycles16` (**N16**) de la région d'exécution `fetch` —
@@ -1981,13 +2049,15 @@ impl<B: Bus> Cpu<B> {
     /// dispatcher est présent, la chaîne complète s'exécute : vecteur
     /// [`IrqWindow::vector`], stub, `IntrMain` de la ROM, handler
     /// utilisateur, retour `subs pc, lr, #4`.
-    fn fenetre_irq_halt(&mut self, budget: u64) -> u64 {
+    fn fenetre_irq_halt(&mut self, budget: u64, fenetres_bios: &mut u64) -> u64 {
         let fenetre: IrqWindow = self.bus.irq_window();
         if self.bus.read32(fenetre.handler_pointer) == 0 {
             self.simule_dispatch_irq();
             return 0;
         }
-        self.execution_imbriquee(budget)
+        // Halt (02h) : la reprise BIOS est celle de `Halt`, pas l'appelant
+        // du SWI (GBATEK / BIOS officielle, cf. `REPRISE_BIOS_HALT`).
+        self.execution_imbriquee(budget, REPRISE_BIOS_HALT, fenetres_bios)
     }
 
     /// HLE `IntrWait` (0x04) / `VBlankIntrWait` (0x05 ≡ `IntrWait(1, 1)`) —
@@ -2015,7 +2085,15 @@ impl<B: Bus> Cpu<B> {
     ///
     /// Bornée à [`BORNE_ATTENTE_SWI`] **y compris les cycles de la fenêtre**
     /// (anti-hang).
+    /// Variante de test de [`Cpu::hle_intr_wait_suivi`] : aucun fenêtre
+    /// d'épilogue n'est attendue par les sondes unitaires de ce module.
+    #[cfg(test)]
     fn hle_intr_wait(&mut self, nouveau: bool, masque: u32) -> u64 {
+        let mut fenetres_bios = 0_u64;
+        self.hle_intr_wait_suivi(nouveau, masque, &mut fenetres_bios)
+    }
+
+    fn hle_intr_wait_suivi(&mut self, nouveau: bool, masque: u32, fenetres_bios: &mut u64) -> u64 {
         // r0 = 1 : les anciens bits du drapeau sont écartés avant d'attendre.
         let drapeau = self.bus.read32(DRAPEAU_INTERRUPTION);
         if nouveau {
@@ -2048,7 +2126,11 @@ impl<B: Bus> Cpu<B> {
                 // `PROFONDEUR_MAX_IMBRIQUEE`, `execution_imbriquee` ne
                 // rouvre pas de fenêtre et réplique le dispatch à la place
                 // (repli `simule` — voir la tête de la fonction).
-                let fenetre = self.execution_imbriquee(BORNE_ATTENTE_SWI.saturating_sub(attente));
+                let fenetre = self.execution_imbriquee(
+                    BORNE_ATTENTE_SWI.saturating_sub(attente),
+                    REPRISE_BIOS_INTR_WAIT,
+                    fenetres_bios,
+                );
                 attente = attente.saturating_add(fenetre);
                 continue;
             }
@@ -2117,7 +2199,40 @@ impl<B: Bus> Cpu<B> {
     /// fenêtre n'est **pas** ouverte et le dispatch est répliqué (repli
     /// `simule`, voir la garde en tête de fonction) : la pile native reste
     /// bornée quoi que fasse le ROM.
-    fn execution_imbriquee(&mut self, budget: u64) -> u64 {
+    ///
+    /// **`pc_reprise_bios`** (W28) : adresse BIOS de la routine interrompue,
+    /// transmise explicitement par le site d'appel selon la famille de SWI
+    /// (GBATEK « BIOS Halt Functions » / « IntrWait », BIOS officielle et
+    /// `hle-bios.s::Halt`/`::IntrWait`). Elle remplace le PC appelant comme
+    /// cible du `subs pc, lr, #4` du stub — voir [`REPRISE_BIOS_HALT`] et
+    /// [`REPRISE_BIOS_INTR_WAIT`]. Le PC appelant reste restauré à la
+    /// fermeture de la fenêtre.
+    /// **Épilogue BIOS** du retour d'IRQ (W28) : point de passage final du
+    /// chemin `0x1B4 → 0x170 … 0x188 movs pc,lr` (resp. `0x348 → 0x358 …
+    /// 0x188`), d'après GBATEK « BIOS Interrupt handling », la BIOS
+    /// officielle et `hle-bios.s::swiBase`. Le HLE ne l'exécute pas
+    /// instruction par instruction (la région BIOS du bus ne contient que
+    /// le stub `0x128…0x13C`) : il restaure ici le CPSR de l'appelant, et
+    /// [`Cpu::execution_imbriquee`] rend la main au caller.
+    ///
+    /// Les 15 cycles du `movs pc,lr` final (`0x188`) sont déjà portés par la
+    /// comptabilité **existante** de [`Cpu::exec_swi`]
+    /// (`1 + 2 + refill_retour`) : ce terme n'est pas doublé. Les cycles des
+    /// instructions BIOS qui précèdent ce retour sont dérivés instruction
+    /// par instruction depuis GBATEK et les waitstates (W29) et facturés par
+    /// le terme distinct `epilogue` de [`Cpu::exec_swi`], **uniquement** quand
+    /// la fenêtre est réellement revenue à `pc_reprise_bios` — jamais une
+    /// valeur calée sur un total ni une suite.
+    fn epilogue_bios(&mut self, cpsr_externe: u32) {
+        self.registers.set_cpsr(cpsr_externe);
+    }
+
+    fn execution_imbriquee(
+        &mut self,
+        budget: u64,
+        pc_reprise_bios: u32,
+        fenetres_bios: &mut u64,
+    ) -> u64 {
         // Garde de profondeur (audit PR #44, risque n°1) : au-delà du
         // plafond, on **n'ouvre pas** de nouvelle fenêtre — chaque niveau
         // recevant un budget quasi neuf, la pile native (cadres d'exécution
@@ -2140,6 +2255,8 @@ impl<B: Bus> Cpu<B> {
         let prefetch_externe = self.prefetch;
         let cycles_avant = self.cycles;
         let cpsr_externe = self.registers.cpsr();
+        // PC appelant (juste après le SWI) : point de retour HLE, restauré
+        // à la fermeture — distinct du PC de reprise BIOS ci-dessous.
         let pc_retour = self.registers.pc();
         // Points de passage matériels (ADR-009) : le vecteur d'entrée est
         // fourni par le bus, pas encodé dans l'exécuteur.
@@ -2154,15 +2271,20 @@ impl<B: Bus> Cpu<B> {
         //    → `ARMWritePC` = `2 + N + S` = 2 sur le BIOS interne (tables
         //    `0`/`0`, S2-18 lot A : entrée 3 → 2), avancé ici comme le
         //    ferait le pas d'exception.
-        self.enter_irq(pc_retour, desc.vector);
+        // W28 : `LR_irq = pc_reprise + 4` — règle ARM7TDMI inchangée
+        // ([`Cpu::enter_irq`]) — pour que le `subs pc, lr, #4` du stub
+        // ré-exécute l'instruction BIOS interrompue, non l'appelant ROM.
+        self.enter_irq(pc_reprise_bios, desc.vector);
         let entree = self.bus.branch_refill_cycles(desc.vector, false);
         self.bus.tick(entree);
         self.cycles = self.cycles.saturating_add(entree);
 
-        // 2. Exécution réelle, jusqu'au retour `subs pc, lr, #4` (PC =
-        //    pc_retour) ou au budget.
+        // 2. Exécution réelle, jusqu'au retour `subs pc, lr, #4` vers la
+        //    reprise BIOS (`pc_reprise_bios`) ou au budget. Le HLE ne
+        //    poursuit pas dans la région BIOS : l'épilogue est pris en
+        //    charge par la comptabilité existante de [`Cpu::exec_swi`].
         let mut fenetre = entree;
-        while self.registers.pc() != pc_retour && fenetre < budget {
+        while self.registers.pc() != pc_reprise_bios && fenetre < budget {
             let pas = self.step_instruction();
             if pas == 0 {
                 break; // stub/instruction non rendue : jamais de boucle infinie
@@ -2177,13 +2299,25 @@ impl<B: Bus> Cpu<B> {
         // (état transitoire, cf. `Cpu::profondeur_imbriquee`).
         self.profondeur_imbriquee = self.profondeur_imbriquee.saturating_sub(1);
 
-        // Repli déterministe (zéro panique) : le handler n'est jamais
-        // revenu (vecteur invalide, budget atteint) — contexte d'origine
-        // restauré pour que la suite du programme reste cohérente.
-        if self.registers.pc() != pc_retour {
-            self.registers.set_cpsr(cpsr_externe);
-            self.set_pc(pc_retour);
+        // Repli déterministe (zéro panique) : la reprise BIOS n'a pas été
+        // atteinte (vecteur invalide, budget atteint) — le CPSR d'origine
+        // est restauré par l'épilogue ; sur le chemin nominal, le `subs pc,
+        // lr, #4` l'avait déjà restauré depuis le SPSR.
+        if self.registers.pc() != pc_reprise_bios {
+            self.epilogue_bios(cpsr_externe);
+        } else {
+            // W29 : la fenêtre est revenue à l'instruction BIOS interrompue
+            // (`0x1B4` ou `0x348`) : elle a réellement traversé l'épilogue
+            // d'entrée de la routine, dont les cycles sont facturés une
+            // fois par le terme distinct `epilogue` de `exec_swi`. Le repli
+            // `simule` et la borne de profondeur ne passent pas ici.
+            let compte = *fenetres_bios;
+            *fenetres_bios = compte.saturating_add(1);
         }
+        // Épilogue BIOS du HLE : la reprise BIOS n'est qu'un point de
+        // passage interne — le PC appelant est restauré à la fermeture,
+        // sans laisser le CPU dans la région BIOS (W28).
+        self.set_pc(pc_retour);
 
         // 4. Comptabilité : le compteur CPU est remis à l'état d'entrée —
         //    les cycles imbriqués sont facturés **une seule fois**, par le
@@ -3178,7 +3312,9 @@ mod tests {
 
         // 1. Plafond atteint : repli `simule`, AUCUNE fenêtre ouverte.
         let mut bloque = preparer(PROFONDEUR_MAX_IMBRIQUEE);
-        let cycles = bloque.execution_imbriquee(BORNE_ATTENTE_SWI);
+        let mut fenetres_bios = 0_u64;
+        let cycles =
+            bloque.execution_imbriquee(BORNE_ATTENTE_SWI, REPRISE_BIOS_HALT, &mut fenetres_bios);
         assert_eq!(
             cycles, 0,
             "repli : réveil déjà présent, aucun cycle de fenêtre facturé"
@@ -3202,7 +3338,8 @@ mod tests {
         //    stricte) et le compteur transitoire revient exactement à la
         //    profondeur d'entrée — aucun créneau entre les deux.
         let mut libre = preparer(PROFONDEUR_MAX_IMBRIQUEE - 1);
-        let _ = libre.execution_imbriquee(64);
+        let mut fenetres_bios = 0_u64;
+        let _ = libre.execution_imbriquee(64, REPRISE_BIOS_HALT, &mut fenetres_bios);
         assert_eq!(
             libre.bus.fenetres, 1,
             "fenêtre ouverte sous le plafond (une seule ouverture)"
@@ -3217,7 +3354,8 @@ mod tests {
         // 3. Depuis zéro (le cas réel : aucune fenêtre ouverte au repos),
         //    la paire ouverture/fermeture retombe bien à zéro.
         let mut frais = preparer(0);
-        let _ = frais.execution_imbriquee(64);
+        let mut fenetres_bios = 0_u64;
+        let _ = frais.execution_imbriquee(64, REPRISE_BIOS_HALT, &mut fenetres_bios);
         assert_eq!(
             frais.profondeur_imbriquee, 0,
             "compteur transitoire retombé à zéro à la fermeture"
