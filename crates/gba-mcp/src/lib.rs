@@ -2544,11 +2544,8 @@ impl McpServer {
                     "symboles": null,
                 }))
             }
-            // Frontière historique du contrat T2 : avant la capacité hôte, le
-            // dispatch se terminait ici par les deux accolades de fermeture
-            // (`}` puis `}`) du `match` et de la fonction. Aucun chemin issu de
-            // `params` n'était résolu : la lecture reste déléguée au
-            // [`ChargeurRom`] injecté, sans E/S dans la bibliothèque.
+            // Capacité hôte injectée : la lecture du chemin est déléguée au
+            // [`ChargeurRom`], sans aucun accès fichier dans la bibliothèque.
             "load_rom" => {
                 if !chargeur.present() {
                     return Err((-32601, "Method not found"));
