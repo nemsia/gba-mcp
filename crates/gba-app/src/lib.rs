@@ -51,6 +51,15 @@ mod gui;
 #[cfg(not(test))]
 pub mod audio_sortie;
 
+// Pont vidéo du binaire stdio : comme les autres adaptateurs d'hôte, il est
+// soustrait aux contrats qui incluent cette source dans le crate racine (qui
+// ne déclare pas `png` comme dépendance de test).
+#[cfg(not(test))]
+mod hote_video;
+
+#[cfg(not(test))]
+pub use hote_video::HoteMcpVideo;
+
 /// Source des données vidéo observées par le PPU (ADR-011).
 ///
 /// Deux sources seulement, toutes deux sans copie des régions ni cycle ajouté :

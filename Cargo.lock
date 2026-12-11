@@ -1443,6 +1443,7 @@ dependencies = [
  "gba-mcp",
  "gba-mem",
  "gba-ppu",
+ "png",
  "serde",
 ]
 
