@@ -207,9 +207,12 @@ fn verifie_capture_depuis_le_framebuffer_hote() {
         "gba-mcp ne doit pas dépendre de gba-ppu : l'observation reste côté hôte"
     );
     assert!(
-        !manifeste_mcp.contains("png") && !manifeste_app.contains("png"),
-        "aucune dépendance png ne doit être ajoutée : l'encodage reste RGB555 brut"
+        !manifeste_mcp.contains("png"),
+        "gba-mcp ne dépend pas de png : l'encodage reste chez l'hôte (png dans gba-app : {})",
+        manifeste_app.contains("png")
     );
+    // `gba-app` peut déclarer `png` pour la capture hébergée (Option B) ;
+    // sa présence n'est pas exigée ici (la branche TDD doit rester verte sur `main`).
 }
 
 /// `get_video_state` doit décoder l'OAM (attributs puis champs) au lieu de
