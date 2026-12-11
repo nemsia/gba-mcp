@@ -19,6 +19,8 @@ La branche `main` est **protégée** (aucun commit direct autorisé). Chaque tâ
 > contrôle que `feat/*`, `fix/*` et `integ/*` — aucun garde-fou automatisé sur
 > les autres préfixes, la revue humaine fait foi.
 
+> **Emplacement des worktrees :** tout worktree créé par l'orchestrateur — ticket, contrats ou intégration — est matérialisé sous `<racine-du-dépôt>/.worktree/<nom>` (répertoire ignoré par git), jamais sous un répertoire temporaire du système. Le nom est court et sans espace, par exemple `.worktree/test-w34-app-suite`, `.worktree/devmedia-w34-reset` ou `.worktree/integ-w34`. Cette convention s'applique aussi aux chemins transmis aux sous-agents et aux journaux de preuve écrits dans le worktree.
+
 ---
 
 ## 2. Convention des messages de commit (Conventional Commits)

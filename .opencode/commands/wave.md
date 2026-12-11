@@ -24,6 +24,9 @@ sur `main`.
   périmètres disjoints.
 - `git fetch origin`, arbre propre, ROMs du verdict présentes, `.opencode/agents/`
   et `AGENTS.md` présents dans le worktree. Échec → arrêt, sans contournement.
+- Chaque worktree de la vague (contrats, intégration, ticket) est créé sous
+  `<racine-du-dépôt>/.worktree/<nom>` (répertoire ignoré par git), jamais sous un
+  répertoire temporaire du système ; ce chemin est celui transmis aux sous-agents.
 
 ## 2. PR A — cadrage et contrats TDD
 
