@@ -132,7 +132,9 @@ fn le_masque_cpsr_i_empeche_l_entree() {
     let mut rom = vec![0_u8; gba_core::GBA_HEADER_SIZE];
     rom[0..4].copy_from_slice(&0xEAFF_FFFEu32.to_le_bytes()); // b .
     assert_eq!(cpu.load_rom(&rom), Ok(()));
-    // CPSR.I reste posé (état de réinitialisation) : pas d'entrée.
+    // Le test pose explicitement CPSR.I pour vérifier le masque,
+    // indépendamment de l'état CPSR laissé par le BIOS à l'entrée du cartouche.
+    cpu.registers_mut().set_flag(FLAG_I, true);
     for _ in 0..250_000 {
         cpu.step_instruction();
     }
