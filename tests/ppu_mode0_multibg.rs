@@ -275,7 +275,6 @@ fn exploite_bits_8_a_11(source: &str) -> bool {
 /// doit être composité devant le fond principal, et BG0 doit rester visible
 /// là où le HUD est transparent. Le cas BG0 seul reste valide.
 #[test]
-#[ignore = "WIP"]
 fn hud_bg2_de_priorite_basse_est_composite_sur_bg0() {
     let mut bus = initialiser_bus();
     // BG0 : priorité 1, bloc de tuiles 0, bloc de carte 0 ; dots 1,1 puis 0.
@@ -336,7 +335,6 @@ fn hud_bg2_de_priorite_basse_est_composite_sur_bg0() {
 /// À priorité égale, l'indice de fond le plus bas gagne ; un OBJ est devant le
 /// fond à priorité égale, mais derrière un fond de priorité plus basse.
 #[test]
-#[ignore = "WIP"]
 fn egalite_priorite_et_insertion_des_obj_selon_priorite() {
     let mut bus = initialiser_bus();
     // BG0 est écrit mais désactivé dans DISPCNT : il ne doit pas être rendu.
