@@ -229,6 +229,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `gbatek_multiply_cases.rs` | GREEN (1 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
 | `mcp_breakpoints.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_capture_alias.rs` | GREEN (2 passed, 0 ignored) |
 | `mcp_capture_hote.rs` | GREEN (2 passed, 0 ignored) |
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
 | `mcp_frame_execution.rs` | GREEN (1 passed, 0 ignored) |
@@ -241,6 +242,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mcp_server.rs` | GREEN (10 passed, 0 ignored) |
 | `mcp_stdio_transport.rs` | GREEN (1 passed, 0 ignored) |
 | `mcp_step_execution.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_tap_bg_tile.rs` | GREEN (2 passed, 0 ignored) |
 | `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
@@ -264,6 +266,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mem_timers.rs` | GREEN (9 passed, 0 ignored) |
 | `mem_waitstates.rs` | GREEN (8 passed, 0 ignored) |
 | `ppu_mode0.rs` | GREEN (4 passed, 0 ignored) |
+| `ppu_mode0_multibg.rs` | GREEN (2 passed, 0 ignored) |
 | `ppu_mode3.rs` | GREEN (3 passed, 0 ignored) |
 | `ppu_sprites.rs` | GREEN (7 passed, 0 ignored) |
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
