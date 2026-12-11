@@ -320,7 +320,6 @@ fn verifie_anti_calage(code: &str, messages: &mut Vec<String>, prefixe: &str) {
 
 /// Sonde RED 1 — surface statique (bibliothèque + politique de l'hôte).
 #[test]
-#[ignore = "WIP"]
 fn surface_chargement_rom_est_contractuelle_sans_es_dans_la_bibliotheque() {
     let code = sans_commentaires(&lire(SERVEUR));
     let hote = sans_commentaires(&lire(HOTE));
@@ -679,7 +678,6 @@ fn keyinput(serveur: &mut McpServer) -> u16 {
 
 /// Sonde RED 2 — comportement runtime du reset après changement d'image.
 #[test]
-#[ignore = "WIP"]
 fn charger_rom_reinitialise_session_machine_et_snapshots_nommes() {
     let mut messages = Vec::new();
     let premiere = image(0xC3);

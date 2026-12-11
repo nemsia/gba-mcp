@@ -234,6 +234,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
 | `mcp_frame_execution.rs` | GREEN (1 passed, 0 ignored) |
 | `mcp_keypad_bus.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_load_rom.rs` | GREEN (2 passed, 0 ignored) |
 | `mcp_memory_and_rom.rs` | GREEN (1 passed, 0 ignored) |
 | `mcp_observation.rs` | GREEN (1 passed, 0 ignored) |
 | `mcp_panic_detection.rs` | GREEN (1 passed, 0 ignored) |
@@ -331,7 +332,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | Memory tests | 1552/1552 | 1552/1552 |
 | I/O read tests | 130/130 | 130/130 |
 | Timing tests | 1587/2020 | 1587/2020 |
-| Timer count-up tests | 450/936 | 495/936 |
+| Timer count-up tests | 495/936 | 495/936 |
 | Timer IRQ tests | 71/90 | 71/90 |
 | Shifter tests | 140/140 | 140/140 |
 | Carry tests | 93/93 | 93/93 |
@@ -342,9 +343,9 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | SIO timing tests | 0/4 | 0/4 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 6028/6998 | 6073/6998 |
+| **TOTAL** | 6073/6998 | 6073/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 ff8d4916addcc31ebd8584dfe2fa0581ae548078c6790a5a685b61f497bb3c02 -->
+<!-- VERDICT:SHA256 25b0924fd66cc66deb0eb2e86cf0efaf2941556b7c2c79f09d44e2d50f85850f -->
 
 <!-- LEDGER:END -->
