@@ -47,7 +47,10 @@ ou **`@dev-mcp`**. Le protocole complet est dans `docs/AGENTS.md`
 ### 3.1. Worktree et branche conforme
 
 - Branche `feat/<crate>-<sujet>` (ou `fix/…`) depuis `main`, dans son propre
-  **worktree** — c'est ce qui évite les collisions de branche.
+  **worktree** — c'est ce qui évite les collisions de branche. Tous les
+  worktrees sont créés sous `<racine-du-dépôt>/.worktree/<nom>` (répertoire
+  ignoré par git), jamais sous un répertoire temporaire du système ; le même
+  chemin est transmis au sous-agent.
 - L'outil natif `worktree_create({name:"feat/<crate>-<sujet>"})` crée le
   répertoire (retourné dans `directory`) mais **pas de branche** (HEAD détaché,
   vérifié sur OpenCode v2.4.2). **Fais d'abord un `fetch`** : juste après la
