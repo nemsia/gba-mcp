@@ -23,6 +23,8 @@ use gba_core::{Bus, GBA_HEADER_SIZE, Machine, RomError, Savestate};
 use serde::{Deserialize, Serialize};
 
 use crate::decode::{Instruction, decode_arm, decode_thumb};
+// `FLAG_I` reste importé pour le module de tests et les API IRQ ; l’amorçage BIOS ne le pose plus.
+#[allow(unused_imports)]
 use crate::registers::{CpuMode, FLAG_F, FLAG_I, FLAG_T, Registers};
 
 /// Adresse de base du GamePak ROM (Sprint 1 : mémoire plate, ADR-003).
@@ -187,11 +189,11 @@ where
         // est donc porté par `Bus::load_rom` (S2-10).
         self.bus.load_rom(rom);
 
-        // Amorçage : le BIOS bascule en mode System, IRQ/FIQ masqués, pile
-        // utilisateur initialisée, puis saute en `0x0800_0000`.
+        // Amorçage : le BIOS rend la main au cartouche en mode System avec
+        // CPSR 0x5F (IRQ activé, FIQ masqué), pile utilisateur initialisée,
+        // puis saute en `0x0800_0000` (séquence `reset_modes` du BIOS GBA).
         self.registers = Registers::new();
-        self.registers
-            .set_cpsr(CpuMode::System.bits() | FLAG_I | FLAG_F);
+        self.registers.set_cpsr(CpuMode::System.bits() | FLAG_F);
 
         // Piles de tous les modes, telles que les laisse le BIOS : un test
         // qui bascule en FIQ/IRQ/SVC (ref n°~230 « msr cpsr_c ») doit trouver
@@ -339,7 +341,7 @@ mod tests {
 
         assert_eq!(cpu.registers().pc(), ROM_BASE);
         assert_eq!(cpu.registers().mode(), CpuMode::System);
-        assert!(cpu.registers().flag(FLAG_I));
+        assert!(!cpu.registers().flag(FLAG_I));
         assert!(cpu.registers().flag(FLAG_F));
         assert_eq!(cpu.registers().sp(), USER_STACK);
         assert_eq!(cpu.cycle(), 0);

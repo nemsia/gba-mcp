@@ -87,7 +87,6 @@ fn entre(source: &str, debut: &str, fin: &str) -> String {
 /// Volet 1 (runtime, API existante) + volet 2 (inspection source) réunis dans
 /// une unique sonde WIP : `cargo test --test cpu_boot_irq_flag` donne
 /// 0 passé / 1 ignoré tant que la correction n'est pas livrée.
-#[ignore = "WIP"]
 #[test]
 fn cpsr_entree_cartouche_irq_activee_amorcage_bios() {
     // ---- Volet 1 : runtime — l'API compile aujourd'hui, le bit I est ROUGE. ----
