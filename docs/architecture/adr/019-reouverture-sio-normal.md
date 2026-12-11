@@ -34,7 +34,8 @@ ajouté et aucun résultat de mesure n'a été converti en valeur d'implémentat
 
 Le Chef de Projet a **explicitement autorisé la réouverture du dossier**, en
 choisissant la « phase A » : une dérivation neuve, sans modification de cycles.
-La dérive `@dev-core` lancée en parallèle n'a pas encore rendu de conclusion.
+À la date du cadrage, la dérive `@dev-core` lancée en parallèle n'avait pas
+encore rendu de conclusion.
 Cette ADR enregistre le cadre de la réouverture ; elle ne préjuge ni la cause,
 ni le correctif, ni le résultat de cette dérive en cours. GBATEK reste la source
 de vérité matérielle, et aucune mesure n'injecte de cycle, d'instruction ou de
@@ -129,6 +130,37 @@ ticket de cycles, n'arme aucun contrat, n'autorise aucun code dans `gba-cpu` ou
 gain. Le NO-GO / ESCALADE W14-03 est conservé jusqu'à la levée complète des
 critères ci-dessus. La présente PR est limitée aux deux documents W27 et ne
 franchit aucune porte humaine.
+
+## État factuel des suites — W30/W31 (sans changement de statut)
+
+Cette section consigne des constats postérieurs au cadrage. Elle ne modifie
+ni le statut **Proposé**, ni les cinq critères de la section 2, ni le
+NO-GO / ESCALADE W14-03, et ne franchit aucune porte.
+
+### SIO Normal — NO-GO maintenu pour la clôture
+
+La réévaluation en lecture seule conduite après la fusion de PR #191 constate
+que la divergence historique du `subs pc,lr,#4` a disparu : du vecteur IRQ au
+`subs` inclus, le préfixe commun est de 80 instructions / 160 cycles des deux
+côtés. La première divergence s'est déplacée vers l'épilogue BIOS agrégé, qui
+n'est pas appariable en HLE (ADR-016/018) : il s'agit d'un écart de
+granularité d'observation déjà documenté, non d'une cause matérielle nouvelle
+au sens de l'ADR-017. L'écart final du registre `r6` au point de frontière
+passe de 7 à 13 ; il reste non attribué, sans compensation ni cycle ajouté.
+
+La preuve de conformité sur toute la fenêtre mesurée fait donc toujours défaut.
+Le résidu reste `unclassified`, le NO-GO / ESCALADE W14-03 est maintenu pour la
+clôture du dossier, et aucun ticket de cycles ni contrat QA nouveau n'est
+sollicité. Toute levée resterait soumise à la séquence cumulative de la
+section 2 et à une porte humaine dédiée.
+
+### Autres suites consultées
+
+La cause de la divergence HLE du `swi 0x20000` est qualifiée au sens de
+l'ADR-017, avec deux réserves de provenance consignées dans l'ADR-016 ; elle
+n'ouvre aucun ticket et ne lève aucune porte. La mesure VBlank sur
+`roms/sky.gba` est conforme, sans correctif proposé. Ces points sont consignés
+dans la [synthèse du programme](../../roadmap/synthese-programme.md).
 
 ## Conséquences
 
