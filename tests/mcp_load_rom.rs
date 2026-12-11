@@ -679,7 +679,6 @@ fn keyinput(serveur: &mut McpServer) -> u16 {
 
 /// Sonde RED 2 — comportement runtime du reset après changement d'image.
 #[test]
-#[ignore = "WIP"]
 fn charger_rom_reinitialise_session_machine_et_snapshots_nommes() {
     let mut messages = Vec::new();
     let premiere = image(0xC3);
