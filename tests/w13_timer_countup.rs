@@ -61,7 +61,7 @@ mod common;
 
 use common::FlatBus;
 use gba_core::{Bus, Machine};
-use gba_cpu::Cpu;
+use gba_cpu::{Cpu, FLAG_I};
 
 const T0_L: u32 = 0x0400_0100;
 const T0_H: u32 = 0x0400_0102;
@@ -182,6 +182,9 @@ fn le_desarmement_par_strh_fige_le_compteur_a_l_horodatage_de_l_ecriture() {
 #[test]
 fn le_desarmement_ne_leve_pas_if_du_chunk_de_la_strh() {
     let mut cpu = machine_desarmement();
+    // Le test masque explicitement l'IRQ pour isoler le désarmement du timer,
+    // indépendamment du CPSR laissé par le BIOS à l'entrée du cartouche.
+    cpu.registers_mut().set_flag(FLAG_I, true);
     cpu.bus_mut().write16(IE, IF_TIMER0);
     cpu.bus_mut().write32(IME, 1);
     cpu.bus_mut().write16(T0_L, 0xFFFF);
