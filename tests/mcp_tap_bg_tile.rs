@@ -368,7 +368,6 @@ fn verifie_propre_source(messages: &mut Vec<String>) {
 
 /// Sonde RED 1 — `tap_keys` presse, avance, puis relâche sur le bus attaché.
 #[test]
-#[ignore = "WIP"]
 fn tap_keys_presse_puis_relache_sans_fabriquer_de_touche() {
     let code = sans_commentaires(&lire(SERVEUR));
     let mut messages = Vec::new();
@@ -464,7 +463,6 @@ fn tap_keys_presse_puis_relache_sans_fabriquer_de_touche() {
 
 /// Sonde RED 2 — `read_bg_tile` dérive la carte de fond du bus matériel.
 #[test]
-#[ignore = "WIP"]
 fn read_bg_tile_derive_la_carte_depuis_les_registres_du_bus() {
     let code = sans_commentaires(&lire(SERVEUR));
     let mut messages = Vec::new();

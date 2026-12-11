@@ -15,7 +15,8 @@
 //! | Inspection d'état | `get_cpu_state`, `read_memory`, `disassemble_at` |
 //! | Introspection graphique | `inspect_oam_sprites`, `get_video_state` |
 //! | Contrôle temporel | `step_instruction`, `step_frame`, `step_frames`, `rewind_frames`, `save_snapshot`, `load_snapshot` |
-//! | Contrôleur virtuel | `set_keypad_state(buttons, frames)` |
+//! | Contrôleur virtuel | `set_keypad_state(buttons, frames)`, `tap_keys(buttons, frames)` |
+//! | Inspection des fonds | `read_bg_tile(bg_index, tx, ty)` |
 //! | Debug (lot T2) | `write_memory`, `set_breakpoint`, `clear_breakpoint`, `list_breakpoints`, `continue` |
 //! | Capture via `HoteVideo` (hôte `gba-app`) | `screenshot`, `capture_screen`, `dump_framebuffer` (alias) |
 //! | Diagnostic matériel | `detect_panic` |
@@ -34,6 +35,15 @@
 //! par l'ordonnanceur sont drainés après chaque pas puis transmis au hook
 //! [`HoteVideo`] avec le bus immuable. Le pipeline de rendu reste chez
 //! l'hôte `gba-app` : `gba-mcp` n'instancie aucun PPU.
+//!
+//! `tap_keys(buttons, frames)` presse le masque fourni sur la machine attachée,
+//! avance par le chemin officiel `step_frames`, puis relâche explicitement le
+//! masque à zéro : l'hôte voit ainsi une transition relâché → pressé → relâché,
+//! sans aucune touche fabriquée ni écriture directe de `KEYINPUT`.
+//! `read_bg_tile(bg_index, tx, ty)` lit `BGxCNT` sur le bus de la machine
+//! attachée et en dérive la base de tuiles, la base de carte et la taille
+//! (GBATEK) pour renvoyer l'identifiant de tuile de l'entrée de carte ; aucune
+//! adresse de carte n'est figée et aucune ROM n'est relue à l'exécution.
 //!
 //! # Invariants techniques
 //!
@@ -987,6 +997,8 @@ const EWRAM_START: u32 = 0x0200_0000;
 /// IWRAM (GBATEK `03000000h`-`03007FFFh`, 32 Ko) : `raw_read16` y renvoie 0.
 const IWRAM_START: u32 = 0x0300_0000;
 
+/// Registre `BG0CNT` (GBATEK `04000008h`) ; BG1..BG3 suivent tous les 2 octets.
+const BG0CNT: u32 = 0x0400_0008;
 /// Registre `DISPCNT` (GBATEK `04000000h`).
 const DISPCNT: u32 = 0x0400_0000;
 /// Registre `BG0HOFS` (GBATEK `04000010h`) ; BG1..BG3 suivent tous les 2 octets.
@@ -1611,6 +1623,20 @@ fn catalogue_outils() -> Vec<Value> {
             &[("buttons", "integer"), ("frames", "integer")],
         ),
         entree_catalogue(
+            "tap_keys",
+            "Presse buttons sur frames frames puis relâche le masque à zéro : front relâché → pressé → relâché observable par l'hôte.",
+            &[("buttons", "integer"), ("frames", "integer")],
+        ),
+        entree_catalogue(
+            "read_bg_tile",
+            "Lit l'identifiant de tuile de la carte de fond bg_index en (tx, ty), dérivé de BGxCNT sur le bus attaché.",
+            &[
+                ("bg_index", "integer"),
+                ("tx", "integer"),
+                ("ty", "integer"),
+            ],
+        ),
+        entree_catalogue(
             "save_snapshot",
             "Enregistre la session courante sous un identifiant.",
             &[("id", "string"), ("label", "string")],
@@ -2216,6 +2242,56 @@ impl McpServer {
                     "count": sprites.len(),
                 }))
             }
+            "read_bg_tile" => {
+                let index = entier(parametres, "bg_index").ok_or((-32602, "Invalid params"))?;
+                let colonne = entier(parametres, "tx").ok_or((-32602, "Invalid params"))?;
+                let ligne = entier(parametres, "ty").ok_or((-32602, "Invalid params"))?;
+                let bg_index = u32::try_from(index).unwrap_or(u32::MAX);
+                // Refus explicite avant tout accès mémoire : quatre fonds seulement.
+                if bg_index > 3 {
+                    return Err((-32602, "Invalid params"));
+                }
+                let tx = u32::try_from(colonne).unwrap_or(u32::MAX);
+                let ty = u32::try_from(ligne).unwrap_or(u32::MAX);
+                let Some(machine) = self.machine.as_mut() else {
+                    return Ok(json!({"tile": null, "tile_id": null, "source": "unavailable"}));
+                };
+                let bus = machine.bus_mut();
+                // Lecture d'inspection : aucun cycle facturé, aucun effet de bord.
+                bus.set_speculative(true);
+                let registre = BG0CNT.wrapping_add(bg_index.wrapping_mul(2));
+                let cnt = bus.read16(registre);
+                // GBATEK : base de tuiles sur les bits 2-3, blocs de 16 Ko.
+                let base_tuiles = u32::from((cnt >> 2) & 3).wrapping_mul(0x4000);
+                // GBATEK : base de carte sur les bits 8-12, blocs de 2 Ko.
+                let base_carte = u32::from((cnt >> 8) & 0x1F).wrapping_mul(0x800);
+                // GBATEK : taille sur les bits 14-15 ; carte textuelle 32x32.
+                let taille = (cnt >> 14) & 3;
+                let colonnes = 32_u32;
+                let position = ty.wrapping_mul(colonnes).wrapping_add(tx) & 0x03FF;
+                // Une entrée de carte occupe deux octets.
+                let decalage = 2 * position;
+                let entree = bus.read16(base_carte.wrapping_add(decalage));
+                bus.set_speculative(false);
+                let couleurs256 = (cnt & 0x0080) != 0;
+                let tile_id = u32::from(entree & 0x03FF);
+                let octets_par_tuile = if couleurs256 { 64_u32 } else { 32_u32 };
+                let adresse_tuile = 0x0600_0000_u32
+                    .wrapping_add(base_tuiles)
+                    .wrapping_add(tile_id.wrapping_mul(octets_par_tuile));
+                Ok(json!({
+                    "bg": bg_index,
+                    "tx": tx,
+                    "ty": ty,
+                    "tile": tile_id,
+                    "tile_id": tile_id,
+                    "cnt": cnt,
+                    "size": taille,
+                    "colors256": couleurs256,
+                    "tile_addr": adresse_tuile,
+                    "source": "bus",
+                }))
+            }
             // Les trois noms de capture partagent `repondre_capture` : aucun
             // comportement spécifique à un alias, aucun chemin par défaut.
             "screenshot" => {
@@ -2248,6 +2324,40 @@ impl McpServer {
                     machine.bus_mut().set_keys(masque);
                 }
                 Ok(json!({"buttons": u64::from(masque), "frames": u64::from(maintien)}))
+            }
+            "tap_keys" => {
+                let boutons = entier(parametres, "buttons").ok_or((-32602, "Invalid params"))?;
+                let demandees = entier(parametres, "frames").unwrap_or(1);
+                let masque = u16::try_from(boutons).unwrap_or(u16::MAX);
+                let frames_demandees = u32::try_from(demandees).unwrap_or(MAX_FRAMES);
+                // Borne explicite : aucune boucle sans limite côté agent.
+                let frames = frames_demandees.min(MAX_FRAMES);
+                let limite_atteinte = frames_demandees > frames;
+                let parametres_pas = json!({"frames": 1_u64, "keys": u64::from(masque)});
+                let mut executees = 0_u32;
+                if let Some(machine) = self.machine.as_mut() {
+                    machine.bus_mut().set_keys(masque);
+                } else {
+                    self.session.set_keypad(masque, frames);
+                }
+                for _frame in 0..frames {
+                    let _ = self.outil("step_frames", &parametres_pas, hote)?;
+                    executees = executees.saturating_add(1);
+                }
+                // Relâchement postérieur à la boucle : l'hôte peut observer un
+                // front montant sur la prochaine pressée du même masque.
+                if let Some(machine) = self.machine.as_mut() {
+                    machine.bus_mut().set_keys(0);
+                }
+                self.session.set_keypad(0, 0);
+                Ok(json!({
+                    "buttons": u64::from(masque),
+                    "frames": u64::from(executees),
+                    "requested": u64::from(frames),
+                    "limit_reached": limite_atteinte,
+                    "released": true,
+                    "pc": u64::from(self.pc_courant()),
+                }))
             }
             "save_snapshot" => {
                 let cle = identifiant(parametres);
