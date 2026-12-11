@@ -299,7 +299,6 @@ fn assert_sans_adresse_litterale(code: &str, contexte: &str) {
 /// Sonde unique — inspection source du **chemin** de retour, puis garde de
 /// non-calage. Rouge aujourd'hui sur `enter_irq(pc_retour, …)`.
 #[test]
-#[ignore = "WIP"]
 fn retour_bios_explicite_dans_la_fenetre_irq_sans_calage() {
     let brut = lire(EXEC);
     let code_exec = sans_commentaires(&brut);
