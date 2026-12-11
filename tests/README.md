@@ -198,8 +198,8 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 
 | Test | Statut |
 | :--- | :--- |
-| `app_desktop.rs` | GREEN (4 passed, 0 ignored) |
-| `app_gui.rs` | GREEN (3 passed, 0 ignored) |
+| `app_desktop.rs` | GREEN (8 passed, 0 ignored) |
+| `app_gui.rs` | GREEN (7 passed, 0 ignored) |
 | `apu_bus_wiring.rs` | GREEN (8 passed, 0 ignored) |
 | `apu_fifo.rs` | GREEN (5 passed, 0 ignored) |
 | `apu_psg.rs` | GREEN (5 passed, 0 ignored) |
@@ -207,6 +207,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `cli_headless.rs` | GREEN (6 passed, 0 ignored) |
 | `contract_bus.rs` | GREEN (5 passed, 0 ignored) |
 | `cpu_armwrestler.rs` | WIP (1 ignored) |
+| `cpu_boot_irq_flag.rs` | GREEN (1 passed, 0 ignored) |
 | `cpu_carry.rs` | GREEN (3 passed, 0 ignored) |
 | `cpu_cpuset_cycles.rs` | GREEN (5 passed, 0 ignored) |
 | `cpu_decode_arm.rs` | GREEN (28 passed, 0 ignored) |
@@ -227,10 +228,19 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `gbatek_constants.rs` | GREEN (5 passed, 0 ignored) |
 | `gbatek_multiply_cases.rs` | GREEN (1 passed, 0 ignored) |
 | `machine_contract.rs` | GREEN (6 passed, 0 ignored) |
+| `mcp_breakpoints.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_capture_hote.rs` | GREEN (2 passed, 0 ignored) |
 | `mcp_disassembler.rs` | GREEN (7 passed, 0 ignored) |
+| `mcp_frame_execution.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_keypad_bus.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_memory_and_rom.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_observation.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_panic_detection.rs` | GREEN (1 passed, 0 ignored) |
 | `mcp_rewind_state.rs` | GREEN (4 passed, 0 ignored) |
 | `mcp_ring_buffer.rs` | GREEN (3 passed, 0 ignored) |
 | `mcp_server.rs` | GREEN (10 passed, 0 ignored) |
+| `mcp_stdio_transport.rs` | GREEN (1 passed, 0 ignored) |
+| `mcp_step_execution.rs` | GREEN (1 passed, 0 ignored) |
 | `mem_bench.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_bios.rs` | GREEN (3 passed, 0 ignored) |
 | `mem_dispstat.rs` | GREEN (8 passed, 0 ignored) |
@@ -257,10 +267,12 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `ppu_mode3.rs` | GREEN (3 passed, 0 ignored) |
 | `ppu_sprites.rs` | GREEN (7 passed, 0 ignored) |
 | `ref_mgba_suite.rs` | GREEN (1 passed, 4 ignored) |
+| `rgb555_channel_order.rs` | GREEN (1 passed, 0 ignored) |
 | `savestate_contract.rs` | GREEN (4 passed, 0 ignored) |
 | `smoke.rs` | GREEN (4 passed, 0 ignored) |
 | `vague_workflow.rs` | GREEN (5 passed, 0 ignored) |
 | `verdict_ledger.rs` | GREEN (5 passed, 0 ignored) |
+| `vram_free_head_store.rs` | GREEN (1 passed, 0 ignored) |
 | `w11_io_read_boundary.rs` | GREEN (4 passed, 0 ignored) |
 | `w12_sio_normal.rs` | GREEN (1 passed, 0 ignored) |
 | `w12_sio_rederive.rs` | GREEN (2 passed, 0 ignored) |
@@ -271,7 +283,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w13_timer_countup.rs` | GREEN (3 passed, 0 ignored) |
 | `w14_audio_queue.rs` | GREEN (5 passed, 0 ignored) |
 | `w14_doc_consistency.rs` | GREEN (4 passed, 0 ignored) |
-| `w14_host_render.rs` | GREEN (3 passed, 0 ignored) |
+| `w14_host_render.rs` | GREEN (7 passed, 0 ignored) |
 | `w14_mcp_time_travel.rs` | GREEN (3 passed, 0 ignored) |
 | `w15_misc_cases.rs` | GREEN (4 passed, 0 ignored) |
 | `w15_multiply_lock.rs` | GREEN (4 passed, 0 ignored) |
@@ -306,6 +318,8 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w21_doc_consistency.rs` | GREEN (3 passed, 0 ignored) |
 | `w21_evenements_hle.rs` | GREEN (1 passed, 3 ignored) |
 | `w21_no_cycle_lock.rs` | GREEN (6 passed, 0 ignored) |
+| `w28_halt_retour.rs` | GREEN (1 passed, 0 ignored) |
+| `w29_epilogue_bios.rs` | GREEN (1 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -314,7 +328,7 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | Memory tests | 1552/1552 | 1552/1552 |
 | I/O read tests | 130/130 | 130/130 |
 | Timing tests | 1587/2020 | 1587/2020 |
-| Timer count-up tests | 450/936 | 450/936 |
+| Timer count-up tests | 450/936 | 495/936 |
 | Timer IRQ tests | 71/90 | 71/90 |
 | Shifter tests | 140/140 | 140/140 |
 | Carry tests | 93/93 | 93/93 |
@@ -325,9 +339,9 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | SIO timing tests | 0/4 | 0/4 |
 | Misc. edge case tests | 4/12 | 4/12 |
 | Video tests | NON EXECUTE | NON EXECUTE |
-| **TOTAL** | 6028/6998 | 6028/6998 |
+| **TOTAL** | 6028/6998 | 6073/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 eba99dd7205493b66cd8635c0bcec0580bb828bd2611b1fbc00b9ff8e7642a99 -->
+<!-- VERDICT:SHA256 ff8d4916addcc31ebd8584dfe2fa0581ae548078c6790a5a685b61f497bb3c02 -->
 
 <!-- LEDGER:END -->
