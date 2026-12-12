@@ -15,6 +15,8 @@
 > ESCALADE W14-03, le classement `unclassified`, l'arbitrage HLE en attente et
 > les six sondes WIP restent maintenus ; la release n'est pas déclarée prête.
 >
+> Registre factuel : [`docs/roadmap/statut-livraisons.md`](../roadmap/statut-livraisons.md) — renvoi unique aux livraisons déjà consignées, sans décision nouvelle.
+>
 > - **Issue #193 — fermée le 2026-12-11.** Multi-BG P0 livré (contrats #197,
 >   implémentation #198) ; `tap_keys` / `read_bg_tile` livré (contrats #196,
 >   implémentation #199).

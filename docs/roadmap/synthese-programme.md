@@ -184,6 +184,8 @@ fusion.
 
 ## 8. Mise à jour factuelle W33/W34/W27 — sans décision nouvelle
 
+Registre factuel : [`docs/roadmap/statut-livraisons.md`](./statut-livraisons.md) — renvoi unique aux livraisons déjà consignées, sans décision nouvelle.
+
 Cette section complète la section 7, qui date un état antérieur et demeure
 inchangée. Elle ne supprime ni ne reformule aucun constat historique, ne rouvre
 aucune décision, ne lève aucune porte et ne recopie aucune valeur de verdict,

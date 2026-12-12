@@ -144,6 +144,8 @@ vert ou des contrats fusionnés ne valent pas livraison ni porte de fusion.
 
 ## Mise à jour factuelle W33/W34/W27 — sans décision nouvelle
 
+Registre factuel : [`docs/roadmap/statut-livraisons.md`](./statut-livraisons.md) — renvoi unique aux livraisons déjà consignées, sans décision nouvelle.
+
 Le tableau de cadrage, la séquence de portes et la section W30/W31 ci-dessus
 conservent leur état historique : ils datent un état antérieur et ne sont ni
 supprimés ni reformulés. Les constats postérieurs ne promeuvent aucun ticket,
