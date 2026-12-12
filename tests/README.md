@@ -324,6 +324,8 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | `w21_no_cycle_lock.rs` | GREEN (6 passed, 0 ignored) |
 | `w28_halt_retour.rs` | GREEN (1 passed, 0 ignored) |
 | `w29_epilogue_bios.rs` | GREEN (1 passed, 0 ignored) |
+| `w34_app_reset_hooks.rs` | GREEN (1 passed, 0 ignored) |
+| `w34_app_rom_path.rs` | GREEN (1 passed, 0 ignored) |
 
 ### Verdict 14 suites
 
@@ -346,6 +348,6 @@ Généré par `tests/tools/update_ledger.py` à partir de la sortie réelle de `
 | **TOTAL** | 6073/6998 | 6073/6998 |
 | **PC final** | 0x0800298A | `0x0800298A` |
 
-<!-- VERDICT:SHA256 25b0924fd66cc66deb0eb2e86cf0efaf2941556b7c2c79f09d44e2d50f85850f -->
+<!-- VERDICT:SHA256 58b24ff76db17046bdc377a77acca85a8d9ed792c9b064ed4fcfc2034d5ccfb2 -->
 
 <!-- LEDGER:END -->
