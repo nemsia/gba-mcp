@@ -115,7 +115,6 @@ fn exige(messages: &mut Vec<String>, condition: bool, message: &str) {
 
 /// W34-A : le hook `reinitialiser` doit remettre l'`App` de l'hôte à neuf.
 #[test]
-#[ignore = "WIP"]
 fn w34_a_reinitialiser_remet_l_app_hote_a_neuf_sans_cycle_ni_es() {
     let source = sans_commentaires(&lire(VIDEO_HOTE));
     let impl_hote = corps(&source, "impl HoteVideo for HoteMcpVideo");

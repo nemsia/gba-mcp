@@ -102,4 +102,14 @@ impl HoteVideo for HoteMcpVideo {
             octets: u64::try_from(octets.len()).unwrap_or(u64::MAX),
         })
     }
+
+    /// Remet l'`App` possédée à un état neuf après un chargement de ROM réussi.
+    ///
+    /// Aucun cycle n'est avancé, aucune horloge n'est lue et aucune E/S n'est
+    /// effectuée : seul l'état possédé (PPU, framebuffer RGB555 pré-alloué,
+    /// index de scanline, reste de cycles, compteur de frames et miroir clavier)
+    /// est remplacé par une construction vierge.
+    fn reinitialiser(&mut self) {
+        self.app = App::new();
+    }
 }
