@@ -6,6 +6,31 @@
 - **Auteur :** `@architect`.
 - **Périmètre de ce commit :** ce document nouveau uniquement. Aucun ADR existant, aucun manifeste, aucun script, aucun crate, aucun test ni aucune ROM n'est modifié.
 
+> **Mise à jour factuelle — W33/W34/W27, sans décision nouvelle (2026-12-12).**
+> Le statut **Proposé** ci-dessus et le corps du cadrage qui suit sont conservés
+> tels quels : ils datent l'état à l'ouverture. La capacité décrite a été livrée
+> depuis ; cet encart ne modifie ni le statut historique du document ni aucune
+> décision, et il ne franchit aucune porte. Aucune valeur de verdict, de score,
+> de PC, de cycle, d'ancre ni de compteur de contrôle n'est recopiée. Le NO-GO /
+> ESCALADE W14-03, le classement `unclassified`, l'arbitrage HLE en attente et
+> les six sondes WIP restent maintenus ; la release n'est pas déclarée prête.
+>
+> - **Issue #193 — fermée le 2026-12-11.** Multi-BG P0 livré (contrats #197,
+>   implémentation #198) ; `tap_keys` / `read_bg_tile` livré (contrats #196,
+>   implémentation #199).
+> - **`load_rom(path)` — livré.** Cadrage #194, contrat T2 #203 et
+>   implémentation #204 fusionnés : capacité fournie par un `ChargeurRom`
+>   injecté, avec refus par défaut hors capacité. Le code est dans
+>   `crates/gba-mcp/src/lib.rs` et la résolution de chemin dans
+>   `crates/gba-app/src/main.rs`.
+> - **Vague W34 — livré.** Contrats #206, investigation HLE #207 et intégration
+>   #208 : reset effectif de l'App hôte, chemin ROM refusé vide et lecture
+>   bornée ; arbitrage HLE en attente, sans ticket de cycles.
+> - **Vague W27 — synthèse des artefacts de mesure livrée.** La synthèse #209
+>   est fusionnée ; classement `unclassified`, NO-GO maintenu.
+> - **Convention des worktrees — #205.** Les worktrees sont sous
+>   `.worktree/<nom>`.
+
 ## 1. Besoin et périmètre
 
 L'issue `#193` rapporte que chaque connexion MCP est figée sur l'image fournie au
