@@ -14,8 +14,8 @@
 //! vont sur `stderr`. Aucune macro d'affichage sur `stdout` n'est utilisée ici.
 
 use std::ffi::OsStr;
-use std::fs;
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Aide en français, alignée sur celle de `gba-cli`.
@@ -186,6 +186,9 @@ impl gba_mcp::ChargeurRom for ChargeurRomHote {
     /// Valide puis lit une image : résolution canonique, appartenance à une
     /// racine, fichier régulier, extension, taille, et seulement alors lecture.
     fn lire_rom(&self, chemin: &str) -> Result<Vec<u8>, String> {
+        if chemin.is_empty() {
+            return refuser("chemin ROM vide : aucun fichier à charger".to_string());
+        }
         let resolu = match fs::canonicalize(chemin) {
             Ok(chemin_canonique) => chemin_canonique,
             Err(cause) => return refuser(format!("chemin ROM inaccessible : {chemin} : {cause}")),
@@ -222,8 +225,15 @@ impl gba_mcp::ChargeurRom for ChargeurRomHote {
                 self.max_octets
             ));
         }
-        match fs::read(&resolu) {
-            Ok(octets) => Ok(octets),
+        let fichier = match File::open(&resolu) {
+            Ok(fichier) => fichier,
+            Err(cause) => {
+                return refuser(format!("ouverture ROM impossible : {chemin} : {cause}"));
+            }
+        };
+        let mut octets = Vec::new();
+        match fichier.take(self.max_octets).read_to_end(&mut octets) {
+            Ok(_) => Ok(octets),
             Err(cause) => refuser(format!("lecture ROM impossible : {chemin} : {cause}")),
         }
     }
