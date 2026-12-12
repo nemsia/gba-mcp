@@ -6,8 +6,10 @@ set -uo pipefail
 VERDICT_FILE=""
 VERDICT_AVANT=""
 LEDGER_FILE="tests/README.md"
+EXPLAIN_NOMINAL=0
 while (( $# > 0 )); do
   case "$1" in
+    --explain-nominal) EXPLAIN_NOMINAL=1; shift ;;
     --verdict) VERDICT_FILE="${2:-}"; shift 2 ;;
     --verdict=*) VERDICT_FILE="${1#*=}"; shift ;;
     --verdict-avant) VERDICT_AVANT="${2:-}"; shift 2 ;;
@@ -141,6 +143,35 @@ chk_version() {
   return 0
 }
 
+# Affichage pur, ajouté APRÈS le décompte : il ne participe à aucun contrôle,
+# ne change aucun nom, aucun code de retour ni le décompte calculé, et ne force
+# jamais la sortie à 0. Les sondes sont lues telles qu'elles sont réellement
+# présentes dans tests/ ; ce bloc n'est donc pas une liste d'exceptions.
+expliquer_nominal() {
+  local sondes
+  sondes=$(find tests -name '*.rs' -print0 | sort -z | xargs -0 awk '
+    FNR == 1 { attente = 0 }
+    /^#\[ignore = "WIP"\]/ { attente = FNR; next }
+    attente && /^fn [A-Za-z_][A-Za-z0-9_]*\(/ {
+      nom = $2
+      sub(/\(.*/, "", nom)
+      printf "%s:%d : %s\n", FILENAME, attente, nom
+      attente = 0
+    }
+  ')
+  printf '\n%s\n' '--- Explication nominale (read-only, aucun contrôle modifié) ---'
+  printf '%s\n' "Le rouge éventuel de « aucune sonde WIP résiduelle » est l'état nominal arbitré, décrit dans docs/workflow/quality-gates.md §4.1."
+  printf '%s\n' 'Sondes #[ignore = "WIP"] réellement présentes :'
+  if [[ -n "$sondes" ]]; then
+    while IFS= read -r sonde; do
+      printf '  - %s\n' "$sonde"
+    done <<< "$sondes"
+  fi
+  printf '%s\n' "Aucune exception acceptée, aucun assouplissement, aucun retrait d'attribut : la release n'est pas déclarée prête."
+  printf '%s\n' "Ce bloc n'autorise ni la fusion ni un code de sortie forcé à 0 ; la levée de l'état nominal reste une décision humaine."
+  printf '%s\n' '--- Fin de l explication nominale (read-only) ---'
+}
+
 NOMS=(
   "arbre git propre"
   "branche main"
@@ -192,6 +223,9 @@ if [[ "$APRES" != "$AVANT" ]]; then
 fi
 
 printf 'Décompte calculé : %s OK, %s FAIL, %s N/A\n' "$OK" "$FAIL" "$NA"
+if (( EXPLAIN_NOMINAL == 1 )); then
+  expliquer_nominal
+fi
 if (( FAIL > 0 )); then
   exit 1
 fi
