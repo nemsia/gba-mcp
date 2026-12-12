@@ -181,3 +181,36 @@ L'alias de capture est livré (#195) et le cadrage `load_rom` est livré (#194) 
 statut **Proposé** : aucune implémentation de chargement en session n'est
 annoncée. Un contrat fusionné ne vaut ni implémentation livrée ni porte de
 fusion.
+
+## 8. Mise à jour factuelle W33/W34/W27 — sans décision nouvelle
+
+Cette section complète la section 7, qui date un état antérieur et demeure
+inchangée. Elle ne supprime ni ne reformule aucun constat historique, ne rouvre
+aucune décision, ne lève aucune porte et ne recopie aucune valeur de verdict,
+de score, de PC, de cycle, d'ancre ni de compteur de contrôle. Le NO-GO /
+ESCALADE W14-03, le classement `unclassified`, l'arbitrage HLE en attente et
+les six sondes WIP restent maintenus. La release n'est pas déclarée prête.
+
+- **Issue #193 — fermée le 2026-12-11.** Les paragraphes précédents décrivent
+  l'état des travaux à leur date ; les livraisons ci-dessous sont postérieures
+  et ne les réécrivent pas.
+- **Multi-BG P0 — livré.** Contrats #197, puis implémentation #198 fusionnés.
+- **`tap_keys` / `read_bg_tile` — livré.** Contrats #196, puis implémentation
+  #199 fusionnés.
+- **`load_rom(path)` — livré.** Cadrage #194, contrat T2 #203 et
+  implémentation #204 fusionnés : capacité fournie par un `ChargeurRom`
+  injecté, avec refus par défaut hors capacité. Le code réside dans
+  `crates/gba-mcp/src/lib.rs` et la résolution de chemin dans
+  `crates/gba-app/src/main.rs`. Le document `docs/proposition/load-rom-hote.md`
+  conserve son statut historique **Proposé**.
+- **Vague W34 — livré.** Contrats #206, investigation HLE #207 et intégration
+  #208 : reset effectif de l'App hôte, chemin ROM refusé vide et lecture
+  bornée. L'investigation HLE ne lève pas l'arbitrage en attente et n'ouvre
+  aucun ticket de cycles.
+- **Vague W27 — synthèse des artefacts de mesure livrée.** La synthèse #209 est
+  fusionnée ; le classement demeure `unclassified` et le NO-GO est maintenu.
+  Aucune levée de porte, aucun droit de correctif et aucune valeur de mesure
+  recopiée ici.
+- **Convention des worktrees — #205.** Les worktrees sont sous
+  `.worktree/<nom>` ; cette convention ne réécrit pas les cheminements
+  historiques hors dépôt déjà consignés.

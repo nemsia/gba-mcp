@@ -1,7 +1,7 @@
 # Backlog — Vague W27 (réouverture SIO Normal : phase A sans cycles, phase B conditionnelle)
 
 Base au cadrage : `main = 5641992`, arbre propre. Le cadrage vit dans le worktree
-`/tmp/opencode/w27-arch`, sur la branche `arch/w27-sio-reouverture` ; aucun push,
+`.worktree/w27-arch`, sur la branche `arch/w27-sio-reouverture` ; aucun push,
 aucune PR ni fusion n'est effectué depuis ce worktree. La numérotation du tableau
 ci-dessous est **normative** : elle fait foi pour rattacher chaque livrable à son
 ticket, indépendamment des libellés de branches de fusion.
@@ -67,7 +67,7 @@ portes humaines détaillées plus bas ; aucun sous-agent ne les franchit.
 
 | ID | Phase | Ticket | Agent | Branche · worktree | Périmètre d'écriture exclusif | Dépendances / entrées | Preuves exigées | Porte humaine · statut |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **W27-01** | A | **Cadrage de la réouverture** : ADR-019 au statut Proposé et backlog des deux phases, sans décision normative nouvelle | `@architect` | `arch/w27-sio-reouverture` · `/tmp/opencode/w27-arch` | Les deux documents nouveaux seulement : `docs/architecture/adr/019-reouverture-sio-normal.md` et `docs/roadmap/backlog-vague-w27.md` | Autorisation CP de réouverture en phase A, base `main = 5641992`, infirmations W12/W14-03 et ADR-003, ADR-006, ADR-008, ADR-009, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017 et ADR-018 en lecture seule | ADR Proposé rappelant les infirmations, la dérive neuve depuis GBATEK et `roms/mgba-suite/src/sio-timing.c`, la table immuable, les cinq critères ordonnés et les interdictions ; backlog à périmètres disjoints, agents, branches, preuves et portes ; `gate.sh` = 0, scripts de branche et de périmètre = 0, dérive doc = 0, LEDGER `--check` = 0 sur les journaux archivés, `git diff --check` = 0, formatage et Clippy = 0, diff limité aux deux documents, sondes WIP inchangées, arbre propre | Aucune porte franchie ; **Livré** au cadrage, sans push, PR ni merge |
+| **W27-01** | A | **Cadrage de la réouverture** : ADR-019 au statut Proposé et backlog des deux phases, sans décision normative nouvelle | `@architect` | `arch/w27-sio-reouverture` · `.worktree/w27-arch` | Les deux documents nouveaux seulement : `docs/architecture/adr/019-reouverture-sio-normal.md` et `docs/roadmap/backlog-vague-w27.md` | Autorisation CP de réouverture en phase A, base `main = 5641992`, infirmations W12/W14-03 et ADR-003, ADR-006, ADR-008, ADR-009, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017 et ADR-018 en lecture seule | ADR Proposé rappelant les infirmations, la dérive neuve depuis GBATEK et `roms/mgba-suite/src/sio-timing.c`, la table immuable, les cinq critères ordonnés et les interdictions ; backlog à périmètres disjoints, agents, branches, preuves et portes ; `gate.sh` = 0, scripts de branche et de périmètre = 0, dérive doc = 0, LEDGER `--check` = 0 sur les journaux archivés, `git diff --check` = 0, formatage et Clippy = 0, diff limité aux deux documents, sondes WIP inchangées, arbre propre | Aucune porte franchie ; **Livré** au cadrage, sans push, PR ni merge |
 | **W27-02** | A | **Dérive matérielle neuve hors dépôt** : repartir de GBATEK et des sources mGBA épinglées pour qualifier une cause éventuelle, sans préjuger du résultat de la dérive en cours | `@dev-core` (sous-agent neuf) | `fix/cpu-w27-derivation` · `.worktree/devcore-w27-derivation` | Aucun fichier du dépôt ; artefacts sous `/tmp/opencode/w27-sio-derivation/` et worktree laissé propre | Rubrique GBATEK épinglée énonçant le comportement, `roms/mgba-suite/src/sio-timing.c` et ses sources associées épinglées, ADR-013, ADR-014, ADR-017 et ADR-018, trace L3 reproductible en lecture seule, table `1S+nI` immuable | Rapport hors dépôt : rubrique GBATEK et comportement qu'elle établit, ligne de source décrivant le chemin réellement exécuté, appariement d'événements reproductible ×2 et première divergence structurée ; absence de calage, offset plat, ancre, colonne `expected`, special-case et valeur de cycle ou de verdict ; aucun chiffre de cycle, aucun verdict, aucun correctif, aucun code ; arrêt et escalade après trois tentatives infructueuses | Aucune porte ; **À ouvrir** — dérive parallèle en cours, sans conclusion à ce cadrage |
 | **W27-03** | A | **Contrat QA RED portant la cause qualifiée** : verrouiller la cause sourcée avant toute modification de cycles | `@qa-reviewer` | `test/w27-sio-cause-contract` · `.worktree/test-w27-sio-cause` | `tests/w27_sio_cause.rs` (nouveau) et son répertoire de rapport, aucun autre fichier de `tests/` | Résultat de W27-02, critères ADR-017, quatre preuves ADR-015 et table `1S+nI` en lecture seule ; colonne `expected` jamais lue | Contrat `#[ignore = "WIP"]` RED sur la cause par sa rubrique GBATEK et sa source épinglée, journal `--ignored --nocapture` (code 101) montrant l'échec sur cette cause, compilation intacte et fixture présente ; aucune assertion existante modifiée ni supprimée, aucun `#[ignore]` hors WIP, aucune ROM lue à l'exécution, aucun verdict lancé ni valeur recopiée | **Fusion humaine du contrat RED par le Chef de Projet** (avant tout ticket de cycles) ; **conditionnel** — armable seulement après cause qualifiée |
 | **W27-04** | B | **Implémentation non cyclique de la cause qualifiée** : câblage matériel sans toucher au modèle de cycles | `@dev-core` (sous-agent neuf) | `feat/cpu-w27-cablage` · `.worktree/devcore-w27-cablage` | `crates/gba-mem/src/map.rs` réservé ; aucune écriture dans `crates/gba-cpu/src/exec.rs` | Contrat RED fusionné par le Chef de Projet, ADR-008 et ADR-010 en lecture seule, brief prescriptif | `gate.sh` = 0 rejoué par l'orchestrateur, diff périmétré avec `GBA_DIFF_BASE=integ/w27`, aucun cycle, offset, ancre, special-case ni valeur d'oracle dans le diff, aucune assertion modifiée, aucun `#[ignore]` ajouté ni retiré | **Porte humaine de fusion en merge-commit** ; **conditionnel** — non ouvert à ce cadrage |
@@ -141,3 +141,34 @@ porte.
 
 Les deux travaux d'implémentation cités ci-dessus restent à preuve ; un gate
 vert ou des contrats fusionnés ne valent pas livraison ni porte de fusion.
+
+## Mise à jour factuelle W33/W34/W27 — sans décision nouvelle
+
+Le tableau de cadrage, la séquence de portes et la section W30/W31 ci-dessus
+conservent leur état historique : ils datent un état antérieur et ne sont ni
+supprimés ni reformulés. Les constats postérieurs ne promeuvent aucun ticket,
+ne franchissent aucune porte et ne modifient ni le NO-GO / ESCALADE W14-03 ni
+les six sondes WIP maintenues. Aucune valeur de verdict, de score, de PC, de
+cycle, d'ancre ni de compteur de contrôle n'est recopiée ; la release n'est pas
+déclarée prête.
+
+- **Issue #193 — fermée le 2026-12-11.** Les états « lancée, non livrée » du
+  texte historique sont ceux de leur date, non une description de l'état courant.
+- **Multi-BG P0 — livré.** Contrats #197, puis implémentation #198 fusionnés.
+- **`tap_keys` / `read_bg_tile` — livré.** Contrats #196, puis implémentation
+  #199 fusionnés.
+- **`load_rom(path)` — livré.** Cadrage #194, contrat T2 #203 et
+  implémentation #204 fusionnés : capacité fournie par un `ChargeurRom`
+  injecté, avec refus par défaut hors capacité. Le code est dans
+  `crates/gba-mcp/src/lib.rs`, la résolution de chemin dans
+  `crates/gba-app/src/main.rs` ; `docs/proposition/load-rom-hote.md` garde son
+  statut historique **Proposé**.
+- **Vague W34 — livré.** Contrats #206, investigation HLE #207 et intégration
+  #208 : reset effectif de l'App hôte, chemin ROM refusé vide et lecture
+  bornée. L'arbitrage HLE reste en attente, sans ticket de cycles.
+- **Vague W27 — synthèse des artefacts de mesure livrée.** La synthèse #209 est
+  fusionnée ; classement `unclassified` et NO-GO maintenus, sans levée de porte.
+- **Convention des worktrees — #205.** Les worktrees sont sous
+  `.worktree/<nom>` ; le chemin de cadrage de W27-01 est aligné sur cette
+  convention. Les autres chemins du document qui désignent des artefacts hors
+  dépôt historiques sont conservés tels quels.
