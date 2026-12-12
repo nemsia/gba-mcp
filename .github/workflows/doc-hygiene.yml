@@ -1,0 +1,25 @@
+name: Hygiène documentaire (consultatif)
+
+# CI distincte et consultative : ces deux contrôles ne remplacent NI
+# `scripts/gate.sh` (source unique des commandes et libellés de garde-fous),
+# NI `scripts/check-doc-drift.sh` (dérive doc ↔ code dans la CI principale).
+# Un lien mort est inventorié, pas corrigé ici : le passif historique reste
+# une décision humaine. Aucun décompte attendu n'est figé dans les scripts.
+# Le job est `continue-on-error` : son statut n'est pas une porte de merge.
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  doc-hygiene:
+    name: Liens relatifs et convention des worktrees
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inventaire des liens Markdown relatifs (non bloquant)
+        run: ./scripts/check-doc-links.sh
+
+      - name: Convention des worktrees #205
+        run: ./scripts/check-worktree.sh
