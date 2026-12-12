@@ -112,7 +112,6 @@ fn exige(messages: &mut Vec<String>, condition: bool, message: &str) {
 
 /// W34-B : refus explicite du chemin vide et lecture ROM bornée.
 #[test]
-#[ignore = "WIP"]
 fn w34_b_chemin_vide_refuse_et_lecture_rom_bornee() {
     let code = sans_commentaires(&lire(SERVEUR));
     let lecture = corps(&code, "fn lire_rom(&self, chemin: &str)");
