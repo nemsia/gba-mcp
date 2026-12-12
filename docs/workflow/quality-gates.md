@@ -152,6 +152,13 @@ ni leur ordre, ni leur décompte : aucune liste d'exceptions, aucun
 assouplissement et aucun retrait d'attribut n'est introduit. Aucun changement
 n'est apporté au script lui-même.
 
+L'option `--explain-nominal` rejoue les mêmes contrôles et affiche, après le
+décompte calculé, un bloc read-only qui énumère les sondes présentes et rappelle
+l'état nominal arbitré — rouge de la sonde WIP résiduelle, aucune exception
+acceptée, aucun assouplissement, aucun retrait d'attribut, release non déclarée
+prête — sans modifier l'arbitrage, ses conditions de sortie ni le comportement
+par défaut.
+
 **État nominal.** Le contrôle rouge porte sur la sonde WIP résiduelle du contrat
 RED W20 de
 `tests/w20_cause_sourcee.rs`, rejointe en W21 par les sondes du contrat RED W21
